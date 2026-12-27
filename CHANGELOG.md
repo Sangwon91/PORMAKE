@@ -101,6 +101,11 @@ methods are the same as well. Please check these points:
   `info["strain"]` fell from 12.7 to 2.3, and atoms overlapped in 46 instead of 79. In none
   did an overlap appear or grow. Of 94 structures whose symmetry was measured, 6 gained
   some and 1 lost some. The blocks of that one do not suit its net.
+
+  Blocks that were cut from one crystal fit together without any gap or bend. If this fit
+  leaves nothing free to move, the builder keeps it, although a ring is then tilted against
+  the angle that it prefers, or the cell is smaller than the scaling of the net suggests. A
+  ring that can turn about its bonds still takes the angle that suits the atoms around it.
 - **`Builder` raises `ValueError` for blocks that cannot belong to the net:** a block with
   the wrong number of connection points, a missing node block, a linker for a type of edge
   that the net does not have, or a permutation that is not an order of the connection

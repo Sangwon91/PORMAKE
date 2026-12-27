@@ -175,6 +175,26 @@ except for the fit of the nodes to the net. A custom scaler or locator, or
 `optimize_orientation=False`, switches this stage off, for the same reason as above.
 `settle=False` does so on request.
 
+Blocks that were cut from one crystal have halves of equal length at every bond, and fit
+together without any gap or bend. So `settling.py` first closes the joints alone, from the
+blocks and the scaled net. It keeps the result if
+
+- every gap and bend is zero, and both halves of each bond have the same length,
+- nothing but a common translation is free, as the derivatives of the joints tell,
+- the atoms have room, and the nets are linked as before,
+- and the full strain is less than that of the blocks as they were placed.
+
+Such a fit also fixes a volume that the scaler had to choose, so `settled_draft.py` clears the
+warning about the cell. In all other cases the ordinary search decides, for example for a ring
+that can turn about two collinear bonds. Two separate arrangements can both fit exactly, and
+derivatives see only one of them. The builder therefore closes the joints once more from the
+result of the ordinary search, and takes the fit with less strain.
+
+If the fit is not exact and no linker is bent or stepped, it is one more start of the ordinary
+search: side groups can pass each other while only the joints count. Bent and stepped linkers
+have such starts already. `src/pormake/assembly/tests/test_matching_halves.py` has a small
+example of each case.
+
 Stage 5 exists because methyl groups that turn one by one follow no symmetry. In stage 3 they
 do so, to tell which arrangements have room. In the end, `atom_symmetry.py` finds the operations
 that map all other atoms onto each other, whatever net and blocks they came from, and

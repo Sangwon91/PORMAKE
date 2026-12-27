@@ -8,7 +8,12 @@ moves and turns rigid blocks, and strains the cell, until the joints are as
 good as they can be (:mod:`pormake.assembly.rigid_blocks`). Joints, bonds and their
 lattice translations stay as they are, and so does the hand of every block.
 
-Four things make the result more than the nearest minimum.
+Blocks that were cut from one crystal, each bond at its midpoint, fit together
+without any gap or bend. If this fit leaves no block and no cell vector free to
+move, it is the result, because the directions of the bonds say more than the
+angles that neighboring planes prefer.
+
+Otherwise four things make the result more than the nearest minimum.
 
 Symmetry
     The joints alone tell which operations could map the structure onto
@@ -68,14 +73,14 @@ way (:mod:`pormake.assembly.strands`).
 
 Some nets fold up like a scissor lift when their linkers are bent, and lose
 their pores without any strain. The positions at the mean of the neighbors
-tell the largest volume that the joints allow, and less than half of it is not
-taken for a framework any more.
+tell the largest volume that the joints allow. The search keeps at least
+half of it unless the directions of the bonds fix a smaller cell.
 """
 
 import itertools
 from collections.abc import Sequence
 from dataclasses import dataclass
-from typing import NamedTuple
+from typing import NamedTuple, override
 
 import numpy as np
 import scipy.sparse
@@ -105,10 +110,11 @@ from .joint_symmetry import (
     symmetrized,
 )
 from .leaning_linkers import FIRST_STEPS, MAX_GROUPS, settle_bends
-from .moving_vectors import Arrangement
-from .relaxation import MAX_STEPS
+from .moving_vectors import Arrangement, Residuals
+from .relaxation import MAX_DENSE, MAX_STEPS
 from .rigid_blocks import RigidBlocks
 from .strands import is_relinked
+from .twist import STRETCH_WEIGHT
 
 # Strain per joint that the shapes of blocks can cause alone, since they are
 # not known better: that of a gap of 0.01 angstrom or a bend of 1.5 degrees.
@@ -117,6 +123,10 @@ SAME_STRAIN = 0.01
 # A cell is symmetric if its lattice vectors deviate from it by less than this
 # fraction, which corresponds to 0.06 degrees.
 SAME_CELL = 1e-3
+
+# Norm of weighted gaps, half-length differences and bends. A motion of one
+# angstrom or radian must change them by more than this to count as fixed.
+JOINT_PRECISION = 1e-3
 
 # Atoms that overlap are kept apart by these factors more than necessary, one
 # after the other, until the balance of forces leaves them clear.
@@ -156,6 +166,8 @@ class Settled:
     folded : bool
         Whether the net had to be kept from folding up, so that the blocks do
         not determine its volume.
+    fixed_by_joints : bool
+        Whether the joints fit exactly and leave no freedom to move.
     """
 
     blocks: Sequence[BuildingBlock]
@@ -165,6 +177,7 @@ class Settled:
     strain: float
     space_group: str
     folded: bool
+    fixed_by_joints: bool = False
 
 
 class _Relaxed(NamedTuple):
@@ -269,8 +282,7 @@ def settle(
     cell : numpy.ndarray of shape (3, 3)
         Lattice vectors as rows.
     keep_volume : bool, optional
-        Whether the cell must not shrink. This is for a net whose volume is
-        known to be arbitrary, so that the given one was a choice. By default
+        Keep the chosen volume if the joints leave it free. By default
         it may lose up to half of the largest volume that the joints allow.
     keep_cell : bool, optional
         Return the blocks to the given cell and let them settle there.
@@ -289,18 +301,26 @@ def settle(
         return unchanged
 
     given = Given(model)
+    fit, rigid = _join_halves(given, keep_cell, model.placed)
     model.min_volume = (
         abs(np.linalg.det(model.placed.cell))
         if keep_volume
         else given.symmetry.min_volume(model.placed.cell)
     )
-    leaning = (model.bent | model.stepped).any()
-    candidates = settle_bends(given, same) if leaning else []
-    if not any(c.strain <= same for c in candidates):
-        candidates += _settle_as_placed(given, freely=not candidates)
-        candidates = _leave_ridges(given, candidates, same)
-    candidates += _with_hidden_symmetry(given, candidates, same)
-    chosen = _choose_improvement(given, candidates, before, same)
+    chosen = _search(given, before, same, None if rigid else fit)
+    if rigid and fit is not None:
+        exact = _best_fit(given, fit, chosen, before - same)
+        if exact is not None:
+            arrangement, strain = exact
+            return _result(
+                frame,
+                model,
+                arrangement,
+                before,
+                strain,
+                "P1",
+                fixed_by_joints=True,
+            )
     if chosen is None:
         return unchanged
     best, arrangement, strain = chosen
@@ -310,6 +330,39 @@ def settle(
         arrangement, strain = _in_fixed_cell(model, arrangement)
         if strain > before or is_relinked(model, arrangement):
             return unchanged
+    symbol = "" if keep_cell else best.space_group
+    return _result(frame, model, arrangement, before, strain, symbol)
+
+
+def _search(
+    given: Given, before: float, same: float, fit: Arrangement | None
+) -> tuple[Candidate, Arrangement, float] | None:
+    """Compare the ways linkers can lean and the minima they lead to."""
+    model = given.model
+    leaning = (model.bent | model.stepped).any()
+    candidates = settle_bends(given, same) if leaning else []
+    if not any(c.strain <= same for c in candidates):
+        candidates += _settle_as_placed(given, freely=not candidates)
+        candidates = _leave_ridges(given, candidates, same)
+        # The starts of bent and stepped linkers already try moving
+        # through obstacles before turning on contacts.
+        if not leaning and fit is not None:
+            candidates += _from_joints(given, fit, candidates, same)
+    candidates += _with_hidden_symmetry(given, candidates, same)
+    return _choose_improvement(given, candidates, before, same)
+
+
+def _result(
+    frame: Frame,
+    model: RigidBlocks,
+    arrangement: Arrangement,
+    before: float,
+    strain: float,
+    symbol: str,
+    *,
+    fixed_by_joints: bool = False,
+) -> Settled:
+    """Return the blocks and lattice in their original order and axes."""
     arrangement = model.lay_hinges(arrangement)
     placed = model.placed_blocks(arrangement)
     for block in placed:
@@ -320,9 +373,123 @@ def settle(
         True,
         before,
         strain,
-        "" if keep_cell else best.space_group,
-        bool(abs(np.linalg.det(arrangement.cell)) < model.min_volume),
+        symbol,
+        not fixed_by_joints
+        and bool(abs(np.linalg.det(arrangement.cell)) < model.min_volume),
+        fixed_by_joints,
     )
+
+
+class _Halves(RigidBlocks):
+    """Close each gap and make the two halves of each bond collinear."""
+
+    @override
+    def _rows(self, arrangement: Arrangement) -> Residuals:
+        rows = Residuals(self.n_motions)
+        self._add_joints(rows, arrangement, self._turning.turned(arrangement))
+        return rows
+
+
+def _length_error(model: RigidBlocks) -> float:
+    """Count each difference of half lengths as a gap of that size."""
+    lengths = [
+        np.linalg.norm(
+            b.connection_points - b.atoms.positions[g.attached], axis=1
+        )
+        for b, g in zip(model.blocks, model.groups, strict=True)
+    ]
+    return STRETCH_WEIGHT * sum(
+        (lengths[a][i] - lengths[b][j]) ** 2
+        for (a, i), (b, j) in zip(model.first, model.second, strict=True)
+    )
+
+
+def _join_halves(
+    given: Given, keep_cell: bool, start: Arrangement
+) -> tuple[Arrangement | None, bool]:
+    """Fit just the joints and tell whether they fix the whole structure.
+
+    A joint fixes three coordinates and two angles. Three common translations
+    are free. The cell moves by symmetric strains, so a common rotation is
+    already excluded. Check the rank only for small dense systems.
+    """
+    model = given.model
+    if (
+        keep_cell
+        or len(given.symmetry.layers)
+        or model.n_motions > MAX_DENSE
+        or model.hinges.any()
+    ):
+        return None, False
+    joints = np.column_stack([model.first, model.second, model.images])
+    halves = _Halves(model.blocks, joints, model.placed.cell)
+    halves.clearance = 0.0
+    fit, cost = halves.relax(start)
+    if model.closest(fit) < 1:
+        return None, False
+    free = model.n_motions - 3
+    if (
+        cost > JOINT_PRECISION**2
+        or 5 * len(model.first) < free
+        or any(b.has_several_bonds for b in model.blocks)
+        or cost + _length_error(model) > JOINT_PRECISION**2
+    ):
+        return fit, False
+    # Fix the first centre. Any remaining freedom, including a free twist
+    # about two collinear bonds, leaves the choice to the ordinary search.
+    _, jacobian = halves.residuals(fit)
+    fixed = np.linalg.matrix_rank(
+        jacobian[:, 3:].toarray(), tol=JOINT_PRECISION
+    )
+    return fit, bool(fixed == free)
+
+
+def _best_fit(
+    given: Given,
+    fit: Arrangement,
+    chosen: tuple[Candidate, Arrangement, float] | None,
+    limit: float,
+) -> tuple[Arrangement, float] | None:
+    """The joints can close in more than one isolated arrangement.
+
+    Try closing them from the best turn of the linkers too. Compare
+    contacts and twists without a volume penalty for either rigid fit.
+    """
+    model = given.model
+    fits = [fit]
+    if chosen is not None:
+        other, rigid = _join_halves(given, False, chosen[1])
+        if rigid and other is not None:
+            fits.append(other)
+    minimum, model.min_volume = model.min_volume, 0.0
+    best = None
+    for arrangement in fits:
+        strain = model.strain(arrangement)
+        if strain < limit and not is_relinked(model, arrangement):
+            best = arrangement, strain
+            limit = strain
+    model.min_volume = minimum
+    return best
+
+
+def _from_joints(
+    given: Given, fit: Arrangement, candidates: list[Candidate], same: float
+) -> list[Candidate]:
+    """Try the far side of an obstacle, with the full strain restored.
+
+    A contact or a preference for flat groups can hold the structure in
+    another minimum. Keep the new start only if it saves more than errors
+    in the blocks can explain, even against the best existing candidate.
+    """
+    least = min((c.strain for c in candidates), default=np.inf)
+    if least <= same or abs(np.linalg.det(fit.cell)) < given.model.min_volume:
+        return []
+    relaxed = given.model.relax(fit)
+    if tolerated(relaxed[1], same) >= least:
+        return []
+    identity = np.array([0], dtype=np.int64)
+    action = given.symmetry.action(identity, fit.cell)
+    return [make_candidate(given, identity, action, relaxed)]
 
 
 def _in_fixed_cell(
