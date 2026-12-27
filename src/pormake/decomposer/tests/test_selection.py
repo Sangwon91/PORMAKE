@@ -126,6 +126,17 @@ def test_a_search_that_is_given_up_leaves_no_unmet_needs(monkeypatch):
     assert chosen.tolist() == [False, False, False, True]
 
 
+def test_a_large_problem_keeps_the_atom_its_neighbors_need(monkeypatch):
+    # Position 0 would block the only carrier of both 1 and 2.
+    monkeypatch.setattr(selection, "_MAX_CONDITIONS", 1)
+    problem = Problem(np.ones(4), clashes=[(0, 3)], needs=[(1, [3]), (2, [3])])
+
+    chosen, best = select(problem)
+
+    assert not best
+    assert chosen.tolist() == [False, True, True, True]
+
+
 def test_even_one_branch_can_be_too_large(monkeypatch):
     monkeypatch.setattr(selection, "_MAX_TABLE", 10)
     problem = Problem(np.ones(10), clashes=[(0, 1), (2, 3), (3, 4)])

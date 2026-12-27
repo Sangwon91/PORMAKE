@@ -346,7 +346,11 @@ def _one_by_one(problem: Problem) -> NDArray[np.bool_]:
     for things, expected, _ in problem.counts:
         for i in things:
             most[i].append((things, expected))
-    for i in range(n):
+    # Take independent things that others need first. Otherwise an early
+    # choice can exclude the only support of a whole group of later ones.
+    supports = {j for _, others in problem.needs for j in others}
+    supports.difference_update(i for i, _ in problem.needs)
+    for i in sorted(range(n), key=lambda j: j not in supports):
         wanted = all(
             sum(j in chosen for j in things) <= expected - 0.5
             for things, expected in most[i]
