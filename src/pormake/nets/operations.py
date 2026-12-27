@@ -22,6 +22,10 @@ if TYPE_CHECKING:
 # Largest mismatch, in units of the mean edge length, between a node and the
 # image of another node. Published coordinates have four or five decimals.
 _TOLERANCE = 2e-2
+# Two operations are equally good if their errors (angstrom) differ by less.
+_SAME_ERROR = 1e-6
+# The vectors from a node to those of the cells around it, in cells.
+_STEPS = np.array(list(itertools.product((1, 0, -1), repeat=3)))
 
 
 class OperationArrays(TypedDict):
@@ -206,18 +210,38 @@ class NetSlots:
 
     def refine_offset(
         self, rotation: NDArray[np.int64], offset: NDArray[np.float64]
-    ) -> NDArray[np.float64]:
-        """Average the offset over all nodes to cancel rounding errors."""
+    ) -> tuple[NDArray[np.float64], float]:
+        """Average the offset over all nodes to cancel rounding errors.
+
+        Returns
+        -------
+        offset : numpy.ndarray of shape (3,)
+        error : float
+            The largest error (angstrom) of the operation: how far a node is
+            from the image of another one, or by how much it changes the length
+            of a vector between cells.
+        """
         x = self.x @ rotation.T + offset
         match = self._match_nodes(x)
         # The operation has already been found to be a symmetry.
         assert match is not None
         image, cells = match
-        error: NDArray[np.float64] = (x - self.x[image] - cells).mean(axis=0)
-        return offset - error
+        errors = x - self.x[image] - cells
+        mean: NDArray[np.float64] = errors.mean(axis=0)
+        distances = np.linalg.norm((errors - mean) @ self.cell, axis=1)
+        before = np.linalg.norm(_STEPS @ self.cell, axis=1)
+        after = np.linalg.norm(_STEPS @ rotation.T @ self.cell, axis=1)
+        return offset - mean, max(
+            float(distances.max()), float(np.abs(after - before).max())
+        )
 
     def symmetry(self) -> Operations:
-        """Find all operations that keep the cell and the typed net."""
+        """Find all operations that keep the cell and the typed net.
+
+        In a cell that is nearly, but not quite, more symmetric than it is, some
+        operations can be within the tolerance and their products beyond it.
+        Those with the largest errors are left out until the others are a group.
+        """
         types, counts = np.unique(self.node_types, return_counts=True)
         rarest = types[np.argmin(counts)]
         targets = np.flatnonzero(self.node_types == rarest)
@@ -228,9 +252,8 @@ class NetSlots:
         for offset in self.candidate_offsets(identity, anchor, targets):
             permutation = self.permutation(identity, offset)
             if permutation is not None:
-                shifts.append(
-                    wrap_into_cell(self.refine_offset(identity, offset))
-                )
+                shift, _ = self.refine_offset(identity, offset)
+                shifts.append(wrap_into_cell(shift))
                 permutations.append(permutation)
         translations = np.array(shifts)
 
@@ -238,16 +261,52 @@ class NetSlots:
         orbit = np.array(permutations)[:, self.nodes[targets]].min(axis=0)
         targets = targets[np.unique(orbit, return_index=True)[1]]
 
-        rotations, offsets = [identity], [np.zeros(3)]
+        rotations, offsets, errors = [identity], [np.zeros(3)], [0.0]
         for rotation in lattice_rotations(self.cell, self.tolerance):
             if (rotation == identity).all():
                 continue
             for offset in self.candidate_offsets(rotation, anchor, targets):
                 if self.permutation(rotation, offset) is not None:
+                    offset, error = self.refine_offset(rotation, offset)
                     rotations.append(rotation)
-                    offsets.append(self.refine_offset(rotation, offset))
+                    offsets.append(offset)
+                    errors.append(error)
                     break
-        return Operations(np.array(rotations), np.array(offsets), translations)
+        return _best_group(
+            Operations(np.array(rotations), np.array(offsets), translations),
+            np.array(errors),
+        )
+
+
+def _best_group(
+    operations: Operations, errors: NDArray[np.float64]
+) -> Operations:
+    """Leave out the operations with the largest errors until a group is left.
+
+    The first operation has to be the identity, without an error. It is a group
+    with the translations alone.
+    """
+    while not _is_group(operations):
+        # Which of two equally good ones is left must not depend on rounding.
+        is_better = errors < errors.max() - _SAME_ERROR
+        is_better[0] = True
+        errors = errors[is_better]
+        operations = Operations(
+            operations.rotations[is_better],
+            operations.offsets[is_better],
+            operations.translations,
+        )
+    return operations
+
+
+def _is_group(operations: Operations) -> bool:
+    """Return whether every product of two operations is among them."""
+    group = NetGroup(operations, None, ((), ()))
+    try:
+        _ = group.product, group.excess, group.rotated
+    except KeyError:
+        return False
+    return True
 
 
 def lattice_rotations(
@@ -271,8 +330,7 @@ def lattice_rotations(
     reduced, to_basis = minkowski_reduce(cell)
     basis: NDArray[np.float64] = np.asarray(reduced)
     # The images of the shortest basis have no larger coefficients than 1.
-    steps = np.array(list(itertools.product((1, 0, -1), repeat=3)))
-    vectors = steps @ basis
+    vectors = _STEPS @ basis
 
     def has_length_of(
         vectors: NDArray[np.float64], wanted: NDArray[np.float64]
@@ -290,7 +348,7 @@ def lattice_rotations(
                 basis[i] + sign * basis[j],
             )
             triples = triples[fits]
-    matrices = steps[triples]
+    matrices = _STEPS[triples]
     matrices = matrices[np.abs(np.rint(np.linalg.det(matrices))) == 1]
     rotations = np.linalg.inv(to_basis) @ matrices @ to_basis
     rotations = np.rint(np.swapaxes(rotations, 1, 2)).astype(int)
