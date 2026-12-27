@@ -41,6 +41,8 @@ BROWSER = OTHER or next(
 # What takes longer than this many seconds hangs. Slow computers that run other
 # tests at the same time need more than 20 s for some of the pictures.
 PATIENCE = 120
+# What the browser writes while it runs, in the folder of its settings.
+LOG = "browser.log"
 # The 3D view draws nothing, or it draws without a graphics processor, so that
 # the pictures are the same on every computer.
 NO_DRAWING = ["--disable-gpu"]
@@ -136,26 +138,39 @@ class CheckedPage:
                             )
                             results[name] = result
                     except queue.Empty:
-                        silence = self._describe_silence(browser)
-                        results |= {
-                            name: silence
-                            for name in self.names
-                            if name not in results
-                        }
+                        left = [n for n in self.names if n not in results]
+                        silence = self._describe_silence(browser, left[0])
+                        results |= dict.fromkeys(left, silence)
+                        results[left[0]] += _last_words(folder)
             finally:
                 httpd.shutdown()
                 thread.join()
         return results
 
-    def _describe_silence(self, browser):
-        """Say what a browser did that sends no more results."""
+    def _describe_silence(self, browser, check):
+        """Say what a browser did that stopped in the check of this name."""
         code = None if browser is None else browser.poll()
         state = "is open" if code is None else f"has ended with code {code}"
         last = ", ".join(self.asked[-5:]) or "nothing"
         return (
-            f"no result: the browser {state}. It sent {len(self.asked)} "
-            f"requests, the last ones for {last}"
+            f"no result: the browser {state} and stopped in {check}. It sent "
+            f"{len(self.asked)} requests, the last ones for {last}"
         )
+
+
+def _last_words(folder, n_lines=8):
+    """Return what a browser wrote last, or nothing if it wrote nothing.
+
+    What it wrote several times is shown once. Chrome puts processes and times
+    in brackets in front of a message.
+    """
+    log = Path(folder, LOG)
+    if not log.exists():
+        return ""
+    lines = log.read_text("utf-8", errors="replace").splitlines()
+    last = {line.split("] ", 1)[-1]: line for line in lines}
+    shown = [line for text, line in last.items() if text][-n_lines:]
+    return "".join(f"\n{line[:300]}" for line in shown)
 
 
 @contextlib.contextmanager
@@ -179,12 +194,13 @@ def _open(url, folder, flags):
     else:
         options = ["--headless=new", "--no-first-run", *flags]
         options += ["--disable-background-networking"]
+        # Messages of the page, and of processes that end by themselves.
+        options += ["--enable-logging=stderr"]
         options += [f"--user-data-dir={folder}"]
-    browser = subprocess.Popen(
-        [BROWSER, *options, url],
-        stdout=subprocess.DEVNULL,
-        stderr=subprocess.DEVNULL,
-    )
+    with Path(folder, LOG).open("wb") as log:
+        browser = subprocess.Popen(
+            [BROWSER, *options, url], stdout=subprocess.DEVNULL, stderr=log
+        )
     try:
         yield browser
     finally:
