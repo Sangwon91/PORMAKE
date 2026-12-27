@@ -1520,11 +1520,15 @@ def test_rods_and_sheets_are_listed_with_their_periods(client):
             "formula": "C3O9Zn3",
             "periods": [6.7962],
             "nets": ["hcb"],
+            "builds_on": ["hcb"],
             "source": "COD 1517474, doi:10.1039/C4SC02064B",
         }.items()
     )
     # The filter of the list finds words of the note.
     assert rod["note"].startswith(f"in {rod['crystals']} crystals on hcb")
+    assert "; builds on hcb with dobdc-ring" in rod["note"]
+    assert by_kind["sheet"]["S1"]["builds_on"] == []
+    assert "builds" not in by_kind["sheet"]["S1"]["note"]
     # The whole list says the same as the blocks do.
     for name in ("Zn-MOF-74", "Zn2-bdc2", "R1", "S1"):
         block = pormake.load_periodic_block(name)

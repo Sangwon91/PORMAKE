@@ -1,7 +1,8 @@
 name: Weekly
 
 # What pull requests should not depend on: RCSR's servers and data format, and
-# dependency releases newer than uv.lock, which is what users install.
+# dependency releases newer than uv.lock, which is what users install. And what takes
+# too long for them: building all rods and sheets of the index.
 
 on:
   schedule:
@@ -28,6 +29,20 @@ jobs:
       - run: make install
       # pytest fails when the marker selects no test.
       - run: make test-network
+
+  combinations:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          enable-cache: false
+      - run: make install
+      - name: Build rods and sheets on the nets and with the linkers of the index
+        run: make check-combinations
 
   newest-dependencies:
     runs-on: ubuntu-latest

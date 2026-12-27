@@ -40,6 +40,7 @@ COLUMNS = (
     "source",
     "hydrogen",
     "twins",
+    "combinations",
 )
 
 type BlockKind = Literal["linker", "rod", "sheet"]
@@ -88,6 +89,10 @@ class PeriodicBlockEntry:
         some rods V(IV) with oxide, in others V(III) with hydroxide.
     twins : tuple of str
         Those others. One period of a block can be several of its twin.
+    combinations : tuple of tuple of str
+        Which of ``nets`` go with which of ``linkers``, as ``(net, linker)``. All pairs were
+        built, and these gave a structure without doubts. The crystals behind the others
+        have a second linker, another form of the block, or a linker that is bent.
     """
 
     name: str
@@ -103,6 +108,7 @@ class PeriodicBlockEntry:
     source: str
     hydrogen: HydrogenNote = ""
     twins: tuple[str, ...] = ()
+    combinations: tuple[tuple[str, str], ...] = ()
 
     @property
     def composition(self) -> dict[str, int]:
@@ -148,6 +154,29 @@ class PeriodicBlockEntry:
                     "right"
                 )
 
+    def goes_with(
+        self, net: str | None = None, linker: str | None = None
+    ) -> bool:
+        """Tell whether the block makes a structure without doubts.
+
+        Parameters
+        ----------
+        net : str, optional
+            On this net. On any one without a name.
+        linker : str, optional
+            With this linker. With any one without a name.
+
+        Returns
+        -------
+        bool
+            ``True`` if this is one of the ``combinations``. Otherwise it may still be
+            possible: only the nets and linkers of crystals were tried.
+        """
+        return any(
+            net in (None, each) and linker in (None, other)
+            for each, other in self.combinations
+        )
+
     def load(self) -> PeriodicBlock | BuildingBlock:
         """Return the block itself.
 
@@ -192,8 +221,9 @@ def periodic_block_index() -> dict[str, PeriodicBlockEntry]:
         raise ValueError(f"{INDEX} has other columns than expected")
     entries = {}
     for line in lines:
-        *start, refcode, doi, source, hydrogen, twins = line.split("\t")
-        name, kind, formula, points, periods, nets, linkers, n = start
+        *start, source, hydrogen, twins, combinations = line.split("\t")
+        name, kind, formula, points, periods, nets, linkers, n, *origin = start
+        refcode, doi = origin
         if kind not in KINDS or hydrogen not in HYDROGEN_NOTES:
             raise ValueError(
                 f"{INDEX} has an unknown kind or note on hydrogen for {name}"
@@ -212,8 +242,15 @@ def periodic_block_index() -> dict[str, PeriodicBlockEntry]:
             source,
             hydrogen,
             tuple(twins.split()),
+            tuple(_pair(each) for each in combinations.split()),
         )
     return entries
+
+
+def _pair(text: str) -> tuple[str, str]:
+    """Return the net and the linker of a combination in the index."""
+    net, linker = text.split(":")
+    return net, linker
 
 
 def removed_blocks() -> dict[str, RemovedBlock]:
@@ -309,7 +346,9 @@ def find_periodic_blocks(
     -------
     list of PeriodicBlockEntry
         Those that occur in the most crystals first. If a block lacks hydrogen, the
-        complete one is in front of it, see :class:`PeriodicBlockEntry`.
+        complete one is in front of it, see :class:`PeriodicBlockEntry`. With a net or
+        a linker, those that make a structure with it are in front of all others, see
+        :meth:`PeriodicBlockEntry.goes_with`.
 
     Raises
     ------
@@ -355,5 +394,9 @@ def find_periodic_blocks(
             rank[first] = max(rank[first], entry.n_crystals)
     return sorted(
         found,
-        key=lambda entry: (-rank[entry.name], entry.hydrogen == "incomplete"),
+        key=lambda entry: (
+            bool(net or linker) and not entry.goes_with(net, linker),
+            -rank[entry.name],
+            entry.hydrogen == "incomplete",
+        ),
     )

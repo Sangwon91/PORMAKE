@@ -121,9 +121,11 @@ Pull requests do not wait for macOS, because GitHub often has no computer free f
 a change depends on the system, start the tests with macOS by hand:
 `make ci BRANCH=NAME`.
 
-`.github/workflows/weekly.yaml` runs every Monday. It fetches the real RCSR files
-and runs the tests with the newest versions of all dependencies. A failure there
-usually means that the outside world has changed, not the code. The summary of this run
+`.github/workflows/weekly.yaml` runs every Monday. It fetches the real RCSR files,
+runs the tests with the newest versions of all dependencies, and builds the rods and sheets
+with the nets and linkers that their [index](data-sources.md#what-can-be-built) names. A failure of the first two
+usually means that the outside world has changed, not the code. If a combination is lost, a
+change of the last week made the builder worse. The summary of this run
 shows which share of the lines the tests reach.
 
 ## Release a version

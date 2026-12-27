@@ -75,6 +75,7 @@ __all__ = [
     "components",
     "graph_from_topology",
     "identify",
+    "identify_as",
     "topology_from_graph",
 ]
 
@@ -318,6 +319,40 @@ def identify(
         correspondences=found,
         undecided=tuple(undecided),
         notes=tuple(notes),
+    )
+
+
+def identify_as(graph: PeriodicGraph, topology: Topology) -> NetIdentity:
+    """Compare a graph with one net, which no database has to know.
+
+    Parameters
+    ----------
+    graph : PeriodicGraph
+        A connected graph.
+    topology : Topology
+        The net.
+
+    Returns
+    -------
+    NetIdentity
+        With the name of the topology if both are the same net, and without a name
+        otherwise.
+
+    Raises
+    ------
+    ValueError
+        If the graph is not connected.
+    SearchLimitError
+        If it cannot be decided.
+    """
+    (piece,) = components(graph)
+    found = _correspondence(piece, topology, None)
+    return NetIdentity(
+        names=() if found is None else (topology.name,),
+        certainty=Certainty.NOT_KNOWN if found is None else Certainty.PROVEN,
+        periodicity=piece.periodicity,
+        coordination_sequences=piece.shell_sizes(_SHELLS),
+        correspondences={} if found is None else {topology.name: found},
     )
 
 

@@ -31,6 +31,7 @@ BUILT = {
         {"0-0": "E_2-methylimidazolate"},
     ),
     "MOF-74": ("hcb", {"0": "Zn-MOF-74"}, {"0-0": "dobdc-ring"}),
+    "sheets": ("stack", {"0": "S14"}, {"0-0": "E14"}),
 }
 #: Zinc cyanide with an oxygen atom where a carbon atom is.
 AMBIGUOUS = """data_x
@@ -118,6 +119,7 @@ def test_a_built_structure_comes_apart_into_its_blocks(taken_apart, name):
     chosen = parts["selection"]
     known = [unit["known_as"] for unit in parts["units"]]
     assert chosen["topology"] == net
+    assert chosen["sheets"] == 1
     assert {t: known[k] for t, k in chosen["nodes"].items()} == nodes
     assert {t: known[k] for t, k in chosen["edges"].items()} == edges
     assert parts["nets"][0]["certainty"] == "proven"

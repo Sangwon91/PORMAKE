@@ -27,7 +27,8 @@ PYTEST := uv run pytest
 .PHONY: help setup install install-lowest install-newest lock add \
 	check verify format lint format-check types architecture \
 	test test-network test-page browsers coverage coverage-table \
-	web notebook data-nets data-rods data-metal-bonds data-space-groups \
+	web notebook data-nets data-rods data-combinations check-combinations \
+	data-metal-bonds data-space-groups \
 	build check-wheel version changelog release-check ci
 
 help: ## List the targets
@@ -111,6 +112,12 @@ data-nets: ## The index of the bundled nets
 
 data-rods: ## Add rods and sheets: ARGS="--dois dois.json --origin TEXT LIBRARY..."
 	uv run python $(SCRIPTS)/add_periodic_blocks.py $(ARGS)
+
+data-combinations: ## Build rods and sheets on their nets with their linkers: ARGS="NAME..."
+	uv run python $(SCRIPTS)/try_periodic_blocks.py $(ARGS)
+
+check-combinations: ## Whether those that could be built still can be
+	uv run python $(SCRIPTS)/try_periodic_blocks.py --check $(ARGS)
 
 data-metal-bonds: ## Print the table of metal bonds: ARGS="FOLDER --leave-out FILE..."
 	@uv run python $(SCRIPTS)/measure_metal_bonds.py $(ARGS) | uv run ruff format -

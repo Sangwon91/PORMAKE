@@ -213,12 +213,13 @@ net and linker. It reads `index.tsv`, never the blocks:
 | --- | --- |
 | `name`, `kind` | `rod`, `sheet`, or `linker` for a finite block between them |
 | `formula`, `connection_points`, `periods` | For one period; the lengths in ångström |
-| `nets` | In which nets its copies are joined, the most common one first. Empty if these nets have no name in RCSR |
-| `linkers` | Which bundled linkers `E…` join it to others. Most crystals have linkers that are not bundled |
+| `nets` | In which nets its copies are joined, the most common one first. Sheets on top of each other are the net `stack`, which `pormake.stack` makes. Empty if these nets have no name in RCSR |
+| `linkers` | Which bundled linkers join it to others, `E…` or one of the three in this table. Most crystals have linkers that are not bundled |
 | `crystals` | In how many crystals it was found. Measurements of one compound, whose refcodes differ in the digits, count once |
 | `refcode`, `doi` | The crystal that it was cut from, and the article about it. 309 have no DOI, because no open table has it |
 | `source` | The name of that crystal in its collection, for every block: a refcode, a COD number or the name of the file |
 | `hydrogen`, `twins` | Which blocks have the same atoms apart from hydrogen, and whether this one is `complete`, `incomplete` or `unknown`, see [below](#hydrogen-that-is-missing) |
+| `combinations` | Which of `nets` and `linkers` go together, as `net:linker`, see [below](#what-can-be-built) |
 
 The DOIs are from the table of CoRE MOF 2019 and, for most crystals, from the file `doi_refcode.json` of
 FAIR-MOFs ([doi:10.5281/zenodo.13254307](https://doi.org/10.5281/zenodo.13254307), CC BY 4.0). Both licenses
@@ -230,6 +231,18 @@ Two things to know before you use one:
 - **The names are for good.** Scripts of users have them. A block that turns out to be wrong is taken out, and its
   name is not used again. `removed.tsv` has the names, the reasons and the right block if there is
   one. The error about such a name repeats it.
+
+### What can be built
+
+A crystal with a rod, a net and a linker does not mean that these three make a structure. It can have a second linker,
+or the rod is bent there in another way. So `make data-combinations` builds each rod and sheet on each of its nets
+with each of its linkers, and writes those that leave no [doubts](verification.md) into the column
+`combinations`: 469 of 714. `find_periodic_blocks` puts them first if it is asked for a net or a linker.
+A combination that is not in the column can still be right for you: `PeriodicBuilder` says what is wrong with it.
+
+`make data-rods` keeps the column. Run `make data-combinations ARGS="NAME..."` for new blocks, and without names after a change of
+the way in which rods and sheets are joined. `make check-combinations` builds those in the column again and fails
+if one is lost; the weekly job does this.
 
 ### Atoms that cannot be
 

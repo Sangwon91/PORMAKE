@@ -324,7 +324,9 @@ methods are the same as well. Please check these points:
 - 1,691 rods and 404 sheets from crystals of CoRE MOF 2019, called `R1`, `S1` and so on. Each is
   from a crystal that PORMAKE has built again from its blocks, and names it. `find_periodic_blocks`
   finds them by their elements, connection points, net or linker; the command `pormake topology` and the page
-  list those that fit on a net, and `decompose` recognizes them in crystals. Rules check every
+  list those that fit on a net, and `decompose` recognizes them in crystals. Not every net and linker
+  of the crystals go together, so all 714 pairs were built: `combinations` of an entry has the 469
+  that leave no doubts, and blocks with one for the net or linker that you ask for come first. Rules check every
   block for atoms that cannot be, such as two places of one atom or carbon without its hydrogen.
   Some numbers are missing, as wrong blocks were taken out; loading one says why. Where rods
   differ only by hydrogen, `hydrogen` and `twins` of an entry tell which one is complete, and
@@ -354,7 +356,7 @@ methods are the same as well. Please check these points:
   if there is none. Of those that agree equally well, it takes one with the highest symmetry:
   ZIF-8 has the space group I23 with one position of each methyl group, not P1.
   `parts.net.blocks_by_type` gives a known net with the units for its types, to go on with
-  `Builder.build_by_type`. Tests compare the nets and units of 35 crystals with the publications.
+  `build_by_type` of `Builder`, or of `PeriodicBuilder` for rods and sheets. Tests compare the nets and units of 35 crystals with the publications.
   The web page does the same under "Crystal to blocks", where a crystal can also be cut by
   hand. It works in a web browser (Pyodide), too.
 - Phosphates, dense oxides and other frameworks whose metal atoms are joined through single

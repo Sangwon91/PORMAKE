@@ -23,6 +23,7 @@ sys.path.insert(0, str(SCRIPTS))
 try:
     from hydrogen_twins import find_twins, judge_hydrogen
     from judge_blocks import Judge, complete
+    from try_periodic_blocks import works
 finally:
     sys.path.remove(str(SCRIPTS))
 
@@ -226,3 +227,36 @@ def test_a_methyl_group_is_not_guessed():
     judge = Judge(changed(rod, swap={int(first): "C"}))
     assert [lack.count for lack in judge.lacks] == [3]
     assert complete(judge.block, judge.lacks) is None
+
+
+@pytest.mark.usefixtures("layers")
+@pytest.mark.parametrize(
+    "combination",
+    [
+        ("Al-MIL-53", "sql", "E14"),
+        ("R1", "sql", "E34"),
+        ("S14", "stack", "E14"),
+    ],
+    ids=["another collection", "rod", "sheet"],
+)
+def test_a_combination_of_the_index_can_be_built(combination):
+    """`make check-combinations` builds all of them, once a week."""
+    name, *pair = combination
+    assert tuple(pair) in periodic_block_index()[name].combinations
+    assert works(combination)
+
+
+@pytest.mark.usefixtures("layers")
+@pytest.mark.parametrize(
+    "combination",
+    [("R1274", "sql", "E14"), ("R919", "sql", "E25")],
+    ids=["refused", "bent bonds"],
+)
+def test_a_combination_that_cannot_be_built_is_not_in_the_index(combination):
+    """Crystals have the net and the linker, but not with this block alone."""
+    name, net, linker = combination
+    entry = periodic_block_index()[name]
+    assert net in entry.nets
+    assert linker in entry.linkers
+    assert not entry.goes_with(net, linker)
+    assert not works(combination)

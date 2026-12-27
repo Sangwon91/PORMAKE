@@ -7,13 +7,15 @@ they cannot be given that way.
 """
 
 from collections import Counter, defaultdict
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterator, Mapping, Sequence
 from dataclasses import dataclass
 
 from ..blocks.building_block import BuildingBlock
 from ..blocks.periodic_block import PeriodicBlock
-from ..database.net_identity import Correspondence
+from ..database.net_identity import Correspondence, SlotMap, identify_as
+from ..nets.periodic_graph import PeriodicGraph
 from ..nets.topology import Topology
+from ..rods_sheets.periodic_builder import stack
 from .errors import DecompositionError
 from .network import NetEdge, Network
 from .units import Unit, UnitCopy
@@ -26,7 +28,7 @@ class BlocksByType:
     Attributes
     ----------
     topology : Topology
-        The net, as the database has it.
+        The net, as the database or :func:`pormake.stack` has it.
     nodes : dict of int to Unit
         The unit for every type of node.
     edges : dict of (int, int) to Unit
@@ -179,11 +181,13 @@ def choose_by_type(
     """
     nodes: dict[int, Counter[Unit | None]] = defaultdict(Counter)
     linkers: dict[tuple[int, int], Counter[Unit | None]] = defaultdict(Counter)
-    places = correspondence.by_vertex
-    for v, slot in zip(places.elements, places.slots, strict=True):
+    for v, slot in _on_all_slots(
+        correspondence.by_vertex, correspondence.by_node_slot
+    ):
         nodes[int(topology.node_types[slot])][vertices[v]] += 1
-    places = correspondence.by_edge
-    for e, slot in zip(places.elements, places.slots, strict=True):
+    for e, slot in _on_all_slots(
+        correspondence.by_edge, correspondence.by_edge_slot
+    ):
         a, b = (int(t) for t in topology.edge_types[slot])
         linkers[a, b][edges[e]] += 1
     on_nodes = _choose(topology, "nodes", nodes)
@@ -201,6 +205,71 @@ def choose_by_type(
         on_edges,
         tuple(replaced[k] for k in sorted(replaced)),
     )
+
+
+def choose_for_stack(
+    graph: PeriodicGraph,
+    vertices: Sequence[Unit | None],
+    edges: Sequence[Unit | None],
+) -> BlocksByType:
+    """Choose the units for a stack of sheets.
+
+    The net can have as many types of sheets as necessary, so that no unit is replaced
+    by another one.
+
+    Parameters
+    ----------
+    graph : PeriodicGraph
+        The net of the crystal, a chain.
+    vertices, edges : list of (Unit or None)
+        See :func:`units_on_net`.
+
+    Returns
+    -------
+    BlocksByType
+        The net from :func:`pormake.stack` with the shortest period, and the units.
+    """
+    n = len(vertices)
+    for n_sheets in range(1, n):
+        if n % n_sheets == 0:
+            try:
+                choice = _choose_on_stack(n_sheets, graph, vertices, edges)
+            except DecompositionError:
+                continue
+            if not choice.replaced:
+                return choice
+    return _choose_on_stack(n, graph, vertices, edges)
+
+
+def _choose_on_stack(
+    n_sheets: int,
+    graph: PeriodicGraph,
+    vertices: Sequence[Unit | None],
+    edges: Sequence[Unit | None],
+) -> BlocksByType:
+    """Choose the units for a stack with this number of types of sheets."""
+    topology = stack(n_sheets)
+    found = identify_as(graph, topology).correspondences[topology.name]
+    return choose_by_type(topology, found, vertices, edges)
+
+
+def _on_all_slots(
+    by_element: SlotMap, by_slot: SlotMap
+) -> Iterator[tuple[int, int]]:
+    """Yield what lies on which slot: all elements, and something for each slot.
+
+    The cell of the net can be larger than that of the crystal. Then the elements
+    of one cell of the crystal do not reach all slots.
+    """
+    yield from zip(
+        by_element.elements.tolist(), by_element.slots.tolist(), strict=True
+    )
+    reached = set(by_element.slots.tolist())
+    for element, slot in zip(
+        by_slot.elements.tolist(), by_slot.slots.tolist(), strict=True
+    ):
+        if slot not in reached:
+            yield element, slot
 
 
 def _choose[Kind: (int, tuple[int, int])](

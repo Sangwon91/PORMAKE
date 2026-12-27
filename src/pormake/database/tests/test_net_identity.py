@@ -21,6 +21,7 @@ from pormake.database.net_identity import (
     fingerprint,
     graph_from_topology,
     identify,
+    identify_as,
     topology_from_graph,
 )
 from pormake.database.net_search import RCSR_NAMES
@@ -275,6 +276,23 @@ def test_an_ambiguous_source_gives_no_name(with_rcsr):
     assert "qaa" not in net.names
     assert net.undecided == ("qaa",)
     assert any("how many separate nets" in note for note in net.notes)
+
+
+def test_a_graph_is_compared_with_one_net(bundled):
+    """The net can be one that no database has."""
+    stack = pormake.stack()
+    chain = graph_from_topology(pormake.stack(3))
+    found = identify_as(chain, stack)
+    assert found.names == ("stack",)
+    assert found.certainty == Certainty.PROVEN
+    assert found.periodicity == 1
+    check(chain, stack, found.correspondences["stack"])
+
+    net = graph_from_topology(bundled.get_topo("dia"))
+    other = identify_as(net, stack)
+    assert other.names == ()
+    assert other.certainty == Certainty.NOT_KNOWN
+    assert other.correspondences == {}
 
 
 def test_missing_rcsr_data_is_mentioned(bundled):
