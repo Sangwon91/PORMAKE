@@ -585,6 +585,14 @@ and crystals that are built again.
 
 ## Taking crystals apart
 
+The projection along parallel rods or sheets drops the corresponding
+coordinates of lattice translations in an integer basis. To compare two
+finite copies held by periodic neighbours, subtract the first neighbour's
+image from every image in the ordered list. Compare the unit, the resulting
+neighbours, the linkers and bond counts exactly. Average the centres after
+putting them in the same image. No distance cutoff decides which copies
+are one vertex. The cycles must span the remaining directions.
+
 Values that are not listed either limit the time of a search or decide details of one
 module. They are at the top of the modules, each with its reason.
 

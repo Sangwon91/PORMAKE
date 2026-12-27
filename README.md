@@ -1420,7 +1420,16 @@ The `convention` decides where to cut. With finite blocks, all bonds to the same
 
 For a crystal with rods or sheets, `pm.PeriodicBuilder()` has the same method. These frameworks keep one point per bond.
 
-If a crystal cannot be described that way, for example because two linkers join the same two nodes, this raises a `DecompositionError` with the reason. `parts.net.units_by_slot` gives the unit for each slot of `parts.net.topology` when units of one type differ.
+When the known net cannot take the units, `choice.is_own` is true. The net then
+has the geometry of the crystal and a type for each distinct unit. Look in
+`choice.edges` before exchanging a linker. A negative key distinguishes linkers
+between the same types of nodes. Parallel or consecutive linkers can appear in
+`choice.nodes` with two neighbours. The build can turn blocks differently from
+the crystal. Use `parts.replace(...).build()` to keep their places and turns.
+
+`parts.write("parts")` saves the types and a recipe for the files in
+`decomposition.json`. If no net can describe the units, `blocks_by_type` raises
+`DecompositionError` with the reason.
 
 Some options for real crystals:
 

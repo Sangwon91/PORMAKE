@@ -191,6 +191,12 @@ The net is named and the crystal is built again only when the user asks for it. 
 PORMAKE can build it. So sheets on top of each other are called `stack`, as `pormake.stack()` calls them, although RCSR
 has chains too: its `qka` consists of chains that wind around each other, where no sheet can lie.
 
+`framework_net.py` keeps identification of the graph separate from the
+choice of blocks. `blocks_by_type.py` assigns types on the crystal's own
+slots when a known net cannot take all units. `rods.py` projects mixed
+frameworks onto a layer or chain. The proof still uses the full graph of
+their bonds. The web page reads the same choice as a Python script.
+
 Where atoms are disordered about a symmetry element, one arrangement is first chosen at every
 place by itself. If that breaks the symmetry of the file, `common_symmetry.py` looks for the
 largest subgroup of its operations under which every place keeps one of its best selections, and
@@ -349,6 +355,7 @@ of a `Topology`.
 | **Chance draws linkers, not types.** Each linker has one lot, which depends only on the seed and its slot, and counts for one type only: its class, if that is drawn from, else its type of edges. A share is rounded for all types that have it together. | The number that is reported is the number that is missing, whatever the symmetry and the order of the choices, and the draws of two types are independent. | `src/pormake/web/tests/test_web_defects.py::test_no_linker_is_drawn_twice`, `src/pormake/web/tests/test_web_defects.py::test_classes_are_drawn_independently`, `src/pormake/web/tests/test_web_defects.py::test_shares_stay_when_the_symmetry_is_lowered` |
 | **Every draw of nodes can be taken out.** A rod or sheet has one lot for all of its periods, and nodes that `remove_nodes` would refuse are passed over. | A draw by chance must not end in an error. | `src/pormake/rods_sheets/tests/test_periodic_defects.py::test_rods_that_can_be_missing_together_are_drawn`, `src/pormake/assembly/tests/test_draws.py::test_the_last_node_is_never_drawn` |
 | **One joint joins two copies of units.** With finite blocks a point holds every bond to one neighbour. | The number of neighbours gives the slot. Counting bonds would turn a chelating linker into a node. | `src/pormake/decomposer/tests/test_blocks_by_type.py::test_one_point_per_neighbor`, `src/pormake/assembly/tests/test_several_bonds.py`, `src/pormake/blocks/tests/test_joint_bonds.py` |
+| **A saved type keeps its slots.** The order of nodes and edges within each list stays fixed. | Exchanging a linker must affect the same edges after reading the file. | `src/pormake/nets/tests/test_topology.py::test_write_cgd`, `src/pormake/decomposer/tests/test_blocks_by_type.py::test_a_linker_and_a_direct_bond_on_one_pair` |
 | **An open end has no bond.** `BuildingBlock.anchors` holds -1 there, which must be tested for before it is used as an index. | -1 would mean the last atom, and a wrong bond would follow without an error. | `src/pormake/assembly/tests/test_build_open_ends.py`, `src/pormake/blocks/tests/test_building_block.py` |
 | **A bond carries the lattice image it leads to**, from the slot to the CIF file. Folding atoms into the cell moves them by whole lattice vectors only. | The nearest copy of an atom is the wrong one when a bond is stretched, and a shifted atom changes bond lengths. | `src/pormake/assembly/tests/test_build_orientation.py::TestJoints::test_bonds_lead_to_the_copies_that_the_net_joins`, `src/pormake/assembly/tests/test_framework.py::test_wrap_changes_no_distance` |
 | **Input that cannot be right is an error; a poor fit is a warning.** A block needs one connection point per neighbour of its slot. Blocks that fit badly are built, and the log and `info` say how badly. | Users screen many combinations and sort them by the numbers in `info`. | `src/pormake/assembly/tests/test_builder.py::test_node_block_must_have_one_connection_point_per_neighbor`, `src/pormake/assembly/tests/test_build_orientation.py::TestJoints::test_long_joints_are_reported` |

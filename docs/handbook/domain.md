@@ -60,12 +60,16 @@ One edge type can contain several symmetry edge classes. `edge_bbs` in
 `Builder.build_by_type` accepts both as keys, and the class wins when both match
 an edge. `topology.describe(symmetry_edge_type=True)` lists the classes.
 
-`Topology` stores all types in the ASE tags of its atoms: node types as numbers
+`Topology` stores all types in the ASE tags of its atoms, node types as numbers
 from 0, symmetry edge classes as negative numbers.
+
+On the own net of a crystal these numbers can also describe which slots take
+the same unit. Their order is that of the first occurrence in the slots. They
+make no claim about the symmetry of the crystal.
 
 **Lowering the symmetry** of a net (`src/pormake/nets/subgroups.py`) removes symmetry
 operations but no slots. Slots that were equivalent become independent, so one
-type splits into several. In P1 every slot has its own type.
+type splits into several. Lowering to P1 gives every slot its own type.
 `src/pormake/nets/group_names.py` finds the symbol of what is left from the operations
 alone.
 
@@ -227,6 +231,10 @@ repeated along `a` and `b` does the same for sheets. The reasons for this model 
 
 Finite blocks may sit on other nodes of the same layer or chain. How many copies of them there
 are per period follows from the connection points of the rods.
+When taking a crystal apart, copies of the same finite unit held by the same
+periodic neighbours through the same joints share one projected vertex. A
+bond to the next copy along the rod disappears in projection. In that case
+only the full net of blocks retains the bonds.
 
 Rods can also lie on a net that repeats in three directions. A **strand** is a row of its
 nodes and edges that goes on without end, and a rod takes the place of a whole strand. In
@@ -300,6 +308,23 @@ and no blocks. It is an entry of `Decomposition.nets` and no option of `decompos
 
 The **own net** of a crystal has its vertices, lengths and angles. The **ideal net** is the
 known net of the same name with all lengths taken from the blocks.
+
+`parts.net.blocks_by_type` first tries the known net or a stack. Units of one
+family there can stand for other shapes of the same family. The result lists
+the omitted shapes in `replaced`. If no name is known or a type needs different
+families, `is_own` is true. Each unit then keeps its shape. Nodes of the same
+unit and degree have one type. Edges have the pair of end types, with a
+negative class for each linker where the pair alone would be ambiguous.
+A direct bond is the default for a pair with no linker on some edges.
+To use the crystal's own units and geometry even when a known net fits,
+take `parts.net.blocks_on_crystal`. This is the recipe that `parts.write`
+saves with the blocks, so reading it needs no catalogue of nets.
+
+Parallel linkers become nodes of degree two. A chain of linkers gets a separate
+topology for the recipe, with a node for each linker in the chain. This leaves
+the slot of the whole chain in `parts.net.topology` intact. A build by type
+recovers neighbours, but the net alone leaves the assignment of connection
+points to neighbours open.
 
 A **proof** consists of five **checks**. The first two say whether the decomposition is
 right. The blocks are laid back into the crystal, where they have to hold every atom and bond

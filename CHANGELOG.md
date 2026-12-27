@@ -360,7 +360,7 @@ methods are the same as well. Please check these points:
   crystal it takes the arrangement that agrees with the occupancies, and refuses the file
   if there is none. Of those that agree equally well, it takes one with the highest symmetry:
   ZIF-8 has the space group I23 with one position of each methyl group, not P1.
-  `parts.net.blocks_by_type` gives a known net with the units for its types, to go on with
+  `parts.net.blocks_by_type` gives a net with the units for its types, to go on with
   `build_by_type` of `Builder`, or of `PeriodicBuilder` for rods and sheets. Tests compare the nets and units of 35 crystals with the publications.
   The web page does the same under "Crystal to blocks", where a crystal can also be cut by
   hand. It works in a web browser (Pyodide), too.
@@ -448,6 +448,13 @@ methods are the same as well. Please check these points:
 - `CITATION.cff` and a section in the README say how to cite PORMAKE.
 
 ### Changed
+
+- `parts.net.blocks_by_type` also works on unnamed nets, with different units on
+  one type of a known net, and with finite nodes between parallel rods or sheets.
+  `is_own` tells when it uses the crystal's net. Linkers can have negative edge
+  classes or their own two-connected nodes. The web page uses the same choice.
+  `Topology.write_cgd` keeps types in a comment, and `parts.write` includes
+  the file names for a build by type in the JSON.
 
 - The modules are in folders by what they do, for example `pormake.nets.topology` and
   `pormake.assembly.builder`. Scripts for 0.2 need not change their imports: all addresses

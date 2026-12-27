@@ -151,6 +151,13 @@ Choose `convention` for the cuts. For finite units count neighbours, even when
 two carboxylates hold the same cluster. Use `unit.block` for exchanges. A bundled
 block named by `unit.known_as` may have separate points for those bonds.
 
+To build a new framework by type, use `choice = parts.net.blocks_by_type`
+and pass `choice.topology, choice.node_bbs, choice.edge_bbs` to
+`build_by_type`. Use `PeriodicBuilder` if `parts.net.has_rods`, otherwise
+`Builder`. When `choice.is_own` is true, keep the supplied topology even if
+the graph has a known name. Check `choice.nodes` for two-connected linkers
+and `choice.edges` for negative class keys before making an exchange.
+
 `parts.rank_blocks("linker1")` finds the blocks that suit the place of a unit, the best first: `fits[0].block` goes into `replace`. It builds 20 of them, which takes seconds. Look at `fit.is_sound`, `fit.doubts` and `fit.refusal`, and at `fit.has_same_ends`: it is false if the block binds with other elements. Charges are not compared.
 
 `build` changes the crystal itself: all interpenetrating nets and layers are there, and what stays keeps its place and turn. `build(framework=0)` gives one net alone, `build(net="ideal")` the regular geometry of the net. `new.info["units"]` names the unit whose place it is for every slot.
