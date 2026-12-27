@@ -214,7 +214,9 @@ async function addWanted(files) {
       await useBlock(file.name, await file.text());
       const { connection_points: points } = state.uploads.get(file.name);
       const names = namesIn($("blocks-wanted").value).filter((name) => name !== file.name && !/^\d+$/.test(name));
-      if (points === 2) $("linker-wanted").value = file.name;
+      // A sheet may have just two points. A linker between rods may have four.
+      const linker = points === 2 || (points % 2 === 0 && names.some(repeats));
+      if (!repeats(file.name) && linker) $("linker-wanted").value = file.name;
       else $("blocks-wanted").value = [...names, file.name].join(", ");
     }
     if (state.place) redrawPicker();

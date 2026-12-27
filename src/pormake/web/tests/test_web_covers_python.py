@@ -272,7 +272,7 @@ ON_PAGE = {
     "parse_cgd": "#net-text",
     "periodic_block_names": "#blocks",
     "single_atom": "#atom",
-    "rank_nets": "#find-nets",
+    "rank_nets": "#blocks-wanted",
     "rank_nets(linker)": "#linker-wanted",
     "rank_nets(periodicity)": "#wanted-periodicity",
     "NetFit": "#found-nets",
@@ -608,3 +608,12 @@ def test_the_controls_exist(capsys):
     }
 
     assert set(ON_PAGE.values()) <= offered
+
+
+@pytest.mark.parametrize("block", ["Zn-MOF-74", "Zn2-bdc2"])
+def test_the_net_search_accepts_periodic_blocks(block):
+    """The same input accepts finite nodes, rods and sheets."""
+    from pormake.web.rankings import check_wanted
+
+    given = {block: pm.Database().get_bb(block)}
+    assert check_wanted(given, None) == (given, None)

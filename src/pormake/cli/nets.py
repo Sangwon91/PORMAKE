@@ -8,7 +8,7 @@ from .arguments import Commands, position
 from .messages import UsageError, explain, show_only_warnings
 
 if TYPE_CHECKING:
-    from ..blocks.building_block import BuildingBlock
+    from ..blocks.periodic_block import Block
     from ..database import Database
 
 
@@ -26,7 +26,8 @@ def add_to(commands: Commands) -> None:
         "blocks",
         metavar="BLOCK",
         nargs="+",
-        help="the building blocks on the nodes, such as N10 N409, or only how "
+        help="the building blocks on the nodes, such as N10 N409, one rod "
+        "or sheet such as Zn-MOF-74 or Zn2-bdc2, or only how "
         "many connection points they have, such as 3 4",
     )
     nets.add_argument(
@@ -103,6 +104,8 @@ def _list(database: "Database", args: argparse.Namespace) -> None:
 
 def _rank(database: "Database", args: argparse.Namespace) -> None:
     """List the nets that suit the shapes of the blocks."""
+    from ..blocks.building_block import BuildingBlock
+    from ..blocks.periodic_block import PeriodicBlock
     from ..ranking.nets import rank_nets
 
     blocks = [_load(database, name) for name in args.blocks]
@@ -119,10 +122,14 @@ def _rank(database: "Database", args: argparse.Namespace) -> None:
     except ValueError as error:
         raise UsageError(error) from None
     if not fits:
-        raise UsageError(
-            "there is no net whose nodes have as many neighbors as these "
-            "blocks have connection points"
-        )
+        match blocks[0]:
+            case PeriodicBlock():
+                raise UsageError("none of the nets tried suits these blocks")
+            case BuildingBlock():
+                raise UsageError(
+                    "there is no net whose nodes have as many neighbors as "
+                    "these blocks have connection points"
+                )
     # A block from a file is named by its path, as in "pormake build".
     given = dict(zip(map(id, blocks), args.blocks, strict=True))
     rows = [("net", "strain", "closest atoms", "RMSD", "blocks by node type")]
@@ -152,26 +159,15 @@ def _rank(database: "Database", args: argparse.Namespace) -> None:
     )
 
 
-def _load(database: "Database", name: str) -> "BuildingBlock":
+def _load(database: "Database", name: str) -> "Block":
     """Return a block that can go on a net together with others."""
-    from ..blocks.building_block import BuildingBlock
-    from ..blocks.periodic_block import PeriodicBlock
     from ..web.blocks import load_block
     from ..web.messages import SelectionError
 
     try:
-        block = load_block(database, name)
+        return load_block(database, name)
     except SelectionError as error:
         raise explain(error) from error
-    match block:
-        case BuildingBlock():
-            return block
-        case PeriodicBlock():
-            raise UsageError(
-                f"{name} is a rod or a sheet. Nets are only ranked for blocks "
-                "that end on all sides. 'pormake topology hcb' lists the rods "
-                "for a layer"
-            )
 
 
 def _print_table(rows: Sequence[tuple[str, ...]]) -> None:

@@ -1483,7 +1483,7 @@ def test_nets_are_ranked_for_blocks(few_nets):
         ({"blocks": ["N9999"]}, "no building block called 'N9999'"),
         ({"blocks": ["my.xyz"]}, "was not sent"),
         ({"blocks": ["E14"]}, "E14 is a linker"),
-        ({"blocks": ["Zn-MOF-74"]}, "Zn-MOF-74 is a rod"),
+        ({"blocks": ["Zn-MOF-74", "N16"]}, "one rod or sheet"),
         ({"blocks": ["N16"], "linker": "N10"}, "N10 is no linker"),
         ({"blocks": ["N16"], "linker": "Zn-MOF-74"}, "does not go on an edge"),
     ],
@@ -1503,6 +1503,32 @@ def layer_client(layer_cache):
     with pytest.MonkeyPatch.context() as patch:
         patch.setenv("PORMAKE_CACHE_DIR", str(layer_cache))
         yield Client(Application())
+
+
+def test_only_a_rod_needs_rcsr_to_rank_nets(few_nets):
+    address = "/api/topologies/ranking"
+    answer = few_nets.post(address, {"blocks": ["Zn-MOF-74"]})
+    assert_refused(answer, 503, "RCSR", "2dall.txt")
+    body = {"blocks": ["Zn2-bdc2"], "linker": "dabco"}
+    (result,) = few_nets.post(address, body).lines
+    assert result["is_complete"]
+    (fit,) = result["nets"]
+    assert fit["name"] == "stack"
+    assert fit["nodes"] == {"0": "Zn2-bdc2"}
+
+
+def test_rank_nets_for_a_rod_with_a_linker_of_four_arms(layer_cache):
+    # A ranking needs no other RCSR file, even in the worker process.
+    database = pormake.Database(rcsr_files=layer_cache / "2dall.txt")
+    layer_client = Client(Application(database))
+    body = {"blocks": ["Zn-MOF-74"], "linker": "dobdc-ring"}
+    (answer,) = layer_client.post("/api/topologies/ranking", body).lines
+    assert answer["is_complete"]
+    best = answer["nets"][0]
+    assert best["name"] == "hcb"
+    assert best["nodes"] == {"0": "Zn-MOF-74"}
+    assert best["edges"] == ["0-0"]
+    assert not best["overlaps"]
 
 
 def test_rods_and_sheets_are_listed_with_their_periods(client):
