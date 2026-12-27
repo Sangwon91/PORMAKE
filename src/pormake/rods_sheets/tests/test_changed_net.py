@@ -1,8 +1,10 @@
 """Where the blocks of a crystal go if its cell changes."""
 
+import ase
 import numpy as np
 import pytest
 
+import pormake as pm
 from pormake.assembly.resting_blocks import compare_ends
 from pormake.rods_sheets.block_net import BlockNet
 from pormake.rods_sheets.changed_net import Places, change
@@ -166,3 +168,39 @@ def test_nothing_moves_without_a_new_block():
     np.testing.assert_allclose(
         solution.blocks[0].atoms.positions, places.net.blocks[0].atoms.positions
     )
+
+
+@pytest.mark.parametrize("miss", [0.0, 0.05])
+def test_an_ion_in_the_middle_of_a_ring_stays_there(miss):
+    """All bonds of the ring to the ion are one joint, and that has no direction.
+
+    The point is in the middle of the bonds, which is where the ion is, whatever the
+    file says about the last digit.
+    """
+    size, corners = 5.0, 2.6 * np.vstack([np.eye(3)[:2], -np.eye(3)[:2]])
+    middle = np.array([[miss, 0.0, 0.0]])
+    arms = size / 2.6 * corners
+    atoms = ase.Atoms("O4X5", np.vstack([corners, middle / 2, arms]))
+    bonds = [(k, (k + 1) % 4) for k in range(4)]
+    bonds += [(k, 4) for k in range(4)] + [(k, 5 + k) for k in range(4)]
+    ring = pm.BuildingBlock.from_atoms(atoms, "ring", bonds)
+    ring.holders = [[0, 1, 2, 3], [0], [1], [2], [3]]
+    ends = [[0.0, 0.0, size], [0.0, 0.0, -size]]
+    places = np.vstack([middle, middle / 2, middle + ends])
+    ion = pm.BuildingBlock.from_atoms(
+        ase.Atoms("KX3", places), "ion", [(0, 1), (0, 2), (0, 3)]
+    )
+    joints = [
+        [0, 0, 1, 0, 0, 0, 0],
+        [0, 1, 0, 3, 1, 0, 0],
+        [0, 2, 0, 4, 0, 1, 0],
+        [1, 1, 1, 2, 0, 0, 1],
+    ]
+    net = BlockNet([ring, ion], [STILL, STILL], np.array(joints))
+    centers = [b.connection_points.mean(axis=0) for b in net.blocks]
+    solution = change(
+        Places(net, 2 * size * np.eye(3), np.array(centers), 3), [None, None]
+    )
+    solution.check("the net of the crystal")
+    np.testing.assert_allclose(solution.bends, 0, atol=1e-4)
+    np.testing.assert_allclose(solution.gaps, 0, atol=1e-9)

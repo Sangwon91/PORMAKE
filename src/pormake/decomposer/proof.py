@@ -652,7 +652,7 @@ def _check_net(
             settle=settles,
         )
     except DecompositionError as error:
-        return Check(kind, name, str(error))
+        return Check(kind, name, str(error).removesuffix("."))
     return _judge_known(kind, name, crystal, framework, whole, atoms, deadline)
 
 
