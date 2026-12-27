@@ -199,6 +199,14 @@ each methyl group. A selection that costs more is never taken for the sake of sy
 subgroup suits all places, the one in the way is chosen as before. So is everything if the
 search is given up, or if the numbers of atoms would change.
 
+When a choice leaves a gap, `disorder.py` considers nearby positions too. Copies
+can share a solution only if all the costs and conditions agree and no count
+groups several positions around an atom outside the region. If the file is
+ambiguous and the choice leaves only molecules, `connecting.py` tries paths
+through the disordered positions between the atoms around them. It checks for
+repetition with the bonds of the resulting crystal, including their cell images.
+Such a choice is always a doubt. Only `ambiguous="accept"` takes it.
+
 ## Folders
 
 Each folder in `src/pormake/` does one thing for the user and has its tests in `tests/`.
@@ -306,7 +314,7 @@ groups above it:
 | Group | Modules in `src/pormake/decomposer/` | Responsibility |
 | --- | --- | --- |
 | 1. Base | `errors.py`, `options.py`, `elements.py`, `graph.py` | The error; the options and their values; what is a metal; graphs whose bonds carry an image |
-| 2. Reading | `cif_file.py`, `selection.py`, `common_symmetry.py`, `positions.py`, `puzzle.py`, `equal_parts.py`, `disorder.py`, `bonding.py`, `valence.py`, `listed_bonds.py`, `crystal.py`, `hydrogen_bonds.py` | From a file to one arrangement of atoms with bonds; what the bonds of an atom tell about its charge and missing hydrogen |
+| 2. Reading | `cif_file.py`, `selection.py`, `common_symmetry.py`, `positions.py`, `puzzle.py`, `equal_parts.py`, `bonding.py`, `connecting.py`, `disorder.py`, `valence.py`, `listed_bonds.py`, `crystal.py`, `hydrogen_bonds.py` | From a file to one arrangement of atoms with bonds and what the bonds of an atom tell about its charge and missing hydrogen |
 | 3. Taking stock | `contents.py`, `hydrogen.py` | What every atom belongs to; charges; hydrogen atoms |
 | 4. Units | `ligands.py`, `cutting.py`, `matching.py`, `units.py`, `periods.py`, `forms.py`, `recognition.py`, `network.py` | Cuts, blocks, their names, and how they are joined |
 | 5. Building again | `comparison.py`, `crystal_scaler.py`, `rebuild.py`, `rods.py`, `any_directions.py`, `movement.py`, `framework_net.py`, `extension.py`, `blocks_by_type.py`, `laying_back.py`, `proof.py`, `taking_places.py`, `whole_crystal.py`, `exchanges.py`, `redesign.py` | Nets, frameworks made of the parts, and their distance from the crystal; which blocks suit the place of a unit |

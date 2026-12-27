@@ -357,8 +357,11 @@ methods are the same as well. Please check these points:
   extension by which frameworks with rods are usually named, and `write` saves
   everything. Rods, sheets, frameworks without metal atoms, interpenetrating frameworks
   and, as an option, frameworks held by hydrogen bonds are included. Of a disordered
-  crystal it takes the arrangement that agrees with the occupancies, and refuses the file
-  if there is none. Of those that agree equally well, it takes one with the highest symmetry:
+  crystal it takes the arrangement that agrees with the occupancies, and refuses an
+  ambiguous framework by default. With `ambiguous="accept"` it can try to keep a
+  linker intact when the first choice leaves only molecules. It reports the doubt
+  and any difference in composition. Of arrangements that agree equally well, it
+  takes one with the highest symmetry:
   ZIF-8 has the space group I23 with one position of each methyl group, not P1.
   `parts.net.blocks_by_type` gives a known net with the units for its types, to go on with
   `build_by_type` of `Builder`, or of `PeriodicBuilder` for rods and sheets. Tests compare the nets and units of 35 crystals with the publications.
