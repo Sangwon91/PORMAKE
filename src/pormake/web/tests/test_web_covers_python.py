@@ -185,6 +185,8 @@ ON_PAGE = {
     "Decomposition.build": "#rebuild-start",
     "Decomposition.find": "#found-units",
     "Decomposition.nets": "#other-nets",
+    "Decomposition.rank_blocks": "/api/decompositions/ranking",
+    "Decomposition.rank_blocks(blocks)": "#upload",
     "Decomposition.replace": "#rebuild",
     "Decomposition.summary": "#apart-details",
     "Decomposition.verify": "#proof",
@@ -194,6 +196,10 @@ ON_PAGE = {
     "Design.build": "#rebuild-start",
     "Design.build(framework)": "#rebuild-framework",
     "Design.build(net)": "#rebuild-net",
+    "Design.rank_blocks": "/api/decompositions/ranking",
+    "Design.rank_blocks(blocks)": "#upload",
+    "Design.rank_blocks_in_steps": "/api/decompositions/ranking",
+    "Design.rank_blocks_in_steps(blocks)": "#upload",
     "Design.replace": "#rebuild",
     "Framework.view": "#viewer",
     "Framework.write_cif": "#download",
@@ -302,6 +308,7 @@ _BY_OPTION = "an option of the page does it for all blocks of a structure"
 _WHY_REMOVED = "the error about an unknown name says why a block is gone"
 _FOR_PROGRAMS = "gives a program the data that the page shows"
 _HOW_MANY_NETS = "more of them would take the page minutes"
+_HOW_MANY_BLOCKS = "the best of the others can be built one by one"
 _COLLECTS = "goes through many files for hours, in a folder that it keeps"
 _OF_GRAPHS = "for graphs that a program makes; the page has nets with a file"
 _WITHOUT_NETWORK = "for programs without network; the page downloads the files"
@@ -316,6 +323,10 @@ NOT_NEEDED = {
     "check_blocks": "rank_nets calls it",
     "find_defect": _CHECK,
     "refuse_defects": _CHECK,
+    "BlockFit": "one line of the list of blocks that suit a place",
+    "Decomposition.rank_blocks(n_built)": _HOW_MANY_BLOCKS,
+    "Design.rank_blocks(n_built)": _HOW_MANY_BLOCKS,
+    "Design.rank_blocks_in_steps(n_built)": _HOW_MANY_BLOCKS,
     "rank_nets(database)": "the page has one database",
     "rank_nets(max_slots)": _HOW_MANY_NETS,
     "rank_nets(n_built)": _HOW_MANY_NETS,

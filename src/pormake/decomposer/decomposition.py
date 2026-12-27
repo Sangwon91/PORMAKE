@@ -8,7 +8,7 @@ in the crystal. :meth:`Decomposition.verify` proves the answer, and
 
 import json
 from collections import Counter, defaultdict
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Unpack, override
@@ -25,6 +25,7 @@ from .crystal import Crystal, SetAside, read_crystal
 from .cutting import find_cuts
 from .elements import HYDROGEN
 from .errors import DecompositionError
+from .exchanges import BlockFit
 from .extension import ExtensionNet, find_extension_net
 from .framework_net import FrameworkNet
 from .graph import add, copies_per_cell, reduce_cell, subtract
@@ -506,6 +507,28 @@ class Decomposition:
             The new material. Its method ``build`` makes the structure.
         """
         return Design(self, {}).replace(blocks)
+
+    def rank_blocks(
+        self,
+        name: str,
+        blocks: Iterable[Block] | None = None,
+        *,
+        n_built: int = 20,
+        **options: Unpack[BuildOptions],
+    ) -> list[BlockFit]:
+        """Find the blocks that suit the place of a unit, the best first.
+
+        Parameters
+        ----------
+        name, blocks, n_built, **options
+            See :meth:`Design.rank_blocks`.
+
+        Returns
+        -------
+        list of BlockFit
+        """
+        design = Design(self, {})
+        return design.rank_blocks(name, blocks, n_built=n_built, **options)
 
     def build(self, **options: Unpack[BuildOptions]) -> Framework:
         """Build the framework from its blocks.

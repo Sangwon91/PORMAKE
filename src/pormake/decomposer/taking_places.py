@@ -207,7 +207,7 @@ def take_rod_place(new: PeriodicBlock, old: PeriodicBlock) -> Pose:
         If the block has another number of connection points.
     """
     poses = [
-        _turned_closest(pose, old)
+        turned_closest(pose, old)
         for pose in find_poses(
             new, old.connection_points, outward(old), old.lattice
         )
@@ -236,7 +236,7 @@ def take_rod_place(new: PeriodicBlock, old: PeriodicBlock) -> Pose:
     return poses[int(np.argmin(np.round(costs, 6)))]
 
 
-def _turned_closest(pose: Pose, old: PeriodicBlock) -> Pose:
+def turned_closest(pose: Pose, old: PeriodicBlock) -> Pose:
     """Turn a rod about its axis as far as its bonds and connection points ask for.
 
     Poses are found in steps of some degrees. A sheet has no such freedom.

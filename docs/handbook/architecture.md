@@ -287,7 +287,7 @@ needs a place here:
 | | 2. What there is | `nets.py`, `packings.py`, `blocks.py`, `defects.py`, `rankings.py`, `catalog.py`, `answers.py` | Nets, blocks and packings as the page shows them; caps and vacancies; the best nets; lists of all; how answers are sent |
 | | 3. The choice | `selection.py`, `combinations.py` | What a visitor chose, as objects of the library; several blocks in one place |
 | | 4. Building | `builds.py`, `batches.py`, `python_code.py`, `changes.py` | One structure or many; the same as a script; exchange, cap and remove afterwards |
-| | 5. Crystals | `crystals.py`, `decompositions.py` | Crystals of the visitor, and their parts |
+| | 5. Crystals | `crystals.py`, `decompositions.py`, `exchanges.py` | Crystals of the visitor, their parts, and the blocks that suit the place of one |
 | | 6. Requests | `request_body.py`, `crystal_requests.py` | From what a browser sends to objects |
 | | 7. Entrance | `app.py`, `server.py` | Which address does what; the server |
 | `compat/` | | `old_addresses.py`, `utils.py` | Where the modules of version 0.2 are now; its helpers |
@@ -304,7 +304,7 @@ groups above it:
 | 2. Reading | `cif_file.py`, `selection.py`, `common_symmetry.py`, `positions.py`, `puzzle.py`, `equal_parts.py`, `disorder.py`, `bonding.py`, `valence.py`, `listed_bonds.py`, `crystal.py`, `hydrogen_bonds.py` | From a file to one arrangement of atoms with bonds; what the bonds of an atom tell about its charge and missing hydrogen |
 | 3. Taking stock | `contents.py`, `hydrogen.py` | What every atom belongs to; charges; hydrogen atoms |
 | 4. Units | `ligands.py`, `cutting.py`, `matching.py`, `units.py`, `periods.py`, `forms.py`, `recognition.py`, `network.py` | Cuts, blocks, their names, and how they are joined |
-| 5. Building again | `comparison.py`, `closing.py`, `crystal_scaler.py`, `rebuild.py`, `rods.py`, `any_directions.py`, `movement.py`, `framework_net.py`, `extension.py`, `blocks_by_type.py`, `laying_back.py`, `proof.py`, `taking_places.py`, `whole_crystal.py`, `redesign.py` | Nets, frameworks made of the parts, and their distance from the crystal |
+| 5. Building again | `comparison.py`, `closing.py`, `crystal_scaler.py`, `rebuild.py`, `rods.py`, `any_directions.py`, `movement.py`, `framework_net.py`, `extension.py`, `blocks_by_type.py`, `laying_back.py`, `proof.py`, `taking_places.py`, `whole_crystal.py`, `exchanges.py`, `redesign.py` | Nets, frameworks made of the parts, and their distance from the crystal; which blocks suit the place of a unit |
 | 6. Entrance | `decomposition.py`, `library_index.py`, `library.py` | One crystal; many files |
 
 `src/pormake/__init__.py` loads the public classes on first use, so `import pormake` is

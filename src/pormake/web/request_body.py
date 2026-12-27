@@ -37,6 +37,9 @@ MAX_BODY_BYTES = 8 * MAX_UPLOAD_BYTES
 
 # More kinds of nodes than any net of RCSR has.
 _MAX_SEARCHED_NUMBERS = 50
+# Blocks that are compared with a unit of a crystal. The most bundled ones that are
+# connected alike are some hundred rods.
+_MAX_CANDIDATES = 3000
 
 
 #: The JSON object that came with a request. Anything can be in it, so its values
@@ -241,6 +244,18 @@ def read_exchange(body: Body) -> dict[str, str]:
     if not isinstance(blocks, dict) or len(blocks) > decompositions.MAX_UNITS:
         raise bad_request("blocks must be an object with a few entries.")
     return {unit: read_text(blocks, unit) for unit in blocks}
+
+
+def read_candidates(body: Body) -> tuple[str, list[str]]:
+    """Return the name of a unit, and those of blocks that may take its place."""
+    names = body.get("candidates")
+    if (
+        not isinstance(names, list)
+        or not 0 < len(names) <= _MAX_CANDIDATES
+        or not all(isinstance(name, str) and name for name in names)
+    ):
+        raise bad_request("candidates must be a list of names of blocks.")
+    return read_text(body, "unit"), list(dict.fromkeys(names))
 
 
 def read_target(body: Body) -> tuple[StartingNet, int | None]:

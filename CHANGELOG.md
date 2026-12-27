@@ -370,6 +370,11 @@ methods are the same as well. Please check these points:
   `net="ideal"` uses the regular geometry of the net, and `info["units"]` names the unit
   for every slot. Linkers with several bonds at a time to a node can be exchanged as well, and so
   can those in chains and in layers of rods.
+- `Decomposition.rank_blocks("linker1")` finds the blocks that suit the place of a unit of a crystal. It
+  tells how far their bonds miss the directions of those of the unit, builds the best 20 in the crystal
+  and sorts them by the strain; blocks of your own can be compared in the same way.
+  `Design.rank_blocks` does this after other exchanges, and `rank_blocks_in_steps` tells what is known
+  in between. The web page does the same with "Find the best" next to a unit.
 - Defects and larger cells in finished frameworks: crystals that were built from their parts, stacked
   layers, interpenetrating nets, and structures whose atoms were relaxed. `make_supercell` repeats
   the cell, `draw_blocks` chooses blocks at random by their names, such as `linker1`, and `remove_blocks`

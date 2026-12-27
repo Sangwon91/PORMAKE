@@ -4,7 +4,7 @@ from collections.abc import Callable
 from http import HTTPStatus
 
 from ..blocks.periodic_block import Block
-from . import crystals, decompositions
+from . import crystals, decompositions, exchanges
 from .answers import (
     RequestError,
     Response,
@@ -18,6 +18,7 @@ from .messages import BusyError, Facts, Failure, SelectionError
 from .processes import Events, Runner
 from .request_body import (
     Body,
+    read_candidates,
     read_changes,
     read_crystal_name,
     read_cuts,
@@ -81,6 +82,7 @@ class CrystalRequests:
             ("POST", r"/api/crystals/code", self._write_cuts),
             ("POST", r"/api/decompositions", self._take_apart),
             ("POST", r"/api/decompositions/builds", self._rebuild),
+            ("POST", r"/api/decompositions/ranking", self._rank),
             ("POST", r"/api/decompositions/code", self._write_parts),
         ]
 
@@ -179,6 +181,35 @@ class CrystalRequests:
                 framework,
                 changes,
                 caps,
+            ),
+        )
+
+    def _rank(self, body: Body) -> Response:
+        """Tell which blocks suit the place of a unit, and stream what is known.
+
+        The first line compares their shapes. Another one follows after every block that
+        was built in the crystal.
+        """
+        load = self._load_from(read_uploads(body))
+        unit, names = read_candidates(body)
+        candidates = {name: resolve_reference(name, load) for name in names}
+        blocks = {
+            name: resolve_reference(reference, load)
+            for name, reference in read_exchange(body).items()
+            if name != unit
+        }
+        net, framework = read_target(body)
+        return self._answer_about(
+            body,
+            lambda name, text, options, max_atoms: self._decompositions.start(
+                exchanges.rank,
+                name,
+                text,
+                options,
+                max_atoms,
+                exchanges.Place(unit, blocks, net, framework),
+                candidates,
+                in_parts=True,
             ),
         )
 
