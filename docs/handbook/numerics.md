@@ -430,9 +430,15 @@ ends with a strain between 7.6 and 9.1, although there is an arrangement with 1.
 
 ### Volume and strain
 
-A net that can fold up keeps the volume that the scaler gave it. For all others the limit is half
-of the largest volume that the lengths of the joints allow: sound frameworks with bent linkers
-keep more, and several nets have to shrink to it before their strain is small.
+A net that can fold up keeps the volume that the scaler gave it. For other
+nets the limit is half the largest volume that the lengths of the joints
+allow. Several nets have to shrink to it before their strain is small.
+Both limits prevent free folding. Neither applies when the two halves
+of every bond agree in length within `EXACT` and the gaps and bends
+vanish to `JOINT_PRECISION` with full rank after removing translations.
+Then even a small change in volume would open or bend a joint.
+The scaler measures the positions of the connection points alone and
+can miss this constraint.
 
 `info["strain"]` and `info["strain_before"]` are the values of this model per joint, also where blocks
 are exchanged in a crystal. They

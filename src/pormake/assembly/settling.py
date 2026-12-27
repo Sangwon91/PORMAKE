@@ -73,8 +73,8 @@ way (:mod:`pormake.assembly.strands`).
 
 Some nets fold up like a scissor lift when their linkers are bent, and lose
 their pores without any strain. The positions at the mean of the neighbors
-tell the largest volume that the joints allow, and less than half of it is not
-taken for a framework any more.
+tell the largest volume that the joints allow. The search keeps at least
+half of it unless the directions of the bonds fix a smaller cell.
 """
 
 import itertools
@@ -165,6 +165,8 @@ class Settled:
     folded : bool
         Whether the net had to be kept from folding up, so that the blocks do
         not determine its volume.
+    fixed_by_joints : bool
+        Whether the joints fit exactly and leave no freedom to move.
     """
 
     blocks: Sequence[BuildingBlock]
@@ -174,6 +176,7 @@ class Settled:
     strain: float
     space_group: str
     folded: bool
+    fixed_by_joints: bool = False
 
 
 class _Relaxed(NamedTuple):
@@ -278,8 +281,7 @@ def settle(
     cell : numpy.ndarray of shape (3, 3)
         Lattice vectors as rows.
     keep_volume : bool, optional
-        Whether the cell must not shrink. This is for a net whose volume is
-        known to be arbitrary, so that the given one was a choice. By default
+        Keep the chosen volume if the joints leave it free. By default
         it may lose up to half of the largest volume that the joints allow.
     keep_cell : bool, optional
         Return the blocks to the given cell and let them settle there.
@@ -298,16 +300,18 @@ def settle(
         return unchanged
 
     given = Given(model)
+    fit, rigid = _join_halves(given, keep_cell, blocks)
+    if rigid and fit is not None:
+        strain = model.strain(fit)
+        if strain < before - same and not is_relinked(model, fit):
+            return _result(
+                frame, model, fit, before, strain, "P1", fixed_by_joints=True
+            )
     model.min_volume = (
         abs(np.linalg.det(model.placed.cell))
         if keep_volume
         else given.symmetry.min_volume(model.placed.cell)
     )
-    fit, rigid = _join_halves(given, keep_cell, blocks)
-    if rigid and fit is not None:
-        strain = model.strain(fit)
-        if strain < before - same and not is_relinked(model, fit):
-            return _result(frame, model, fit, before, strain, "P1")
     leaning = (model.bent | model.stepped).any()
     candidates = settle_bends(given, same) if leaning else []
     if not any(c.strain <= same for c in candidates):
@@ -337,6 +341,8 @@ def _result(
     before: float,
     strain: float,
     symbol: str,
+    *,
+    fixed_by_joints: bool = False,
 ) -> Settled:
     """Return the blocks and lattice in their original order and axes."""
     arrangement = model.lay_hinges(arrangement)
@@ -351,6 +357,7 @@ def _result(
         strain,
         symbol,
         bool(abs(np.linalg.det(arrangement.cell)) < model.min_volume),
+        fixed_by_joints,
     )
 
 
@@ -399,10 +406,7 @@ def _join_halves(
     halves = _Halves(model.blocks, joints, model.placed.cell)
     halves.clearance = 0.0
     fit, cost = halves.relax(halves.placed)
-    if (
-        abs(np.linalg.det(fit.cell)) < model.min_volume
-        or model.closest(fit) < 1
-    ):
+    if model.closest(fit) < 1:
         return None, False
     free = model.n_motions - 3
     if (
@@ -431,7 +435,7 @@ def _from_joints(
     in the blocks can explain, even against the best existing candidate.
     """
     least = min((c.strain for c in candidates), default=np.inf)
-    if least <= same:
+    if least <= same or abs(np.linalg.det(fit.cell)) < given.model.min_volume:
         return []
     relaxed = given.model.relax(fit)
     if tolerated(relaxed[1], same) >= least:

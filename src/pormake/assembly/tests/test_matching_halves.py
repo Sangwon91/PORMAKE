@@ -65,6 +65,18 @@ def test_collinear_bonds_leave_the_ring_free_to_turn(tmp_path):
     assert np.max(np.abs(pdist(positions) - pdist(target))) > 0.5
 
 
+def test_inclined_bonds_fix_a_volume_that_was_arbitrary(tmp_path):
+    """The scale from point positions misses the directions of the bonds."""
+    node, linker, joints, cell = ring_and_node(tmp_path, 0.15)
+    result = settle(
+        [node, linker], joints, np.diag([14, 8, 8]), keep_volume=True
+    )
+    assert not result.folded
+    np.testing.assert_allclose(
+        np.linalg.norm(result.cell, axis=1), np.diag(cell), atol=1e-4
+    )
+
+
 def test_overlapping_atoms_can_pass_before_the_joints_close(tmp_path):
     """A short cell puts the two side groups behind one another."""
     # X on each axis at +/- 5 fixes all three lengths at 10. Two

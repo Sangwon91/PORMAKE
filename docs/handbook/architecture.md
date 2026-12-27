@@ -181,8 +181,10 @@ symmetries, `settling.py` tries to join the halves with no gap or bend.
 It uses only the blocks, their joints and the scaled net. A fit has to
 lower the full strain of the initial placement, leave room for the atoms
 and keep the strands linked as before. The derivatives of the gaps and
-bends must leave only a common translation free. Otherwise the ordinary
-search decides. Two collinear bonds leave a ring free to turn, as checked
+bends must leave only a common translation free. Such a fit fixes even
+a volume that was arbitrary for the scaler. `settled_draft.py` then
+clears the warning about the cell. Otherwise the ordinary search
+decides. Two collinear bonds leave a ring free to turn, as checked
 in `src/pormake/assembly/tests/test_matching_halves.py`.
 
 The same fit can also give a starting place for the ordinary search.

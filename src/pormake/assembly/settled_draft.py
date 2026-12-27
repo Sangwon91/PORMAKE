@@ -91,10 +91,11 @@ def settle_draft(task: Task, draft: Draft) -> Draft:
         blocks = [filled(located_bbs, slot) for slot in slots]
         packed = settling.unsettled(blocks, structure[1], cell_of(net.atoms))
         settled = replace(settled, strain=packed.strain)
+    loose = "volume" if settled.folded else draft.loose_cell
     result = replace(
         draft,
         settled=settled,
-        loose_cell="volume" if settled.folded else draft.loose_cell,
+        loose_cell=None if settled.fixed_by_joints else loose,
         **connect(net, edges, located_bbs, draft.permutations),
     )
     if result.contact < min(draft.contact, CLASH_FRACTION):

@@ -103,7 +103,9 @@ methods are the same as well. Please check these points:
   When the two halves of every bond have equal lengths, the builder
   also checks whether joining them exactly fixes the whole structure.
   In that case it can keep a ring tilted even when neighbouring groups
-  would prefer it flat. A ring free to turn on two collinear bonds still
+  would prefer it flat. The same fit can determine a smaller cell when
+  the connection points alone left its volume free.
+  A ring free to turn on two collinear bonds still
   takes its angle from the surrounding atoms. Letting the joints close
   first can also put two side groups on the right sides of one another
   when the initial cell was too short.
