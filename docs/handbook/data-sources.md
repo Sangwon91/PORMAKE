@@ -190,6 +190,13 @@ line per atom follows, and `X` marks a connection point. After the atoms, each l
 Without a bond list, atoms closer than 1.2 times the sum of their covalent radii
 are bonded with type `S`.
 
+For a finite block with several bonds at a point, put `pormake=joint-bonds` in
+the comment and list each bond to the same `X`. If atom 4 has two different
+partners across point 9, list `4 9 S` twice. The marker requires a bond list.
+Without it a point uses only the nearest listed atom relative to its covalent
+radius. Older files can list several nearby atoms because the bonds were
+guessed from distances.
+
 A partial charge can follow the coordinates as a fifth value in the line.
 
 Rods and sheets add `Lattice` and `pbc` in the comment line: `pbc="F F T"` is a rod
