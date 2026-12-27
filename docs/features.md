@@ -16,7 +16,7 @@ failed at them.
 
 Names in the column Python belong to `pormake`, and `info` is that of the finished framework.
 Options of the command belong to `pormake build` unless another one is named. *Since* is the
-version that had it first.
+version that had it first. Some options of an older function are newer; [CHANGELOG.md](../CHANGELOG.md) has them.
 
 ## 1. Can I trust the structure?
 

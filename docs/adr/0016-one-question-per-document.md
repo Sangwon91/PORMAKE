@@ -54,6 +54,8 @@ keep in mind at once.
 ## Consequences
 
 - `Library` is now among the names that `pormake` offers.
-- `docs/examples.md` can be deleted when a site for users has all of it. Until then the examples
-  need a home here.
+- The examples in Python can be deleted from `docs/examples.md` when a site for users has all of
+  them. Until then they need a home here. The parts on the numbers of a build, the command line, the
+  web page of `pormake web` and the installation stay, because they describe what runs on the
+  computer of the user.
 - Numbers in the README and in `docs/features.md` are few, so that few can grow old.
