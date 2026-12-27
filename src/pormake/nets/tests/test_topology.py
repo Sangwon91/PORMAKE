@@ -343,6 +343,8 @@ def test_write_cgd(database, tmp_path, name, repeats):
     topo.write_cgd(tmp_path / "again")
     again = Topology(tmp_path / "again.cgd")
     assert again.name == topo.name
+    order = np.r_[topo.node_indices, topo.edge_indices]
+    np.testing.assert_array_equal(again.node_types, topo.node_types[order])
     assert again.periodicity == topo.periodicity
     assert (again.n_nodes, again.n_edges) == (topo.n_nodes, topo.n_edges)
     np.testing.assert_allclose(
@@ -486,3 +488,45 @@ def test_write_cif_with_more_types_than_elements(database, tmp_path):
     atoms = cif_section(tmp_path / "tbo.cif", "_atom_type_partial_charge")
     assert len(atoms) == topo.n_slots
     assert {row.split()[1] for row in atoms} <= set(chemical_symbols[1:])
+
+
+def test_a_pickled_net_from_before_the_type_comment(database, monkeypatch):
+    """A saved database can still supply the descriptions of known nets."""
+    net = make_topology(database, "pcu").net
+    cls = type(net)
+    state = cls.__getstate__
+    monkeypatch.setattr(cls, "__getstate__", lambda self: state(self)[:-1])
+    saved = pickle.dumps(net)
+    again = Topology.from_net(pickle.loads(saved))
+    assert again.node_types.tolist() == [0, -1, -1, -1]
+
+
+def test_type_comment_is_optional_and_checked(database, tmp_path):
+    path = tmp_path / "layer.cgd"
+    make_topology(database, "pcu").write_cgd(path)
+    text = path.read_text()
+    assert "# PORMAKE_TYPES 0 -1 -1 -1" in text
+    path.write_text(text.replace("PORMAKE_TYPES", "ordinary comment"))
+    assert Topology(path).node_types.tolist() == [0, -1, -2, -3]
+    for invalid in ["0 -1", "-1 -1 -1 -1", "0 x -1 -1"]:
+        path.write_text(text.replace("0 -1 -1 -1", invalid))
+        with pytest.raises(NetFormatError):
+            Topology(path)
+
+
+@pytest.mark.parametrize("name, reason", [("tbo", "degrees"), ("pcu", "ends")])
+def test_type_comment_respects_the_graph(database, tmp_path, name, reason):
+    net = make_topology(database, name) * (2, 1, 1)
+    tags = net.atoms.get_tags()
+    tags[net.node_indices] = 0
+    tags[net.edge_indices] = -1
+    if reason == "ends":
+        # One class would cover both 0-1 and 0-0 edges.
+        tags[net.node_indices[1]] = 1
+    net.atoms.set_tags(tags)
+    net.update_properties()
+    path = tmp_path / "inconsistent.cgd"
+    net.write_cgd(path)
+    message = "different degrees" if reason == "degrees" else "end types"
+    with pytest.raises(NetFormatError, match=message):
+        Topology(path)

@@ -12,7 +12,7 @@ their embedding; ``periodicity`` records how many directions really repeat.
 
 import re
 from collections.abc import Iterable
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, fields
 
 import numpy as np
 from numpy.typing import ArrayLike
@@ -126,6 +126,8 @@ class NetDescription:
         any number of copies.
     source : str
         Where the description came from, for error messages.
+    slot_types : tuple of int
+        Optional node types and negative edge classes of a full cell.
     """
 
     name: str
@@ -137,6 +139,15 @@ class NetDescription:
     copies: int | None = None
     nearest_neighbors: bool = False
     source: str = field(default="", compare=False)
+    slot_types: tuple[int, ...] = ()
+
+    def __setstate__(self, state: list[object]) -> None:
+        """Older pickled databases have no slot types after the source."""
+        attributes = fields(self)
+        if len(state) == len(attributes) - 1:
+            state = [*state, ()]
+        for attribute, value in zip(attributes, state, strict=True):
+            object.__setattr__(self, attribute.name, value)
 
 
 def plain_net(
