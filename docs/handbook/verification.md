@@ -169,7 +169,7 @@ blocks of the database, so the difference to the crystal shows how good the bloc
 | ZIF-8 | `sod`, `N_tetrahedral_Zn`, `E_2-methylimidazolate` | 16.97 | 17.01 (Wong-Ng et al., *Powder Diffr.* 2011, 26, 234) |
 | ZIF-7 | `sod`, `N_tetrahedral_Zn`, `E_benzimidazolate` | *a* 22.86, *c* 15.70 | 22.99, 15.76 (COD 4121899) |
 | Co(nIm)₂ | `rho`, `N_tetrahedral_Co`, `E_2-nitroimidazolate` | 29.18 | 29.03 (COD 7108644) |
-| Faujasite, SiO₂ | `fau`, `N_tetrahedral_Si`, `E_oxide` | 24.35 | 24.26 (COD 7224240) |
+| Faujasite, SiO₂ | `fau`, `N_tetrahedral_Si`, `E_oxide` | 24.34 | 24.26 (COD 7224240) |
 | LTA, SiO₂ | `lta`, the same blocks | 11.92 | 11.86 (COD 4003210) |
 | Quartz | `qtz`, the same blocks | *a* 4.96, *c* 5.38 | 4.91, 5.41 (COD 9013321) |
 
