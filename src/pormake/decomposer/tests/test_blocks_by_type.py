@@ -89,9 +89,36 @@ def test_different_linkers_on_one_type_are_no_choice_by_type():
     )
 
 
-def test_reason_if_an_edge_cannot_hold_what_joins_two_units():
-    # Two linkers join the same two clusters.
-    parts = pm.decompose(CRYSTALS / "rho-ZMOF-Mg.cif")
-    for what in ("blocks_by_type", "units_by_slot"):
-        with pytest.raises(DecompositionError, match="edge of a net takes"):
-            getattr(parts.net, what)
+@pytest.mark.parametrize(
+    "name, degree, width",
+    [("rho-ZMOF-Mg", 4, 2), ("MFU-4-Co", 6, 3), ("CFA-7", 6, 3)],
+)
+def test_one_point_per_neighbor(name, degree, width):
+    parts = pm.decompose(CRYSTALS / f"{name}.cif")
+    for unit in parts.units:
+        assert unit.n_connection_points == (degree if unit.is_node else 2)
+        assert all(len(group) == width for group in unit.block.holders)
+    choice = parts.net.blocks_by_type
+    built = pm.Builder().build_by_type(
+        choice.topology, choice.node_bbs, choice.edge_bbs
+    )
+    assert built.info["strain"] < 0.05
+    crystal = parts.crystal
+    # Compare one net, even when the crystal holds two interpenetrating copies.
+    indices = parts.net.network.part.piece.cells
+    scale = len(built.atoms) / len(indices)
+    expected = Counter(
+        tuple(sorted((crystal.atoms.symbols[i], crystal.atoms.symbols[j])))
+        for i, j, _ in crystal.graph.bonds
+        if i in indices
+    )
+    found = Counter(
+        tuple(sorted((built.atoms.symbols[i], built.atoms.symbols[j])))
+        for i, j in built.bonds
+    )
+    assert found == pytest.approx(
+        {pair: n * scale for pair, n in expected.items()}
+    )
+    assert built.atoms.cell.volume == pytest.approx(
+        scale * parts.net.copies * crystal.atoms.cell.volume, rel=0.05
+    )

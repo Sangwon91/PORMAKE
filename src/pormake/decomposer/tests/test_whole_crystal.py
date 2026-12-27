@@ -158,6 +158,7 @@ def described_anew(block, seed=5):
         name=block.name,
         bonds=np.argsort(order)[block.bonds],
         bond_types=list(block.bond_types),
+        joint_bonds=block.has_several_bonds,
     )
     if np.isfinite(mirror_gain(new)):
         new = new.make_chiral_building_block()
@@ -619,3 +620,28 @@ def test_a_rebuilt_crystal_can_be_written_and_read(tmp_path):
 
     again = pm.decompose(tmp_path / "again.cif")
     assert [one.copies for one in again.frameworks] == [7]
+
+
+def test_one_atom_takes_every_bond_and_an_unsuitable_linker_is_left_out():
+    parts = taken_apart("rho-ZMOF-Mg")
+    node, linker = parts.units
+    # Four X atoms on one Ga. Each meets both donors of a chelate.
+    atoms = node.block.atoms.copy()
+    atoms.symbols[0] = "Ga"
+    metal = pm.BuildingBlock.from_atoms(
+        atoms, "gallium", [[0, i] for i in node.block.connection_point_indices]
+    )
+    built = parts.replace({node.name: metal}).build()
+    degrees = np.bincount(built.bonds.ravel())
+    assert set(degrees[built.atoms.numbers == 31]) == {8}
+    indices = parts.net.network.part.piece.cells
+    assert len(built.bonds) == sum(
+        i in indices for i, _, _ in parts.crystal.graph.bonds
+    )
+
+    wrong = next(iter(linkers_of("MFU-4-Co").values()))
+    with pytest.raises(ValueError, match="same number of bonds"):
+        parts.replace({linker.name: wrong})
+    [best] = parts.rank_blocks(linker.name, [linker.block, wrong])
+    assert best.has_same_ends
+    assert not best.refusal

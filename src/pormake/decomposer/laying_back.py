@@ -126,7 +126,7 @@ def _lay_one(
     places = shape_of(crystal, fragment)
     if (
         len(real) != len(fragment.atoms)
-        or len(points) != len(fragment.ends)
+        or len(points) != len(set(fragment.point_of))
         or sorted(member.points.tolist()) != list(range(len(points)))
         or (
             block.atoms.numbers[real] != crystal.atoms.numbers[member.atoms]
@@ -154,7 +154,7 @@ def _lay_one(
     lattice = np.array(fragment.lattice, dtype=int).reshape(-1, 3)
     cells = np.array(fragment.cells, dtype=int)
     held: list[int] = []
-    ends: dict[int, tuple[int, int]] = {}
+    ends = Counter[tuple[int, int]]()
     end_of = dict(zip(points.tolist(), member.points.tolist(), strict=True))
     atom_of = dict(zip(real.tolist(), member.atoms.tolist(), strict=True))
     for (a, b), vector in zip(
@@ -165,16 +165,7 @@ def _lay_one(
         if a not in atom_of:
             raise DecompositionError(f"{unit.name} has bonds between its ends")
         if b in end_of:
-            end = fragment.ends[end_of[b]]
-            if crystal.graph.bonds[end.bond][end.side] != atom_of[a]:
-                raise DecompositionError(
-                    f"a connection point of {unit.name} is at another atom"
-                )
-            if end_of[b] in ends:
-                raise DecompositionError(
-                    f"a connection point of {unit.name} has several bonds"
-                )
-            ends[end_of[b]] = end.bond, end.side
+            ends[end_of[b], atom_of[a]] += 1
             continue
         # A bond of a rod can lead into its next period.
         ahead = steps[b] - steps[a]
@@ -188,14 +179,20 @@ def _lay_one(
                 f"{unit.name} has a bond that the crystal does not have"
             )
         held.append(bond)
-    if len(ends) < len(points):
-        raise DecompositionError(f"a connection point of {unit.name} is loose")
+    expected = Counter(
+        (p, crystal.graph.bonds[e.bond][e.side])
+        for p, e in zip(fragment.point_of, fragment.ends, strict=True)
+    )
+    if ends != expected or (fragment.grouped and not block.has_several_bonds):
+        raise DecompositionError(
+            f"a connection point of {unit.name} has different bonds"
+        )
     return LaidBack(
         member.atoms,
         held,
-        [ends[k] for k in range(len(points))],
+        [(e.bond, e.side) for e in fragment.ends],
         offsets[real],
-        offsets[points][np.argsort(member.points)],
+        offsets[points][np.argsort(member.points)[list(fragment.point_of)]],
     )
 
 

@@ -65,7 +65,7 @@ def shape_of_block(block: Block) -> Shape:
     Parameters
     ----------
     block : BuildingBlock or PeriodicBlock
-        The block. Each connection point is bonded to one atom.
+        The block, with the bonds to its connection points.
 
     Returns
     -------
@@ -102,13 +102,15 @@ def _bonds_to_points(block: Block) -> list[tuple[int, int]]:
                 if i in points or j in points
             ]
         case BuildingBlock():
-            return list(
-                zip(
-                    block.attached_atoms.tolist(),
+            return [
+                (atom, point)
+                for atoms, point in zip(
+                    block.holders,
                     block.connection_point_indices.tolist(),
                     strict=True,
                 )
-            )
+                for atom in atoms
+            ]
 
 
 def _composition(

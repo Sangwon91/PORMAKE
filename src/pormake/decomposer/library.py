@@ -451,6 +451,9 @@ class Library:
             Largest distance of corresponding atoms (angstrom).
         """
         shape = self._colors.paint(shape_of_block(block))
+        if block.has_several_bonds:
+            # A bundled namesake has separate points. Keep the grouped block.
+            known_as = None
         if known_as is not None and known_as not in self._blocks:
             self._remember(LibraryBlock(known_as, None))
         for known in self._by_signature[shape.signature]:

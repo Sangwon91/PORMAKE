@@ -25,6 +25,11 @@ def _check_exchange(unit: Unit, block: Block) -> None:
         raise ValueError(
             f"{unit.name} is {kinds[theirs]} and {block.name} is {kinds[ours]}"
         )
+    if unit.n_connection_points == block.n_connection_points:
+        raise ValueError(
+            f"{block.name} cannot replace {unit.name}: each point needs "
+            "the same number of bonds or one atom to take them all"
+        )
     raise ValueError(
         f"{unit.name} has {unit.n_connection_points} connection points "
         f"and {block.name} has {block.n_connection_points}"
@@ -133,7 +138,7 @@ class Design:
             See :meth:`Decomposition.replace`.
         blocks : iterable of BuildingBlock or PeriodicBlock, optional
             The candidates. Those with another number of connection points than the unit
-            are left out, and so are those that repeat in other directions. By default,
+            are left out, as are those with incompatible bond counts or periods. By default,
             these are all blocks of the database that the crystal was compared with, and
             the bundled rods or sheets if the unit is one.
         n_built : int, optional

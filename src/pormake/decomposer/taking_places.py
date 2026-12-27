@@ -29,7 +29,8 @@ from ..blocks.building_block import BuildingBlock
 from ..blocks.periodic_block import PeriodicBlock
 from ..rods_sheets.block_net import outward
 from ..rods_sheets.poses import ACROSS, Pose, find_poses
-from .matching import fit
+from .matching import Colors, Shape, fit
+from .units import lay_on
 
 # Steps (degrees) in which a linker is turned about the line between its ends. Around every
 # turn that may be the best, smaller ones follow.
@@ -68,12 +69,49 @@ class TakenPlace(NamedTuple):
         Its connection point for every one of the old block.
     turn : numpy.ndarray of shape (3, 3)
         The rotation, for row vectors.
+    is_copy : bool
+        Whether all atoms and bonds at shared points were matched.
     """
 
     block: BuildingBlock
     is_mirrored: bool
     points: NDArray[np.int64]
     turn: NDArray[np.float64]
+    is_copy: bool = False
+
+
+def _same_shape(new: BuildingBlock, old: BuildingBlock) -> TakenPlace | None:
+    """Use all atoms to tell apart turns that the joint centres do not fix."""
+    colors = Colors()
+
+    def shape(block: BuildingBlock) -> Shape:
+        """Keep the order of the atoms and all bonds to each point."""
+        return colors.paint(
+            Shape(
+                block.atoms.numbers,
+                block.atoms.positions,
+                block.bonds.tolist(),
+                block.lattice,
+            )
+        )
+
+    place = lay_on(shape(old), shape(new))
+    if place is None or (place.is_mirrored and mirror_gain(new) == math.inf):
+        return None
+    order = place.order[old.connection_point_indices]
+    points = np.searchsorted(new.connection_point_indices, order)
+    if place.is_mirrored:
+        new = new.make_chiral_building_block()
+    turn = (-1 if place.is_mirrored else 1) * place.matrix.T
+    if old.is_edge:
+        # The two points leave a turn free. Let the atoms that actually
+        # hold the neighbours decide it, even on a long linker.
+        ends = [i for group in old.holders for i in group]
+        ends.extend(old.connection_point_indices.tolist())
+        turn, _ = fit(
+            new.atoms.positions[place.order[ends]], old.atoms.positions[ends]
+        )
+    return TakenPlace(new, place.is_mirrored, points, turn, is_copy=True)
 
 
 def take_place(new: BuildingBlock, old: BuildingBlock) -> TakenPlace:
@@ -86,6 +124,10 @@ def take_place(new: BuildingBlock, old: BuildingBlock) -> TakenPlace:
     old : BuildingBlock
         The unit at its place in the crystal.
     """
+    if new.has_several_bonds and old.has_several_bonds:
+        placed = _same_shape(new, old)
+        if placed is not None:
+            return placed
     hands = [_Hand(new, old, is_mirrored=False)]
     # Only breaking bonds would change the hand of a stereocenter.
     if mirror_gain(new) < math.inf:
@@ -95,7 +137,12 @@ def take_place(new: BuildingBlock, old: BuildingBlock) -> TakenPlace:
             hands.append(image)
         if hands[0].rmsd > image.rmsd + MIN_MIRROR_GAIN:
             hands = [image]
-    best = [hand.best() for hand in hands]
+    best = [hand.best() for hand in hands if hand.orders]
+    if not best:
+        raise ValueError(
+            f"no orientation of {new.name} puts the bond counts at "
+            f"the matching points of {old.name}"
+        )
     if len(best) == 2 and best[1][0] < best[0][0] - _HAND_GAIN:
         return best[1][1]
     return best[0][1]
@@ -120,6 +167,16 @@ class _Hand:
             fits = good_fits(self.targets, own)
             self.rmsd = min(one.rmsd for one in fits)
             self.orders = [one.permutation for one in fits]
+        if block.has_several_bonds:
+            widths = np.array(list(map(len, block.holders)))
+            wanted = np.array(list(map(len, old.holders)))
+            self.orders = [
+                order
+                for order in self.orders
+                if np.all((widths[order] == wanted) | (widths[order] == 1))
+            ]
+            if not self.orders:
+                self.rmsd = math.inf
         self._ways = outward(old), outward(block)
         self._normals = connection_normals(old), connection_normals(block)
 

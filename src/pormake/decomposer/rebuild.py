@@ -9,16 +9,14 @@ the crystal by what these copies and the net do not say. It is built by
 import logging
 from collections import defaultdict
 from collections.abc import Generator, Mapping, Sequence
-from contextlib import contextmanager, nullcontext
-from dataclasses import dataclass, field
-from itertools import pairwise
+from contextlib import contextmanager
+from dataclasses import dataclass
 
 import ase
 import numpy as np
 from numpy.typing import NDArray
 
 from ..assembly.builder import Builder
-from ..assembly.edge_ends import resolve_edge_ends
 from ..assembly.framework import Framework
 from ..assembly.scaler import Scaler
 from ..blocks.building_block import BuildingBlock
@@ -27,13 +25,12 @@ from ..database.net_identity import Correspondence, topology_from_graph
 from ..nets.topology import Topology
 from ..platform.ase_values import cell_of
 from ..platform.log import logger
-from .closing import Contact, close_contacts
 from .comparison import Periodic
 from .crystal import Crystal
 from .crystal_scaler import CrystalScaler
 from .errors import DecompositionError
-from .graph import HOME, Cell, add, subtract
-from .matching import Colors, fit
+from .graph import HOME, add, subtract
+from .matching import Colors
 from .network import NetEdge, Network
 from .units import (
     Fragment,
@@ -78,20 +75,11 @@ class Slot:
         choice to the builder.
     atoms : numpy.ndarray of int
         Atoms of the crystal in the order of the atoms of the block.
-    holders : list of list of int
-        For every neighbor the atoms of the block that are bonded to it, the
-        one that holds the connection point first. Empty if every neighbor has
-        one bond.
-    points : list of numpy.ndarray of shape (k, 3)
-        For every neighbor the connection points that were joined to one, in
-        the same order as the atoms that hold them.
     """
 
     block: BuildingBlock | None
     permutation: NDArray[np.int64] | None
     atoms: NDArray[np.int64]
-    holders: list[list[int]] = field(default_factory=list)
-    points: list[NDArray[np.float64]] = field(default_factory=list)
 
 
 _EMPTY = Slot(None, None, np.zeros(0, dtype=int))
@@ -127,23 +115,25 @@ def fill_slots(
         If a new block cannot take the place of a unit, with the reason.
     """
     chosen = replacements or {}
-    neighbors: list[list[list[int]]] = [[] for _ in network.vertices]
+    neighbors: list[list[int]] = [[] for _ in network.vertices]
     for edge in network.edges:
-        neighbors[edge.ends[0]].append([pair[0] for pair in edge.bonds[0]])
-        neighbors[edge.ends[1]].append([pair[1] for pair in edge.bonds[-1]])
+        for v, end in zip(
+            edge.ends, (edge.bonds[0][0][0], edge.bonds[-1][0][1]), strict=True
+        ):
+            fragment = network.part.fragments[network.vertices[v]]
+            neighbors[v].append(fragment.point_of[end])
     slots = []
-    for fragment, joints in zip(network.vertices, neighbors, strict=True):
-        slots.append(_slot(*units[fragment], joints, chosen))
+    for number, points in zip(network.vertices, neighbors, strict=True):
+        slots.append(_slot(*units[number], points, chosen))
     chains = _chains(crystal, network)
     for number, edge in enumerate(network.edges):
         if not edge.steps:
             slots.append(_EMPTY)
         elif len(edge.steps) == 1:
-            joints = [
-                [pair[1] for pair in edge.bonds[0]],
-                [pair[0] for pair in edge.bonds[1]],
-            ]
-            slots.append(_slot(*units[edge.steps[0].fragment], joints, chosen))
+            f = edge.steps[0].fragment
+            point = network.part.fragments[f].point_of
+            points = [point[edge.bonds[0][0][1]], point[edge.bonds[1][0][0]]]
+            slots.append(_slot(*units[f], points, chosen))
         else:
             for step in edge.steps:
                 if (name := units[step.fragment][0].name) in chosen:
@@ -151,18 +141,15 @@ def fill_slots(
                         f"{name} is a part of a chain of linkers, which "
                         "cannot be exchanged one by one"
                     )
-            n_first, n_last = len(edge.bonds[0]), len(edge.bonds[-1])
-            points = list(range(n_first + n_last))
-            joints = [points[:n_first], points[n_first:]]
             block, member = chains[number]
-            slots.append(_with_joints(block, member, joints))
+            slots.append(_with_joints(block, member, [0, 1]))
     return slots
 
 
 def _slot(
     unit: Unit,
     member: Member,
-    joints: list[list[int]],
+    joints: list[int],
     replacements: Mapping[str, Block],
 ) -> Slot:
     """Return the block of a unit, or the one that takes its place."""
@@ -170,11 +157,6 @@ def _slot(
     if new is None:
         return _with_joints(finite(unit.block), member, joints)
     block = finite(new)
-    if any(len(joint) > 1 for joint in joints):
-        raise DecompositionError(
-            f"{unit.name} is joined to a neighbor by several bonds at a time, "
-            "and a new block would need the same"
-        )
     if block.n_connection_points != len(joints):
         raise DecompositionError(
             f"{unit.name} has {len(joints)} connection points and "
@@ -184,7 +166,7 @@ def _slot(
 
 
 def _with_joints(
-    block: BuildingBlock, member: Member, joints: list[list[int]]
+    block: BuildingBlock, member: Member, joints: list[int]
 ) -> Slot:
     """Return a block with one connection point per neighbor.
 
@@ -194,61 +176,12 @@ def _with_joints(
         The block of the unit.
     member : Member
         The copy of the unit at this place.
-    joints : list of list of int
-        For every neighbor the ends of this copy that lead to it.
+    joints : list of int
+        Point of the fragment towards each neighbor, in slot order.
     """
-    # From the ends of the copy to the connection points of the block.
-    point_of = np.argsort(member.points)
-    joints = [point_of[joint].tolist() for joint in joints]
     if member.is_mirrored:
         block = block.make_chiral_building_block()
-    if all(len(joint) == 1 for joint in joints):
-        permutation = np.array([joint[0] for joint in joints])
-        return Slot(block, permutation, member.atoms)
-    points = [block.connection_points[joint] for joint in joints]
-    block, holders = _with_joined_points(block, joints)
-    return Slot(block, np.arange(len(joints)), member.atoms, holders, points)
-
-
-def _with_joined_points(
-    block: BuildingBlock, joints: Sequence[Sequence[int]]
-) -> tuple[BuildingBlock, list[list[int]]]:
-    """Return a block in which several connection points became one.
-
-    Returns
-    -------
-    block : BuildingBlock
-        Its connection points are in the order of ``joints``, each at the mean
-        of those it replaces.
-    holders : list of list of int
-        For every connection point the atoms that held those it replaces.
-    """
-    atoms = block.atoms
-    real = np.flatnonzero(atoms.numbers)
-    index = {int(i): k for k, i in enumerate(real)}
-    attached = block.attached_atoms
-    kept = [
-        (index[i], index[j], kind)
-        for (i, j), kind in zip(
-            block.bonds.tolist(), block.bond_types, strict=True
-        )
-        if i in index and j in index
-    ]
-    holders = [[index[int(attached[p])] for p in joint] for joint in joints]
-    points = [block.connection_points[joint].mean(axis=0) for joint in joints]
-    merged_atoms = ase.Atoms(
-        numbers=np.append(atoms.numbers[real], [0] * len(joints)),
-        positions=np.vstack([atoms.positions[real], *points]),
-    )
-    bonds = [(i, j) for i, j, _ in kept]
-    bonds += [(atom[0], len(real) + k) for k, atom in enumerate(holders)]
-    types = [kind for *_, kind in kept] + ["S"] * len(joints)
-    # Atoms that only hold a further bond look as if they had none.
-    with without_messages():
-        merged = BuildingBlock.from_atoms(
-            merged_atoms, block.name, np.array(bonds, dtype=int), types
-        )
-    return merged, holders
+    return Slot(block, np.argsort(member.points)[joints], member.atoms)
 
 
 def _chains(
@@ -278,6 +211,7 @@ def _chains(
             ),
             (),
             tuple(ends),
+            grouped=(0,) * len(edge.bonds[0]) + (1,) * len(edge.bonds[-1]),
         )
         shape = colors.paint(shape_of(crystal, whole))
         groups[shape.signature].append((0, number, shape, whole.atoms))
@@ -317,7 +251,9 @@ def place_vertices(
             points[v].append([pair[side] for pair in pairs])
     centers = []
     for fragment, joints in zip(network.vertices, points, strict=True):
-        shape = shape_of(crystal, network.part.fragments[fragment])
+        shape = shape_of(
+            crystal, network.part.fragments[fragment], per_bond=True
+        )
         ends = shape.positions[shape.numbers == 0]
         centers.append(np.mean([ends[j].mean(axis=0) for j in joints], axis=0))
     cell = network.basis @ cell_of(crystal.atoms)
@@ -542,29 +478,22 @@ def build_from_slots(
             [slot.permutation for slot in originals],
             is_kept,
         )
-    has_wide_joints = any(slot.holders for slot in slots)
     try:
-        # The builder measures joints of several bonds before they are closed.
-        with without_messages() if has_wide_joints else nullcontext():
-            framework: Framework = _Rebuilder(scaler=scaler).build(
-                topology,
-                [slot.block for slot in slots],
-                permutations={
-                    k: slot.permutation
-                    for k, slot in enumerate(slots)
-                    if slot.permutation is not None
-                },
-                wrap=False,
-                # The ends of joints of several bonds meet only later.
-                settle=settle and not has_wide_joints,
-                # A crystal has a cell of its own.
-                max_enlarged_atoms=0,
-            )
+        framework: Framework = _Rebuilder(scaler=scaler).build(
+            topology,
+            [slot.block for slot in slots],
+            permutations={
+                k: slot.permutation
+                for k, slot in enumerate(slots)
+                if slot.permutation is not None
+            },
+            wrap=False,
+            settle=settle,
+            # A crystal has a cell of its own.
+            max_enlarged_atoms=0,
+        )
     except ValueError as error:
         raise DecompositionError(f"PORMAKE cannot build it: {error}") from error
-    if has_wide_joints:
-        _close_wide_joints(framework, slots)
-        _add_further_bonds(framework, slots)
     return framework
 
 
@@ -599,106 +528,6 @@ def build_again(
             topology, slots, slots if keep_cell else None, settle=settle
         )
     return framework, np.concatenate([slot.atoms for slot in slots])
-
-
-def _close_wide_joints(framework: Framework, slots: Sequence[Slot]) -> None:
-    """Move the blocks until the ends of all their bonds meet.
-
-    The builder has only seen the middle of each joint.
-    """
-    located = framework.info["located_bbs"]
-    permutations = framework.info["permutations"]
-    bodies: list[NDArray[np.float64]] = []
-    ranges: list[list[list[int]]] = []
-    for slot, block, permutation in zip(
-        slots, located, permutations, strict=True
-    ):
-        if slot.block is None:
-            bodies.append(np.zeros((1, 3)))
-            ranges.append([])
-            continue
-        # The points of every joint, one per row.
-        joints = list(block.connection_points[permutation][:, np.newaxis])
-        if slot.points:
-            matrix, shift = fit(
-                slot.block.atoms.positions, block.atoms.positions
-            )
-            joints = [points @ matrix + shift for points in slot.points]
-        stops = np.cumsum([0, *map(len, joints)]).tolist()
-        bodies.append(np.vstack(joints))
-        ranges.append([list(range(*pair)) for pair in pairwise(stops)])
-
-    cell, contacts = cell_of(framework.atoms), []
-    for edge in resolve_edge_ends(framework.info["topology"]):
-        (first, second), (a, b) = edge.nodes, edge.connections
-        image = np.array(edge.image) @ cell
-        ends = ranges[first][a], ranges[second][b]
-        linker = ranges[edge.slot]
-        if linker:
-            home = np.zeros(3)
-            contacts += [
-                Contact((edge.slot, first), (linker[0], ends[0]), home),
-                Contact((edge.slot, second), (linker[1], ends[1]), image),
-            ]
-        else:
-            contacts.append(Contact((first, second), ends, image))
-
-    offsets = np.cumsum([0, *(len(slot.atoms) for slot in slots)]).tolist()
-    for block, (matrix, shift), (low, high) in zip(
-        located,
-        close_contacts(bodies, contacts),
-        pairwise(offsets),
-        strict=True,
-    ):
-        if block is None:
-            continue
-        block.atoms.positions = block.atoms.positions @ matrix + shift
-        inside = slice(low, high)
-        framework.atoms.positions[inside] = (
-            framework.atoms.positions[inside] @ matrix + shift
-        )
-
-
-def _add_further_bonds(framework: Framework, slots: Sequence[Slot]) -> None:
-    """Add the bonds of joints that consist of more than one."""
-    sizes = [len(slot.atoms) for slot in slots]
-    offsets = np.cumsum([0, *sizes]).tolist()
-
-    def holders(slot: int, connection: int) -> list[int]:
-        """Return the atoms at a joint, numbered as in the framework."""
-        return [offsets[slot] + a for a in slots[slot].holders[connection]]
-
-    bonds: list[tuple[int, int]] = []
-    images: list[Cell] = []
-    for edge in resolve_edge_ends(framework.info["topology"]):
-        first, second = (
-            holders(node, connection) if slots[node].holders else []
-            for node, connection in zip(
-                edge.nodes, edge.connections, strict=True
-            )
-        )
-        if slots[edge.slot].block is None:
-            joints = [(first, second, edge.image)]
-        elif slots[edge.slot].holders:
-            joints = [
-                (holders(edge.slot, 0), first, (0, 0, 0)),
-                (holders(edge.slot, 1), second, edge.image),
-            ]
-        else:
-            continue
-        for ours, theirs, image in joints:
-            pairs = list(zip(ours, theirs, strict=False))[1:]
-            bonds += pairs
-            images += [image] * len(pairs)
-    if bonds:
-        before: NDArray[np.int64] | None = framework.bond_images
-        if before is None:
-            raise ValueError("The framework does not tell the images of bonds.")
-        # A framework guesses the images of bonds that were added.
-        all_images = np.vstack([before, np.array(images)])
-        framework.bonds = np.vstack([framework.bonds, np.array(bonds)])
-        framework.bond_images = all_images
-        framework.bond_types += ["S"] * len(bonds)
 
 
 def as_periodic(

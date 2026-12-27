@@ -403,7 +403,7 @@ def test_joints_of_several_bonds_are_built_again():
         max_enlarged_atoms=0,
     )
     parts = pm.decompose(built.atoms, convention="ligand")
-    assert {u.block.n_connection_points for u in parts.units} == {4, 12}
+    assert {u.block.n_connection_points for u in parts.units} == {2, 6}
     proof = parts.verify()
     assert proof.is_reproduced
     framework = proof.worst("own net").framework
