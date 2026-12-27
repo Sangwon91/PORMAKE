@@ -306,7 +306,6 @@ catches every error (`BLE`). Each exception says why in its `noqa`.
 | `decomposer/` | Takes a crystal apart into blocks and a net | All above except `packing` and `ranking` |
 | `web/` | The local page | All above |
 | `cli/` | The command `pormake` | `platform`, `nets`, `blocks`, `database`, `assembly`, `rods_sheets`, `ranking`, `web` |
-| `experimental/` | The older decomposer, for old scripts | `nets`, `blocks` |
 | `compat/` | What only scripts for version 0.2 need | `platform`, `nets`, `blocks` |
 
 Nothing else lies in `src/pormake/` but `__init__.py`, which offers the public names, and
@@ -319,7 +318,7 @@ goes to `platform/` only if it knows nothing of what PORMAKE is about. See
 Scripts for version 0.2 import from addresses such as `pormake.builder`, where there is no file any
 more. `compat/old_addresses.py` has a table of them and leads each to the module at its new place, and
 `compat/utils.py` holds the helpers of `pormake.utils`. Do not add other code there. If a module moves
-that was in a release, enter its old address in the table.
+that was in a release, enter its old address in the table. If one is removed, enter what to use instead.
 
 Inside a folder, a module imports only from its own group and the groups above it.
 `tests/test_handbook.py` reads the groups from this table and from the one below it, so a new module

@@ -35,7 +35,6 @@ classifiers = [
 requires-python = ">=3.12"
 dependencies = [
     "ase>=3.23.0",
-    "networkx>=3.1",
     "numpy>=1.26",
     "scipy>=1.11.2",
 ]
@@ -83,6 +82,8 @@ constraint-dependencies = [
 
 [dependency-groups]
 dev = [
+    # Only the tests use it, to compare graphs with another program.
+    "networkx>=3.1",
     # Only the tests use it, to read CIF files with another program.
     "pymatgen>=2024.5.1",
     "pytest>=8.0",

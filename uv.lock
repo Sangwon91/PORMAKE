@@ -2111,13 +2111,13 @@ version = "0.3.0.dev0"
 source = { editable = "." }
 dependencies = [
     { name = "ase" },
-    { name = "networkx" },
     { name = "numpy" },
     { name = "scipy" },
 ]
 
 [package.dev-dependencies]
 dev = [
+    { name = "networkx" },
     { name = "pymatgen" },
     { name = "pytest" },
     { name = "pytest-cov" },
@@ -2137,13 +2137,13 @@ types = [
 [package.metadata]
 requires-dist = [
     { name = "ase", specifier = ">=3.23.0" },
-    { name = "networkx", specifier = ">=3.1" },
     { name = "numpy", specifier = ">=1.26" },
     { name = "scipy", specifier = ">=1.11.2" },
 ]
 
 [package.metadata.requires-dev]
 dev = [
+    { name = "networkx", specifier = ">=3.1" },
     { name = "pymatgen", specifier = ">=2024.5.1" },
     { name = "pytest", specifier = ">=8.0" },
     { name = "pytest-cov", specifier = ">=5.0" },

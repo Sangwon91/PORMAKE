@@ -1470,7 +1470,7 @@ If another option would give an answer, the error has it in `options`, for examp
 
 The [web page](#command-line-and-web-page) takes one crystal at a time apart under **Crystal to blocks**. It offers the options for convention, solvent, hydrogen, hydrogen bonds and ambiguous files; `block` and `bonds` need Python.
 
-The [older decomposer](./src/pormake/experimental/decomposer/README.md) in `pormake.experimental` still works. If you have blocks that version 0.2 extracted from a cell with other angles than 90°, extract them again: their connection points are in the wrong place.
+The older decomposer in `pormake.experimental` is gone; the [changelog](./CHANGELOG.md#removed) says how to change a script. If you have blocks that version 0.2 extracted from a cell with other angles than 90°, extract them again: their connection points are in the wrong place.
 
 ### 15. Partial charges
 

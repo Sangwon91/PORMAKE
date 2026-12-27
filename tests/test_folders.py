@@ -82,10 +82,6 @@ USES = {
         "ranking": "it lists the best nets for blocks",
         "web": "it reads a choice like the page, and opens the page",
     },
-    "experimental": {
-        "nets": "it finds bonds like the first version did",
-        "blocks": "and cuts them at the metals",
-    },
     "compat": {
         "nets": "scripts for 0.2 read nets and find bonds with it",
         "blocks": "and read building blocks",

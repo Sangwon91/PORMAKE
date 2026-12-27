@@ -44,7 +44,6 @@ your change.
 | `src/pormake/database/` | Bundled nets and building blocks | A net or block is added or corrected | The author of the change |
 | `src/pormake/decomposer/` | From a crystal to blocks and net, and back | A change of the conventions, the options or the proof | The author of the change |
 | `src/pormake/compat/` | The addresses and helpers of version 0.2 | A module that was in a release moves | The author of the change |
-| `src/pormake/experimental/` | The older MOF decomposer, kept for old scripts | It stops working | The author of the change |
 | `src/pormake/*/tests/`, `tests/` | The tests of each folder; those of the package as a whole, and what tests share | Any change of behaviour | The author of the change |
 | `tests/data/`, `src/pormake/*/tests/data/` | Reference data that did not come from this code | The reference itself is shown to be wrong | The author, with the source in the commit message |
 | `skills/pormake/` | What AI agents have to know to use PORMAKE | A name, an option or a number that it mentions changes, or an agent went wrong | The author of the change |

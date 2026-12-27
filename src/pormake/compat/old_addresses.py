@@ -1,8 +1,8 @@
-"""Find the modules of version 0.2.3 under the addresses that they had there.
+"""Find the modules of version 0.2 under the addresses that they had there.
 
 Scripts import from these addresses, replace things in the modules, and load
 pickled objects that name them. So an old address has to give the module itself
-and not a copy.
+and not a copy. An address whose module is gone says what to use instead.
 """
 
 import importlib
@@ -25,6 +25,10 @@ NEW_ADDRESSES = {
     "pormake.topology": "pormake.nets.topology",
     "pormake.utils": "pormake.compat.utils",
 }
+# Packages that are gone, and what does the same now.
+REMOVED = {
+    "pormake.experimental": "pormake.decompose takes crystals apart now",
+}
 
 
 class _MovedModule(Loader):
@@ -43,7 +47,7 @@ class _MovedModule(Loader):
 
 
 class OldAddresses(MetaPathFinder):
-    """Answer for the addresses in ``NEW_ADDRESSES`` and for no others."""
+    """Answer for ``NEW_ADDRESSES`` and ``REMOVED``, and for no others."""
 
     @override
     def find_spec(
@@ -55,7 +59,19 @@ class OldAddresses(MetaPathFinder):
         """Return how to load an old address, or None if it is not one.
 
         The module itself is not imported before somebody loads the address.
+
+        Raises
+        ------
+        ModuleNotFoundError
+            If the module was removed, with what to use instead.
         """
+        if fullname in REMOVED:
+            # Without ``name``: ``from pormake import experimental`` hides an
+            # error that names what it looks for, and with it this message.
+            raise ModuleNotFoundError(
+                f"{fullname} was removed in version 1.0: {REMOVED[fullname]}. "
+                "CHANGELOG.md tells how to change a script"
+            )
         if fullname not in NEW_ADDRESSES:
             return None
         return ModuleSpec(fullname, _MovedModule())
