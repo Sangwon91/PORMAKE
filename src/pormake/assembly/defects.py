@@ -49,46 +49,48 @@ def remove_blocks(
 ) -> Framework:
     """Take blocks out of a finished framework and cap what they were bonded to.
 
-    It takes every framework whose atoms can be told apart by their slots: those of
-    the builders, crystals that were built again, packings and supercells. No atom
-    that stays moves.
+    Works on any framework whose atoms map to slots (see
+    :attr:`Framework.atom_slots`): frameworks from the builders, rebuilt
+    decomposed crystals, stacked or interpenetrated frameworks, and supercells.
+    Remaining atoms are not moved.
 
     Parameters
     ----------
     framework : Framework
         The whole framework. It is not changed.
     slots : int or iterable of int
-        Slots of ``framework.info["topology"]``, as :func:`draw_blocks
-        <pormake.assembly.framework_draws.draw_blocks>` returns them. A node takes the
-        linkers on its edges along. A rod or sheet is taken out as a whole,
-        whichever of its periods is named. If a block is missing already, its
-        caps are replaced.
+        Slots of ``framework.info["topology"]``, as
+        :func:`draw_blocks <pormake.assembly.framework_draws.draw_blocks>`
+        returns them. Removing a node also removes the linkers attached to it. A
+        rod or sheet is removed as a whole, whichever period is named. If a
+        block is already missing, its caps are replaced.
     cap : str, BuildingBlock or None, optional
-        What the neighbors get in place of the block, see
-        :func:`~pormake.assembly.capping.cap_ends`. ``None`` leaves their ends open.
-        Every bond that is cut gets one. Only an atom such as oxygen that was bonded
-        to several metal atoms gets a single one for all of them.
+        Cap placed on neighboring atoms in place of the removed block; see
+        :func:`~pormake.assembly.capping.cap_ends`. ``None`` leaves their ends
+        open. Each cleaved bond receives one cap, except that an atom (such as
+        oxygen) bonded to several removed metal atoms receives a single cap.
     metal_cap : str or BuildingBlock, optional
-        What metal atoms get instead of ``cap``. In real crystals this is mostly
-        water, the block ``C_water``. By default there is no difference. It needs a
-        ``cap`` for the other atoms.
+        Cap used for metal atoms instead of ``cap`` (in real crystals this is
+        usually water, ``C_water``). By default, metal atoms receive ``cap``.
+        Requires ``cap`` not to be ``None``.
 
     Returns
     -------
     Framework
-        The atoms are in the order of the slots, as a builder lists them, and folded
-        into the cell. ``info`` still has the net and all of its slots:
-        ``info["located_bbs"]`` holds the caps in place of a missing block, and
-        ``info["units"]``, if it is there, whose place it was. ``min_contact`` is
-        measured anew. The other numbers are those of the whole framework, but for
-        entries about single bonds and slots, where the missing ones are left out.
+        The atoms are in the order of the slots, as a builder lists them, and
+        folded into the cell. ``info`` still has the net and all of its slots:
+        ``info["located_bbs"]`` holds the caps in place of each missing block,
+        and ``info["units"]`` (if present) still records the original unit name
+        for that slot. ``min_contact`` is recomputed. Other summary values
+        remain those of the intact framework, except per-bond and per-slot
+        entries, from which removed items are omitted.
 
     Raises
     ------
     ValueError
-        If nobody knows which atoms belong to which slot, if a slot does not exist
-        or has no block, if no node would be left, or if there is no room for the
-        caps.
+        If it is not known which atoms belong to which slot, if a slot does not
+        exist or has no block, if no node would remain, or if there is no room
+        for the caps.
     """
     if cap is None and metal_cap is not None:
         raise ValueError(

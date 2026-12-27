@@ -174,8 +174,9 @@ class Builder:
         producing direct node-to-node bonds.
 
         Entries for edges that the net does not have are ignored, so one
-        dictionary can serve several nets. If at the same time an edge of
-        the net has no entry, that is most likely a mistake and an error.
+        dictionary can serve several nets. However, if an edge of the net has no
+        entry at the same time, this is most likely a mistake and raises an
+        error.
 
         Parameters
         ----------
@@ -202,8 +203,9 @@ class Builder:
         ------
         ValueError
             If ``node_bbs`` has no block for a node type, or if ``edge_bbs``
-            holds a key that is no edge type, contradicts itself, or misses
-            the edges of the net.
+            holds a key that is not an edge type, gives different linkers for
+            the two orders of an edge type, or has entries for other edges but
+            none for an edge of the net.
         """
         return blocks_by_slot(topology, node_bbs, edge_bbs)
 
@@ -229,12 +231,12 @@ class Builder:
         node_bbs : dict
             Maps node type (int) to its building block.
         edge_bbs : dict, optional
-            Maps edge type (tuple of two ints) or edge class (negative
-            int) to its linker building block, see
-            :meth:`make_bbs_by_type`. Defaults to no edge blocks. A warning
-            tells if nodes of one type are bonded to each other for want of a
-            linker, which is seldom meant. An explicit ``None`` as the value
-            says that it is.
+            Maps edge type (tuple of two ints) or edge class (negative int) to
+            its linker building block, see :meth:`make_bbs_by_type`. Defaults to
+            no edge blocks. A warning is logged if nodes of the same type are
+            bonded directly because no linker was given, which is rarely
+            intended. An explicit ``None`` value indicates that direct bonding
+            is intended.
         **kwargs
             Forwarded to :meth:`build` (``permutations``, ``accuracy``,
             ``wrap``, ``optimize_orientation``, ``gap``, ``mirror``,
@@ -269,21 +271,21 @@ class Builder:
 
         Runs the full assembly pipeline described in the module docstring.
 
-        Connection points alone do not fix the rotation of a linker about
-        its axis, nor which of several equally good fits of a node to use.
-        By default both are chosen so that every joint is as close to its
-        preferred twist as the net allows. Conjugation favors coplanar groups
-        (a carboxylate on an aromatic ring), and atoms that would come too
-        close turn them away from each other (two aromatic rings, or a
-        carboxylate next to bulky substituents). Where nodes fit equally well
-        in several orientations, those are preferred that strain the net
-        least.
+        Connection points alone do not fix the rotation of a linker about its
+        axis, nor which of several equally good fits of a node to use. By
+        default both are chosen so that every joint is as close to its preferred
+        twist as the net allows. Conjugation favors coplanar groups (a
+        carboxylate on an aromatic ring), while steric clashes twist groups out
+        of plane (two aromatic rings, or a carboxylate next to bulky
+        substituents). Where nodes fit equally well in several orientations,
+        orientations that strain the net least are preferred.
 
-        Some arrangements need more than one cell: in MOF-5 neighboring
-        clusters are mirror images, which a ``pcu`` cell with its single
-        node cannot hold, and bent linkers often need neighbors that are turned in
-        different ways. The framework is then built on several cells of the net as
-        well, and that one is returned if it is clearly less strained.
+        Some arrangements need more than one cell: in MOF-5 neighboring clusters
+        are mirror images, which a ``pcu`` cell with its single node cannot
+        hold, and bent linkers often need neighboring nodes oriented
+        differently. The framework is then built on a supercell of the net as
+        well, and the supercell structure is returned if it is clearly less
+        strained.
 
         Parameters
         ----------
@@ -299,19 +301,20 @@ class Builder:
             :func:`~pormake.assembly.capping.remove_nodes`. The rest of the framework
             is then the same as without the defect.
         permutations : dict or sequence, optional
-            Maps a slot index to a pre-determined connection-point
-            permutation, bypassing the search for that slot. A sequence holds
-            one for each slot, or ``None``. It is never
-            overridden. A warning tells if it fits badly, or only fits the
-            mirror image of the block. Defaults to no pre-set permutations.
-            To repeat a build with ``info["permutations"]``, build on
-            ``topology * info["supercell"]``, which they belong to.
-            Those saved with versions before 0.3 are not valid any more,
-            because the order of the neighbors of a slot has changed.
+            Maps a slot index to a pre-determined connection-point permutation,
+            bypassing the search for that slot. A sequence holds one permutation
+            for each slot, or ``None``. A supplied permutation is never
+            overridden. A warning is logged if it fits poorly or only fits the
+            mirror image of the block. Defaults to no pre-set permutations. To
+            repeat a build with ``info["permutations"]``, build on
+            ``topology * info["supercell"]``, which they belong to. Those saved
+            with versions before 0.3 are not valid any more, because the order
+            of the neighbors of a slot has changed.
         accuracy : int, optional
-            Euler-angle grid resolution that the locator uses for a node
-            whose best fit a coarse search does not find. It only matters
-            where the locator decides, see ``optimize_orientation``.
+            Euler-angle grid resolution that the locator uses for a node whose
+            best fit a coarse search does not find. It only matters where the
+            locator has the last word on the orientation, see
+            ``optimize_orientation``.
         wrap : bool, optional
             Whether to wrap the framework into the unit cell.
         optimize_orientation : bool, optional
@@ -326,39 +329,40 @@ class Builder:
             directions ignore it.
         mirror : bool, optional
             Whether node blocks may be placed as their mirror images. This
-            matters for chiral blocks, the others equal their mirror images.
-            By default a chiral block is mirrored only if the nodes fit
-            clearly better in the end, by an RMSD of 0.03, or if the bonds
-            stay strained or atoms overlap otherwise, and never if it has a
-            stereocenter. Log messages
-            tell about both. ``True`` allows the mirror image wherever it
-            fits equally well, ``False`` forbids it. Linkers are never
-            mirrored.
+            matters only for chiral blocks; achiral blocks are identical to
+            their mirror images. By default, a chiral block is mirrored only if
+            the nodes then fit clearly better, by an RMSD of 0.03, or if the
+            bonds otherwise stay strained or atoms overlap, and never if it has
+            a stereocenter. Log messages report when a block is mirrored and
+            when stereocenters prevent mirroring. ``True`` allows the mirror
+            image wherever it fits equally well, ``False`` forbids it. Linkers
+            are never mirrored.
         settle : bool, optional
-            Whether to move and turn all blocks in the end, and to strain the
+            Whether to move and turn all blocks at the end, and to deform the
             cell with them, until the bonds between blocks are as good as
-            they can be. Bent linkers need this: before it, every linker lies
-            on the straight line between its nodes. Blocks keep their shape
-            and their bonds. A structure that cannot be improved stays as it
-            is. ``False`` leaves the blocks where the scaled net has them, as
-            do ``optimize_orientation=False``, a custom locator, a custom
-            scaler and blocks with open ends. Caps and vacancies made with
-            :mod:`~pormake.assembly.capping` are no such blocks: they take their places
-            in the settled structure.
+            possible. Bent linkers need this: before it, every linker lies on
+            the straight line between its nodes. Blocks keep their shape and
+            their bonds. A structure that cannot be improved stays as it is.
+            ``False`` leaves the blocks where the scaled net has them, as do
+            ``optimize_orientation=False``, a custom locator, a custom scaler
+            and blocks with open ends. Caps and vacancies made with
+            :mod:`~pormake.assembly.capping` do not count as such blocks: they
+            are put into the settled structure.
         symmetrize : bool or float, optional
-            Whether to build with blocks that have their point groups exactly,
-            see :meth:`~pormake.blocks.building_block.BuildingBlock.symmetrized`.
-            ``True`` moves an atom by up to 0.1 angstrom, a number is another
-            limit, 0.5 at most. Blocks from crystals are slightly irregular, and then a
-            framework cannot have the symmetry of its net. By default they
-            stay as they are, since they are often known better than that:
-            with exact ones, structures mostly get more symmetry, but not less
-            strain. Caps and other blocks that replace a block are never
-            changed.
+            Whether to build with exactly symmetric blocks, see
+            :meth:`~pormake.blocks.building_block.BuildingBlock.symmetrized`.
+            ``True`` moves an atom by up to 0.1 angstrom; a number sets another
+            limit, 0.5 at most. Blocks from crystals are slightly irregular, and
+            then a framework cannot have the full symmetry of its net. By
+            default they are not changed, since their geometry is often known
+            better than that: with exactly symmetric blocks, structures usually
+            get more symmetry, but not less strain. Caps and other blocks that
+            replace a block are never changed.
         max_enlarged_atoms : int, optional
-            Largest number of atoms for which the framework may get several
-            cells of the net, see above. All of them get the same blocks and
-            ``permutations``. ``0`` always keeps the cell of the net.
+            Largest number of atoms for which the framework may be built on a
+            supercell of the net, see above. Every cell of the net in it gets
+            the same blocks and ``permutations``. ``0`` always keeps the cell of
+            the net.
 
         Returns
         -------
@@ -367,57 +371,59 @@ class Builder:
             and build metadata in ``info``:
 
             ``topology``
-                The scaled net with straight edges. If blocks have settled,
-                its nodes are at their centers. Otherwise they can be some
-                tenths of an angstrom away.
+                The scaled net with straight edges. If the blocks have settled,
+                its nodes are at the centers of the blocks. Otherwise they can
+                be a few tenths of an angstrom away from them.
             ``located_bbs``, ``permutations``
                 Placed building block and connection-point permutation of
                 every slot, ``None`` for empty edges.
             ``mirrored``
                 The node slots with the mirror image of a chiral block.
             ``relax_obj``
-                Remaining misfit of the scaled net, before anything settled.
+                Remaining misfit after scaling the net, before the blocks
+                settle.
             ``loose_cell``
-                What the building blocks do not determine of the cell. It is
-                ``"volume"`` for a net that can fold up freely, ``"shape"``
-                for one that can change its angles or proportions, and
-                ``None`` for most. The result has the shape closest to the
-                regular net, real materials may differ and change it easily.
+                Which property of the cell the building blocks do not determine.
+                It is ``"volume"`` for a net that can fold up freely,
+                ``"shape"`` for one that can change its angles or proportions,
+                and ``None`` for most nets. The result has the shape closest to
+                the regular net; real materials may differ and change it easily.
             ``max_rmsd``, ``mean_rmsd``
-                Deviation of the node connection points from their slots in
-                the scaled net, before anything settled. It tells how well the
-                blocks suit the net. Once they have settled, even a perfect
-                framework with bent linkers deviates from straight edges.
-                Vacancies without any atom do not count.
+                Largest and mean RMSD between the connection points of the nodes
+                and their slots in the scaled net, before settling. It shows how
+                well the blocks suit the net. Once they have settled, even a
+                perfect framework with bent linkers deviates from straight
+                edges. Vacancies without any atom do not count.
             ``settled``
-                Whether the blocks and the cell were moved in the end.
+                Whether the blocks and the cell were moved at the end.
             ``before_settling``
-                Dictionary with the ``topology`` and the ``located_bbs`` from
-                before that, in the same frame: the scaled net and the blocks
-                where they were put on it. Where a block replaces another one,
-                as a cap does, it holds the other one.
+                Dictionary with ``topology`` and ``located_bbs`` from before
+                settling, in the same coordinate frame: the scaled net and the
+                blocks as initially placed on it. Where a block such as a cap
+                replaces another block, this entry holds the replaced block.
             ``strain``, ``strain_before``
-                What is wrong with an average bond between two blocks, in the
-                end and before anything settled. A gap of 0.1 angstrom or a
-                bend of 15 degrees counts 1. Twists and atoms that are too
-                close count as well, so that a bond between two rings that
-                have no room to be coplanar is never without strain. Missing
-                linkers and nodes count as if they were there. ``nan`` if a
-                block has open ends.
+                Strain of an average bond between two blocks, after and before
+                settling. A gap of 0.1 angstrom or a bend of 15 degrees counts
+                as 1. Twists and atoms that are too close count as well, so that
+                a bond between two rings that cannot be coplanar always has some
+                strain. Missing linkers and nodes count as if they were there.
+                ``nan`` if a block has open ends.
             ``settled_symmetry``
-                Symbol of the space group that the cell and the movement of
-                the blocks were kept to, ``"P1"`` if there was no symmetry. It
-                is ``None`` if nothing settled. It is not that of the atoms,
-                unless every block is as symmetric as its slot. Blocks from
-                crystals seldom are exactly, see ``symmetrize``.
+                Symbol of the space group to which the unit cell and block
+                motions were constrained during settling, or ``"P1"`` if no
+                symmetry was preserved. ``None`` if settling did not run. This
+                is not the space group of the atomic structure unless every
+                block is as symmetric as its slot. Blocks from crystals rarely
+                have exact symmetry; see ``symmetrize``.
             ``symmetrized``
-                With ``symmetrize``, the name of every block with its point
-                group and how far (angstrom) the farthest atom was moved for
-                it. Of blocks with the same name, it is the one that was moved
-                farthest. Empty otherwise.
+                When ``symmetrize`` is enabled, a dict mapping each block name
+                to ``(point_group, max_shift)``, where ``max_shift`` is the
+                largest atomic displacement in angstrom. If multiple distinct
+                blocks share a name, the entry with the largest shift is kept.
+                Empty dict otherwise.
             ``folded``
-                Whether the net had to be kept from folding up while the
-                blocks settled. Its volume means nothing then, and
+                Whether the net had to be kept from folding up while the blocks
+                settled. Its unit-cell volume is then arbitrary, and
                 ``loose_cell`` is ``"volume"``.
             ``max_joint_length``
                 Length in angstrom of the longest bond between two blocks.
@@ -431,31 +437,33 @@ class Builder:
                 molecules held by hydrogen bonds. Its periodic images do, and
                 so do two caps that replace the same block.
             ``twist_residuals``
-                Array of shape ``(n_slots, 2)``. Row ``e`` holds, for the
-                first and the second end of edge slot ``e``, how far the
-                angle between the planes that meet there is from the angle
-                they prefer, in degrees. The preferred angle is 0 for a
-                carboxylate on an aromatic ring and about 40 for two such
-                rings. Without a linker, or with a straight one, both values
-                are those of the two nodes. NaN marks node slots and ends
+                Array of shape ``(n_slots, 2)``. Row ``e`` holds, for the first
+                and the second end of edge slot ``e``, how far the angle between
+                the planes that meet there is from the angle they prefer, in
+                degrees. The preferred angle is 0 for a carboxylate on an
+                aromatic ring and about 40 for two such rings. Without a linker,
+                or with a straight linker, both entries hold the twist deviation
+                between the two connected nodes. NaN marks node slots and ends
                 without a planar group.
             ``max_twist``, ``mean_twist``
                 Largest and average of these deviations, NaN without any.
             ``supercell``
-                How many cells of the net it was built on, ``(1, 1, 1)``
-                unless the blocks arrange better on several of them. The
-                other entries describe ``topology * supercell`` then. The
-                first ``topology.n_slots`` slots are those of the net itself.
+                How often the cell of the net is repeated along the three cell
+                vectors, ``(1, 1, 1)`` unless the blocks arrange better in a
+                supercell. The other entries describe ``topology * supercell``
+                then. The first ``topology.n_slots`` slots are those of the net
+                itself.
             ``better_supercell``
                 Repeats of the net, such as ``(2, 2, 2)``, that may allow a
-                better arrangement of the blocks but were not tried: there
-                would be more than ``max_enlarged_atoms``, the scaler is a
-                custom one, or a block has open ends. Otherwise ``None``. To
-                try it, build on ``topology * repeats``. This is an estimate
-                and does not mean that anything is wrong with the structure.
+                better arrangement of the blocks but were not tried because the
+                supercell would exceed ``max_enlarged_atoms`` atoms, a custom
+                scaler is used, or a block has open ends. Otherwise ``None``. To
+                try it, build on ``topology * repeats``. This is an estimate and
+                does not mean that anything is wrong with the structure.
             ``doubts``
-                What speaks against the structure, in words, apart from atoms that
-                overlap. :func:`pormake.find_doubts` returns both.
+                Possible problems of the structure in words, one text for each,
+                apart from atoms that overlap. :func:`pormake.find_doubts`
+                returns both.
 
         Raises
         ------

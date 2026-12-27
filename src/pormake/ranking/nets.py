@@ -126,19 +126,22 @@ def rank_nets(
 ) -> list[NetFit]:
     """Find the nets that suit building blocks, the best first.
 
-    For finite blocks a net needs as many neighbors as each block has connection points,
-    and no others. :meth:`Database.find_topologies
-    <pormake.database.Database.find_topologies>` finds all of these at once. This
-    function compares their shapes, too, which takes seconds to five minutes.
+    For finite blocks, the nodes of a net must have as many neighbors as the
+    blocks have connection points, and no other numbers may occur.
+    :meth:`Database.find_topologies <pormake.database.Database.find_topologies>`
+    finds all of these at once. This function compares their shapes, too, which
+    takes seconds to five minutes.
 
-    If there are several blocks, no edge joins two of the same kind. Nets that consist of
-    several, such as ``dia-c``, are left out: :func:`interpenetrate
-    <pormake.packing.packing.interpenetrate>` puts copies of a structure into each other.
+    When multiple node blocks are given, nets with edges joining two nodes of
+    the same type are excluded. Interpenetrating nets such as ``dia-c`` are also
+    excluded; use
+    :func:`interpenetrate <pormake.packing.packing.interpenetrate>` to generate
+    interpenetrating frameworks.
 
-    For one rod, try layers of RCSR with one type of node. For one sheet, try
-    ``stack()``. A linker may use several connection points on each side.
-    The search leaves out mixed nodes and rods on strands. Build those directly
-    with ``PeriodicBuilder`` when the net is known.
+    For a single rod, RCSR layers with one node type are searched; for a single
+    sheet, ``stack()`` is used. A linker may use several connection points on
+    each side. The search leaves out mixed nodes and rods on strands. Build
+    those directly with ``PeriodicBuilder`` when the net is known.
 
     A net at the top can be built. It need not be the one that forms: that depends on the
     synthesis as well, and often several nets suit the same blocks.
@@ -156,22 +159,23 @@ def rank_nets(
     max_slots : int, optional
         Nets with more nodes and edges in a cell are left out, because each takes seconds.
     n_stretched, n_built : int, optional
-        How many nets are compared after they were stretched, and how many of them are
-        built. The others are not in the answer, or have no ``strain``. Nets whose edges
-        are all equivalent are stretched and built as well. The defaults are 100
-        and 20. For a rod or sheet there is no stretching. At most ``n_built``
-        nets are tried (default 3). Where the cell holds more than two rods,
-        only fits without doubts in that cell are kept.
+        Number of top nets (by initial RMSD) to scale with ``Scaler`` (default
+        100), and how many of those scaled nets to build (default 20). Nets
+        beyond ``n_stretched`` are omitted unless all their edges are
+        equivalent; nets scaled but not built are returned without ``strain``.
+        Rods and sheets skip scaling and try at most ``n_built`` nets (default
+        3). For nets with more than two rods per cell, only fits without doubts
+        in one cell of the net are kept.
 
     Returns
     -------
     list of NetFit
-        Those that were built come first: by their strain, and where it is the same, by
-        the room that the atoms have. Structures whose atoms overlap are the last of
-        them. The other nets follow by their RMSD. Among equal ones, nets with few types
-        of nodes and edges come first.
-        For rods and sheets only built nets are returned. Fewer doubts break
-        a tie in strain before the room between atoms does.
+        Built nets come first, sorted by strain and then by interatomic
+        clearance (``min_contact``), with overlapping structures placed last
+        among the built nets. Unbuilt scaled nets follow by RMSD, with fewer
+        node and edge types breaking ties. For rods and sheets, only built nets
+        are returned, and fewer doubts break strain ties before interatomic
+        clearance.
 
     Raises
     ------

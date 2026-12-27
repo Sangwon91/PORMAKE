@@ -98,11 +98,11 @@ class Database:
         :class:`~pormake.nets.rcsr.RcsrClient` for the cache and offline
         settings.
     rcsr_files : str, os.PathLike or iterable of them, optional
-        Data files of RCSR that you have already: ``3dall.txt`` (nets),
-        ``2dall.txt`` (layers) or ``1dall.txt`` (rods), each as its path or its
-        whole text, in any order and under any name. They take the place of
-        cache and download, neither of which is used then, whatever
-        ``download`` says. Files in ``topo_dir`` still come first.
+        Local RCSR data files: ``3dall.txt`` (3D nets), ``2dall.txt`` (layers),
+        or ``1dall.txt`` (rods), each given as a file path or its full text, in
+        any order and under any name. When provided, neither the cache nor
+        downloads are used, regardless of ``download``. Files in ``topo_dir``
+        still come first.
     repaired : bool, optional
         Some bundled building blocks had no hydrogen atoms on water, hydroxide,
         carbon or nitrogen up to version 0.2, and two had too few oxygen atoms.
@@ -116,8 +116,8 @@ class Database:
     topo_dir : pathlib.Path
         Resolved directory of topology files.
     bb_dir : pathlib.Path
-        Resolved directory of building-block files. Those that
-        ``repaired=False`` gives instead are not in it.
+        Resolved directory of building-block files. The unrepaired blocks that
+        ``repaired=False`` gives are not in this directory.
 
     Raises
     ------
@@ -173,7 +173,7 @@ class Database:
 
     @property
     def rcsr(self) -> RcsrClient:
-        """RcsrClient: The nets of RCSR, read when somebody asks for one."""
+        """RcsrClient: The nets of RCSR, loaded on demand."""
         with _CREATING_CLIENT:
             if self._rcsr_client is None:
                 self._rcsr_client = RcsrClient()
@@ -236,24 +236,25 @@ class Database:
         *,
         periodicity: int | None = None,
     ) -> list[NetSummary]:
-        """Find the nets that building blocks can go on.
+        """Find nets compatible with the given node coordination numbers.
 
-        A block needs a node with as many neighbors as it has connection
-        points. Which of these nets suit its shape is another question, see
+        A block requires a node with as many neighbors as it has connection
+        points. Whether a net fits its geometry is a separate check; see
         :meth:`~pormake.assembly.locator.Locator.calculate_rmsd`.
 
-        Like :attr:`rcsr_topology_list`, this downloads the data of RCSR if
-        they are needed and not cached yet. If that is impossible, a warning
-        says so, and the nets at hand are searched.
+        Like :attr:`rcsr_topology_list`, this downloads RCSR data if needed and
+        not yet cached. If downloading fails, a warning is logged and only the
+        locally available nets are searched.
 
         Parameters
         ----------
         coordination_numbers : int or iterable of int
-            The number of neighbors for every type of node: ``6`` for one
-            kind of block with six connection points, ``[3, 4]`` for two
-            kinds. No node of the net has another number. There can be more
-            types of nodes, but each given number needs a type of its own, so
-            ``[4, 4]`` finds nets for two different blocks.
+            The number of neighbors for every type of node: ``6`` for one kind
+            of block with six connection points, ``[3, 4]`` for two kinds. Every
+            node in a matching net has one of these coordination numbers. A net
+            may have more node types than listed, as long as each listed number
+            maps to a distinct node type (so ``[4, 4]`` finds nets with at least
+            two 4-coordinated node types).
         periodicity : int, optional
             3 for nets, 2 for layers, 1 for rods. All of them by default.
 
@@ -262,16 +263,17 @@ class Database:
         list of pormake.database.net_search.NetSummary
             Name, coordination numbers by node type, number of edge types and
             periodicity of each net. Those with the fewest types of nodes and
-            then of edges come first, since most materials have such nets.
-            Nets that RCSR names after another one, such as ``pcu-a``, follow,
-            and at the end those that need the option ``copies`` of
+            then of edges come first, since most materials have such nets. Nets
+            that RCSR names after another one, such as ``pcu-a``, follow, and at
+            the end those that need the option ``copies`` of
             :meth:`get_topology`. A net with two names, such as ``raf`` and
-            ``raa``, is there once, by the name that RCSR uses.
+            ``raa``, appears once, under its primary RCSR name.
 
         Raises
         ------
         ValueError
-            If a number is not positive, or there is none.
+            If any coordination number is not positive, or if
+            ``coordination_numbers`` is empty.
 
         Examples
         --------
@@ -305,8 +307,8 @@ class Database:
         Raises
         ------
         pormake.nets.rcsr.RcsrError
-            If offline, the data cannot be downloaded, or it was given as
-            ``rcsr_files``.
+            If offline, if the data cannot be downloaded, or if ``rcsr_files``
+            was provided.
         """
         self.rcsr.update()
 
@@ -334,8 +336,9 @@ class Database:
         name : str
             Topology name without extension (e.g. ``"pcu"``).
         copies : int, optional
-            Number of interpenetrating nets, for the few sources that fit
-            several and do not say which. The error message lists them.
+            Number of interpenetrating nets, needed for the few sources
+            compatible with multiple counts without specifying which. When
+            omitted, the error message lists the valid counts.
 
         Returns
         -------
@@ -403,9 +406,9 @@ class Database:
         """Return a building block by name.
 
         It comes from the ``.xyz`` library. Names like ``N_octahedral_Fe`` that
-        are not there describe a single atom as a node, see
-        :mod:`pormake.blocks.single_atoms`. Rods, sheets and the linkers that
-        belong to them can be loaded, too. They are not in ``bb_list``, but in
+        are not found as files describe a single-atom node; see
+        :mod:`pormake.blocks.single_atoms`. Rods, sheets, and their associated
+        linkers can be loaded as well. They are not in ``bb_list``, but in
         :func:`~pormake.blocks.periodic_index.periodic_block_names`.
 
         Parameters

@@ -38,26 +38,26 @@ class _Contacting(NamedTuple):
 
 
 def find_doubts(framework: Framework) -> list[str]:
-    """Say in words what speaks against a structure.
+    """Describe the possible problems of a structure in words.
 
     Parameters
     ----------
     framework : Framework
-        A framework made by :class:`~pormake.assembly.builder.Builder` or
-        :class:`~pormake.rods_sheets.periodic_builder.PeriodicBuilder`, or layers or nets
-        made of one.
+        A framework produced by :class:`~pormake.assembly.builder.Builder` or
+        :class:`~pormake.rods_sheets.periodic_builder.PeriodicBuilder`, or a
+        stacked or interpenetrated framework derived from one.
 
     Returns
     -------
     list of str
-        One text for each problem: overlapping atoms, with the two that are closest;
-        blocks of the wrong shape; bonds between blocks that are strained, strongly bent,
-        too long or too short, or that join metal atoms to carbon atoms which do not bind
-        them; and a cell that the blocks do not determine. An empty list means that
-        nothing was found. The builders log the same as warnings, of
-        :meth:`PeriodicBuilder.build_all
-        <pormake.rods_sheets.periodic_builder.PeriodicBuilder.build_all>` those of the
-        first framework.
+        One message for each problem: overlapping atoms (naming the closest
+        pair); blocks whose shape does not suit their slots; inter-block bonds
+        that are strained, strongly bent, too long or too short, or connect
+        metal atoms to non-coordinating carbon atoms; and a unit cell not fully
+        determined by the blocks. An empty list means no problems were found.
+        The builders log these same messages as warnings (for
+        :meth:`PeriodicBuilder.build_all <pormake.rods_sheets.periodic_builder.PeriodicBuilder.build_all>`,
+        those of the first framework).
 
     Raises
     ------

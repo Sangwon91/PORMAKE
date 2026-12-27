@@ -305,7 +305,8 @@ def load_periodic_block(name: str) -> PeriodicBlock | BuildingBlock:
     Raises
     ------
     KeyError
-        If there is no such block. The message says why if it was taken out.
+        If there is no such block. If it was removed from PORMAKE, the message
+        says why.
     """
     if name not in periodic_block_index():
         why = (
@@ -345,9 +346,10 @@ def find_periodic_blocks(
     Returns
     -------
     list of PeriodicBlockEntry
-        Those that occur in the most crystals first. If a block lacks hydrogen, the
-        complete one is in front of it, see :class:`PeriodicBlockEntry`. With a net or
-        a linker, those that make a structure with it are in front of all others, see
+        Those that occur in the most crystals first. If a block lacks hydrogen,
+        the complete version is listed before it; see
+        :class:`PeriodicBlockEntry`. When ``net`` or ``linker`` is given, blocks
+        that can be built with it are listed first; see
         :meth:`PeriodicBlockEntry.goes_with`.
 
     Raises

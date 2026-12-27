@@ -98,10 +98,10 @@ class PeriodicBlock:
     bond_vectors : numpy.ndarray of shape (n_bonds, 3)
         Vector from the first to the second atom of each bond.
     replaces : PeriodicBlock or None
-        The rod or sheet that is missing where this one is put. The functions
-        of :mod:`pormake.assembly.capping` set it.
+        The rod or sheet that this block replaces, set by
+        :mod:`pormake.assembly.capping`.
     caps : Caps or None
-        What closes the ends that the missing block has left.
+        The caps on the ends that the missing block has left.
 
     Raises
     ------
@@ -163,8 +163,9 @@ class PeriodicBlock:
             Whether a connection point may have no atom. Such a block can only
             take the place of a missing one.
         as_it_lies : bool, optional
-            Whether to leave a rod or sheet in its direction, which is for blocks
-            that were placed in a framework. By default it is laid along the axes.
+            Whether to keep the rod or sheet in its current orientation, used
+            for blocks already placed in a framework. By default it is aligned
+            with the coordinate axes.
 
         Returns
         -------
@@ -238,7 +239,7 @@ class PeriodicBlock:
     def parts(self) -> NDArray[np.int64]:
         """numpy.ndarray of int: 0 for every atom, as a block is one part.
 
-        Caps in the place of a missing block are one part each.
+        Each cap replacing a missing block forms its own part.
         """
         return number_caps(self.atoms.numbers, self.caps)
 
@@ -261,10 +262,9 @@ class PeriodicBlock:
 
     @property
     def anchors(self) -> NDArray[np.int64]:
-        """Atom behind every connection point, -1 where there is none.
+        """Atom bonded to each connection point, or -1 for open ends.
 
-        Only a block that takes the place of a missing one has ends without
-        an atom.
+        Only a block that replaces a missing block has open ends.
 
         Returns
         -------
@@ -279,7 +279,7 @@ class PeriodicBlock:
         return np.flatnonzero(self.anchors < 0)
 
     def find_anchors(self) -> tuple[NDArray[np.int64], NDArray[np.float64]]:
-        """Return the atom behind every connection point, and the way to it.
+        """Return the atom bonded to each connection point and the vector to it.
 
         Returns
         -------
@@ -300,7 +300,7 @@ class PeriodicBlock:
 
     @property
     def stereocenters(self) -> NDArray[np.int64]:
-        """numpy.ndarray of int: Atoms that fix the hand of the block.
+        """numpy.ndarray of int: Atoms that determine the handedness.
 
         These are C, Si, P and S atoms with four different substituents.
         Substituents count as different if their atoms or the way they are
@@ -371,7 +371,7 @@ class PeriodicBlock:
         return True
 
     def coincides_with(self, other: "PeriodicBlock") -> bool:
-        """Return whether a block with the same lattice differs by a shift."""
+        """Return whether a block with the same lattice differs only by a shift."""
         numbers = self.atoms.numbers
         kinds, counts = np.unique(numbers, return_counts=True)
         rare = np.flatnonzero(numbers == kinds[np.argmin(counts)])
@@ -417,7 +417,8 @@ class PeriodicBlock:
         Returns
         -------
         PeriodicBlock
-            The moved block. Its lattice is moved along.
+            The transformed block, with its lattice vectors transformed
+            accordingly.
         """
         block = self.copy()
         block.atoms.set_positions(

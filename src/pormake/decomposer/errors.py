@@ -11,9 +11,11 @@ class DecompositionError(ValueError):
     Parameters
     ----------
     reason : str
-        Why, in whole sentences if there is advice.
+        Reason decomposition failed, in complete sentences when advice is
+        included.
     options : dict, optional
-        Options of :func:`decompose` with which there is an answer.
+        Keyword arguments for :func:`decompose` that allow decomposition to
+        succeed.
     purpose : str, optional
         What these options do, beginning with "to".
 

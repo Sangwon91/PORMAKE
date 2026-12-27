@@ -162,8 +162,8 @@ def stack_layers(
         Length of the offset in angstrom for ``inclined`` and ``serrated``.
     direction : float, optional
         Direction of this offset, in degrees from the first cell vector towards
-        the second one. By default the one with the least contact between the
-        layers, i.e. where atoms avoid to lie on top of each other the most.
+        the second one. By default, the direction that minimizes interlayer
+        contact (where atoms avoid lying directly on top of each other).
     spacing : float, optional
         Distance from one layer to the next in angstrom, measured at right angles
         to the layers. This is what papers report: 3.46 for COF-5, and half of the
@@ -180,13 +180,13 @@ def stack_layers(
     Raises
     ------
     ValueError
-        If the framework does not consist of parallel layers, or an argument makes
-        no sense.
+        If the framework does not consist of parallel layers, or if an argument
+        is invalid.
 
     Notes
     -----
-    A warning tells if atoms of different layers overlap, and which spacing would
-    give them room.
+    A warning is logged if atoms in different layers overlap, stating the
+    spacing needed to avoid overlap.
     """
     given = _read_stacking(stacking)
     slips = isinstance(given, str) and has_slip(given)
@@ -257,11 +257,12 @@ def interpenetrate(
     shift: ArrayLike | None = None,
     inverted: bool = False,
 ) -> Framework:
-    """Put several copies of a three-dimensional framework into each other.
+    """Build a framework of several interpenetrating copies.
 
-    Without ``shift``, one translation relates each copy to the next. All those are
-    tried that lead back to the net after ``copies`` steps, and the one that leaves
-    the most room between the copies is taken. This is the usual kind of
+    The framework has to repeat in three directions. Without ``shift``, one
+    translation relates each copy to the next. All translations that lead back
+    to the net after ``copies`` steps are tried, and the one with the largest
+    distance between the copies is taken. This is the usual kind of
     interpenetration.
 
     Parameters
@@ -272,15 +273,15 @@ def interpenetrate(
     copies : int, optional
         Number of copies of the framework in the result, the given one included.
     shift : array_like, optional
-        Where the copies go, in fractions of the cell vectors: one vector that
-        leads from each copy to the next, or a list with one vector for each
-        further copy, which leads there from the first one.
+        Translation vectors in fractional cell coordinates: either one vector
+        applied repeatedly from each copy to the next, or a sequence giving the
+        offset of each additional copy from the first.
     inverted : bool, optional
-        Whether every second copy is the inversion image of the framework, so that
-        a chiral framework comes with its mirror image. Its position is then not
-        bound to fractions of the net, and the best one is searched for. With
-        ``shift``, these copies are inverted through the origin of the cell first
-        and moved afterwards.
+        Whether every second copy is inverted through a point, so that a chiral
+        framework is paired with its mirror image. Its position is then not
+        limited to such translations, and the best one is searched for. With
+        ``shift``, these copies are inverted through the origin of the cell
+        first and moved afterwards.
 
     Returns
     -------
@@ -292,14 +293,16 @@ def interpenetrate(
     Raises
     ------
     ValueError
-        If the framework does not repeat in three directions, or if there is no
-        room for that many copies. The message then says how many have room.
+        If the framework does not repeat in three directions, or if that many
+        copies cannot fit without overlap (the message states the maximum number
+        that fit).
 
     Notes
     -----
-    Real nets may be deformed or shifted against each other to make room or to
-    touch. Here they are rigid, so the answer is about the framework as it is.
-    Copies that overlap because of a given ``shift`` cause a warning.
+    Real nets may deform or shift relative to each other to avoid clashes or
+    make contact. Here the copies are kept rigid, so the result applies to the
+    framework as given. Copies that overlap because of a given ``shift`` cause a
+    warning.
     """
     copies = _count(copies, "copies")
     nets = Nets(framework)
@@ -345,7 +348,7 @@ def interpenetrate(
 
 
 def max_interpenetration(framework: Framework, limit: int = 20) -> MostCopies:
-    """Return how many copies of a framework have room in each other.
+    """Return how many interpenetrating copies of a framework fit.
 
     The answer says what to ask :func:`interpenetrate` for::
 
@@ -362,16 +365,16 @@ def max_interpenetration(framework: Framework, limit: int = 20) -> MostCopies:
     Returns
     -------
     copies : int
-        The largest number of copies, the given one included, that have room if
-        one translation relates each to the next; 1 if no second one has room.
-        Smaller numbers need not have room: three copies may collide where four
-        do not.
+        Largest number of copies (including the original) that fit without
+        overlap when a single translation relates each copy to the next, or 1 if
+        no second copy fits. Smaller counts need not fit: three copies may
+        collide where four do not.
     inverted : bool
-        True if no such copy has room, but an inverted one has. ``copies`` is 2
-        then. With a chiral framework, it is the mirror image.
+        True if no translated copy fits but an inverted copy does (``copies`` is
+        then 2). For a chiral framework, the inverted copy is its mirror image.
     room : float
-        How far apart these copies are, see the description of this module;
-        infinite if there is one only.
+        Shortest distance between atoms of different copies, as a fraction of
+        the sum of their van der Waals radii; infinite if only one copy fits.
 
     Raises
     ------
@@ -386,9 +389,9 @@ def max_interpenetration(framework: Framework, limit: int = 20) -> MostCopies:
     more. A second net of HKUST-1, which no one has found, would be at 0.85 and
     still counts, since nets in a crystal can bend out of the way of each other.
 
-    If copies related by a translation have room, inverted ones are not tried,
-    because that takes long. Sometimes one more would have room with them, as
-    ``interpenetrate(framework, copies + 1, inverted=True)`` tells.
+    If translated copies fit, inverted copies are not tried because that search
+    takes long. Sometimes one additional copy can fit with inversion, which
+    ``interpenetrate(framework, copies + 1, inverted=True)`` can test.
     """
     limit = _count(limit, "limit")
     return MostCopies(*Nets(framework).largest(limit))

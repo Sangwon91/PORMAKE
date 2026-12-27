@@ -1,7 +1,7 @@
 """Helpers for scripts: read files, find bonds.
 
-This is where scripts written for 0.2 find them. PORMAKE itself takes them from
-the modules below, which hold what this one used to.
+Scripts written for version 0.2 import them from here. PORMAKE itself imports
+them from the modules below, which now hold the functions formerly defined here.
 """
 
 from pathlib import Path

@@ -17,30 +17,31 @@ def make_supercell(
 ) -> Framework:
     """Return the same framework in a larger cell.
 
-    In a cell of its own size, whatever is taken out with
-    :func:`~pormake.assembly.defects.remove_blocks` is missing in every cell. This
-    makes room for one defect in several of them.
+    Without a supercell, any block removed with
+    :func:`~pormake.assembly.defects.remove_blocks` is missing in every cell of
+    the crystal. In a supercell, only one of several cells has the defect.
 
     Parameters
     ----------
     framework : Framework
-        Any framework. It is not changed.
+        Any framework. It is not modified.
     repeats : int or iterable of int
-        How often it is repeated along the three cell vectors, or along all of them.
+        Number of repetitions along the three cell vectors (three integers), or
+        a single integer applied to all three.
 
     Returns
     -------
     Framework
-        All bonds go on where the next cell begins, and the atoms are folded into the
-        new cell. ``info`` describes the larger cell. If ``i`` is a slot of the given
-        net, which has ``n`` of them, it is slot
-        ``((a * repeats[1] + b) * repeats[2] + c) * n + i`` in the cell ``(a, b, c)``,
-        the same as in ``framework.info["topology"] * repeats``.
+        Bonds crossing unit-cell boundaries continue into the adjacent cell, and
+        all atoms are wrapped into the new cell. ``info`` describes the larger
+        cell. If ``i`` is a slot of the given net, which has ``n`` of them, it
+        is slot ``((a * repeats[1] + b) * repeats[2] + c) * n + i`` in the cell
+        ``(a, b, c)``, the same as in ``framework.info["topology"] * repeats``.
 
     Raises
     ------
     ValueError
-        If the numbers are not three whole ones above 0.
+        If ``repeats`` does not specify one or three positive integers.
     """
     numbers = _read(repeats)
     old = cell_of(framework.atoms)

@@ -135,10 +135,11 @@ class Library:
     folder : pathlib.Path
         The folder.
     entries : dict
-        By file name, what is known about each file: ``status`` is ``"done"``,
-        ``"refused"`` or ``"failed"``. The latter two come with a ``reason``. The
-        others have the content of :meth:`Decomposition.as_dict`, where every
-        unit names its block in the library.
+        Maps each file name to its entry dictionary. ``status`` is ``"done"``,
+        ``"refused"``, or ``"failed"``. Refused and failed entries include a
+        ``reason``; completed entries contain the output of
+        :meth:`Decomposition.as_dict`, with each unit naming its block in the
+        library.
 
     Examples
     --------
@@ -224,16 +225,17 @@ class Library:
             its subfolders, or single files. The index names them as they are
             given here.
         seconds : float, optional
-            Longest time for one file.
+            Time limit in seconds per file.
         gigabytes : float, optional
-            Most memory for one file.
+            Memory limit in gigabytes per file.
         verify : bool, optional
-            Whether to build every framework again, see
+            Whether to rebuild and verify each framework; see
             :meth:`Decomposition.verify`.
         again : bool, optional
-            Whether to read files again that are in the index.
+            Whether to reprocess files that are already in the index.
         **options
-            See :func:`decompose`. All but ``database`` are possible.
+            Forwarded to :func:`decompose`. All options except ``database`` are
+            accepted.
 
         Returns
         -------
@@ -325,22 +327,22 @@ class Library:
         return new
 
     def merge(self, other: "Library | str | Path") -> dict[str, Entry]:
-        """Take over what another library has found.
+        """Merge entries and blocks from another library into this one.
 
-        Several programs can each fill a library of their own at the same time, and
-        one of them takes the others in at the end. Equal blocks become one.
+        Several processes can populate separate libraries in parallel and merge
+        them afterward. Identical blocks are combined into one.
 
         Parameters
         ----------
         other : Library, str or pathlib.Path
-            The other library or its folder, which does not change.
+            The other library or its folder, which is not modified.
 
         Returns
         -------
         dict
-            The new entries by file name. A file that has an entry here keeps it.
-            The ``distance`` of a unit whose block became one with another is an
-            upper limit.
+            Newly added entries by file name. Existing entries in this library
+            are kept unchanged. For a unit whose block was merged with another
+            block, ``distance`` is an upper bound.
 
         Raises
         ------
@@ -375,8 +377,8 @@ class Library:
         Returns
         -------
         str
-            How many files gave a result, the nets, the blocks, and why some
-            files gave none.
+            Return the numbers of files, the nets, the blocks, and why files
+            failed.
         """
         states = Counter(entry["status"] for entry in self.entries.values())
         done = [entry for entry in self.entries.values() if is_done(entry)]
