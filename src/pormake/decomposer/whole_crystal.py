@@ -366,7 +366,8 @@ def _cell_along(
     whole = np.eye(3, dtype=int)
     for row in range(rank):
         while np.count_nonzero(left[row, row:]) > 1 or not left[row, row]:
-            size = np.where(left[row, row:], np.abs(left[row, row:]), 1 << 60)
+            size = np.abs(left[row, row:])
+            size[size == 0] = np.iinfo(size.dtype).max
             pivot = row + int(np.argmin(size))
             left[:, [row, pivot]] = left[:, [pivot, row]]
             whole[:, [row, pivot]] = whole[:, [pivot, row]]
