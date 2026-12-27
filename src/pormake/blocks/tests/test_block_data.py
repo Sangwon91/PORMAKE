@@ -99,7 +99,7 @@ def test_linkers_for_single_metal_atoms_end_on_nitrogen(
 
 
 def test_all_blocks_are_checked(blocks):
-    assert len(blocks) == 892
+    assert len(blocks) == 898
 
 
 @pytest.mark.parametrize(
@@ -153,11 +153,14 @@ def test_every_bond_is_listed_once(blocks):
     assert [b.name for b in blocks if is_wrong(b)] == []
 
 
-def test_connection_points_and_hydrogens_have_one_bond(blocks):
+def test_connection_points_and_hydrogens_have_their_bonds(blocks):
     def is_wrong(block):
         n_bonds = np.bincount(block.bonds.ravel(), minlength=block.n_atoms)
         symbols = np.array(block.atoms.get_chemical_symbols())
-        return (n_bonds[np.isin(symbols, ["X", "H"])] != 1).any()
+        expected = 2 if block.has_several_bonds else 1
+        return (n_bonds[symbols == "H"] != 1).any() or (
+            n_bonds[symbols == "X"] != expected
+        ).any()
 
     assert [b.name for b in blocks if is_wrong(b)] == []
 
@@ -278,6 +281,8 @@ def test_connection_points_continue_the_missing_bond(blocks):
     short = {"N356"}
     wrong = set()
     for block in blocks:
+        if block.has_several_bonds:
+            continue
         for x in block.connection_point_indices:
             expected = missing_bond(block, x)
             if expected is None:
@@ -295,7 +300,8 @@ def test_few_connection_points_have_an_unknown_direction(blocks):
     unknown = {
         block.name
         for block in blocks
-        if np.count_nonzero(block.atoms.numbers) > 1
+        if not block.has_several_bonds
+        and np.count_nonzero(block.atoms.numbers) > 1
         for x in block.connection_point_indices
         if missing_bond(block, x) is None
     }
@@ -446,3 +452,44 @@ def test_bent_linkers(blocks, name):
     first, second = arms(blocks, name)
     cosine = first @ second / np.linalg.norm(first) / np.linalg.norm(second)
     assert np.degrees(np.arccos(cosine)) == pytest.approx(144, abs=5)
+
+
+@pytest.mark.parametrize(
+    "name, formula, donor, bite, span",
+    [
+        ("E_oxalate", "C2O4", "O", 2.68, 2.23),
+        ("E_dioxidobenzoquinone", "C6H2O4", "O", 2.63, 4.69),
+        ("E_fluoranilate", "C6F2O4", "O", 2.66, 4.73),
+        ("E_chloranilate", "C6Cl2O4", "O", 2.64, 4.71),
+        ("E_bromanilate", "C6Br2O4", "O", 2.67, 4.74),
+        ("E_bipyrimidine", "C8H6N4", "N", 2.67, 2.37),
+    ],
+)
+def test_chelating_linkers(
+    database, tmp_path, name, formula, donor, bite, span
+):
+    """Bite and distance between donor pairs from the cited crystals."""
+    block = database.get_bb(name)
+    path = tmp_path / "linker.xyz"
+    block.write(path)
+    copy = pormake.BuildingBlock(path)
+    assert copy.holders == block.holders
+    assert copy.atoms.info["donor_radii"]
+    assert block.find_symmetry(1e-5).symbol == "D2h"
+    atoms = block.atoms
+    assert atoms[atoms.numbers != 0].get_chemical_formula() == formula
+    assert len(block.holders) == 2
+    for point, (i, j) in zip(
+        block.connection_points, block.holders, strict=True
+    ):
+        assert atoms.symbols[i] == atoms.symbols[j] == donor
+        assert atoms.get_distance(i, j) == pytest.approx(bite, abs=0.02)
+        middle = atoms.positions[[i, j]].mean(axis=0)
+        assert 2 * np.linalg.norm(middle) == pytest.approx(span, abs=0.02)
+        length = 2.10 if donor == "O" else 2.12
+        metal = middle + middle / np.linalg.norm(middle) * np.sqrt(
+            length**2 - (atoms.get_distance(i, j) / 2) ** 2
+        )
+        radius = covalent_radii[atomic_numbers[donor]]
+        expected = middle + (metal - middle) * radius / length
+        np.testing.assert_allclose(point, expected, atol=1e-6)

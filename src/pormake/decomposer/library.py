@@ -452,7 +452,7 @@ class Library:
         """
         shape = self._colors.paint(shape_of_block(block))
         if block.has_several_bonds:
-            # A bundled namesake has separate points. Keep the grouped block.
+            # Keep the measured midpoints, even for a known chelate.
             known_as = None
         if known_as is not None and known_as not in self._blocks:
             self._remember(LibraryBlock(known_as, None))

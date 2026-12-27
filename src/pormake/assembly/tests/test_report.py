@@ -87,3 +87,9 @@ def test_carbon_on_silicon_is_not_reported(database, warnings_with):
     ring = database.get_bb("E14")
     assert warnings_with("N_octahedral_Si", ring) == []
     assert warnings_with("N16", ring) == []
+
+
+@pytest.mark.parametrize("name", ["E_oxalate", "E_bipyrimidine"])
+def test_a_carboxylate_cannot_take_a_chelate(database, warnings_with, name):
+    [message] = warnings_with("N16", database.get_bb(name))
+    assert "chelating" in message and "metal atoms" in message

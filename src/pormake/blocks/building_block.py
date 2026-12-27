@@ -25,6 +25,7 @@ from ..platform.cif import write_molecule_cif
 from ..platform.local_structure import LocalStructure, Normalization
 from ..platform.log import logger
 from .block_file import (
+    DONOR_RADII,
     JOINT_BONDS,
     read_building_block_xyz,
     write_building_block_xyz,
@@ -836,6 +837,8 @@ class BuildingBlock:
         comment = self.name
         if self.has_several_bonds:
             comment += " " + JOINT_BONDS
+            if self.atoms.info.get("donor_radii"):
+                comment += " " + DONOR_RADII
         write_building_block_xyz(
             filename, self.atoms, self.bonds, self.bond_types, comment
         )

@@ -198,13 +198,14 @@ def _find_name(
     parts: Sequence[Part],
 ) -> None:
     """Look for a unit among the bundled blocks and note the result."""
-    # The bundled blocks have a separate X at each original bond midpoint.
     member = unit.members[0]
     fragment = parts[member.part].fragments[member.fragment]
     shape = unit.shape
-    if fragment.grouped:
-        shape = colors.paint(shape_of(crystal, fragment, per_bond=True))
     known = recognize(shape, colors, with_rods=with_rods)
+    if fragment.grouped and not known:
+        # Some blocks list a separate connection point for each bond.
+        shape = colors.paint(shape_of(crystal, fragment, per_bond=True))
+        known = recognize(shape, colors, with_rods=with_rods)
     if known:
         best = known[0]
         # The unit stands for its mirror image, too, if the crystal contains both.

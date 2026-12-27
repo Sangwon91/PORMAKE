@@ -1024,6 +1024,7 @@ def test_hydrogen_bonded_linkers_can_be_told(client):
         ("imidazole", set(), 4),
         ("zeolite", {"Si", "Al", "P", "Ge", "B"}, 1),
         ("silica", {"Si"}, 1),
+        ("chelating linker", set(), 6),
         ("SiO2", {"Si"}, 1),
     ],
 )

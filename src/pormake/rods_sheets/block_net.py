@@ -40,6 +40,7 @@ from ..assembly.moving_vectors import Arrangement
 from ..assembly.rigid_blocks import RigidBlocks
 from ..assembly.twist import outward_directions, unit
 from ..blocks.building_block import BuildingBlock
+from ..blocks.metals import is_metal
 from ..blocks.periodic_block import Block, PeriodicBlock
 from .joint_lengths import extension, find_arms, strangeness
 
@@ -451,6 +452,34 @@ def _shared(block: Block, point: int) -> bool:
             return False
 
 
+def _chelate_move(donor: Block, point: int, metal: Block, other: int) -> float:
+    """Match a pair of donors to the mean bond midpoint in a crystal.
+
+    The metal's arm is half the distance to the old pair's centre. Give
+    the new pair the same distance along the axis of the joint.
+    """
+    if not donor.atoms.info.get("donor_radii"):
+        return 0.0
+    match donor, metal:
+        case BuildingBlock(), BuildingBlock():
+            group = donor.holders[point]
+            partners = metal.holders[other]
+            if len(group) != 2 or len(set(partners)) != 1:
+                return 0.0
+            atom = partners[0]
+            if not is_metal(metal.atoms.numbers[atom]):
+                return 0.0
+            middle = donor.atoms.positions[group].mean(axis=0)
+            return float(
+                np.linalg.norm(
+                    metal.connection_points[other] - metal.atoms.positions[atom]
+                )
+                - np.linalg.norm(donor.connection_points[point] - middle)
+            )
+        case (PeriodicBlock(), _) | (_, PeriodicBlock()):
+            return 0.0
+
+
 def find_moves(
     net: BlockNet, cut: Collection[int] = ()
 ) -> list[NDArray[np.float64]]:
@@ -479,6 +508,10 @@ def find_moves(
     for a, p, b, q, *_ in np.asarray(net.joints).tolist():
         # The distance to one holder is not half a bond for a shared point.
         if _shared(net.blocks[a], p) or _shared(net.blocks[b], q):
+            if arms[a][p].is_cut != arms[b][q].is_cut:
+                if arms[a][p].is_cut:
+                    a, p, b, q = b, q, a, p
+                moves[a][p] = _chelate_move(net.blocks[a], p, net.blocks[b], q)
             continue
         step = extension(arms[a][p], arms[b][q])
         both = arms[a][p].is_cut and arms[b][q].is_cut
