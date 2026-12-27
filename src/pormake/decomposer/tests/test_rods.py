@@ -1,6 +1,7 @@
 """Frameworks of rods and sheets come apart into one period of them."""
 
 from collections import Counter
+from dataclasses import replace
 
 import ase
 import ase.build
@@ -11,6 +12,8 @@ import pormake as pm
 from pormake.database.net_identity import identify_as
 from pormake.decomposer import DecompositionError
 from pormake.decomposer.blocks_by_type import choose_by_type
+from pormake.decomposer.cutting import Cuts
+from pormake.decomposer.network import find_network
 from pormake.decomposer.proof import SETTLED
 from pormake.decomposer.rods import build_rods, shrink
 
@@ -179,6 +182,46 @@ def test_a_stack_of_sheets_has_the_net_that_builds_it(
     assert again.atoms.cell.volume * n_layers == pytest.approx(
         atoms.cell.volume * n_sheets, rel=1e-3
     )
+
+
+def test_a_pillar_as_a_node_between_sheets(tmp_path, monkeypatch):
+    """Cut out the whole pillar and put it on the chain as a node."""
+
+    def cut_pillars(graph, numbers, convention):
+        cut = frozenset(
+            k
+            for k, (i, j, _) in enumerate(graph.bonds)
+            if {numbers[i], numbers[j]} == {7, 30}
+        )
+        return Cuts(cut, frozenset(), convention, ())
+
+    monkeypatch.setattr(
+        "pormake.decomposer.decomposition.find_cuts", cut_pillars
+    )
+    # A straight pillar with one nitrogen at each end. Its turn around
+    # the sheet normal cannot change the fit or bring atoms too close.
+    atoms = ase.Atoms(
+        "ZnO2N2",
+        [(0, 0, 0), (1.95, 0, 0), (0, 1.95, 0), (0, 0, 2.1), (0, 0, 3.2)],
+        cell=[3.9, 3.9, 5.3],
+        pbc=True,
+    )
+    net = pm.decompose(atoms).net
+    part = net.network.part
+    network = find_network(part, [True] * len(part.fragments))
+    mixed = replace(net, network=network)
+    choice = mixed.blocks_by_type
+    assert mixed.topology.periodicity == 1
+    assert len(choice.nodes) == 2
+    path = tmp_path / "pillars.cgd"
+    choice.topology.write_cgd(path)
+    chain = pm.Topology(path)
+    np.testing.assert_array_equal(chain.node_types, choice.topology.node_types)
+    again = pm.PeriodicBuilder().build_by_type(
+        chain, choice.node_bbs, choice.edge_bbs
+    )
+    assert sorted(again.atoms.numbers) == sorted(atoms.numbers)
+    assert again.atoms.cell.volume == pytest.approx(atoms.cell.volume, rel=1e-3)
 
 
 def test_a_chain_of_finite_nodes_is_no_stack():

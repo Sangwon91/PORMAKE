@@ -541,15 +541,19 @@ def _check_rods(
     near = _check_bonds(kind, crystal, framework, "places", deadline)
     others, is_cut = [], False
     try:
-        built = build_rods(
-            crystal,
-            shrink(framework.network),
-            framework.units,
-            deadline - time.monotonic(),
-        )
-        found = _judge(kind, "", crystal, framework, built, deadline)
-        others = [replace(found, start="net")]
-        is_cut = others[0].is_cut
+        # A projection may merge finite copies. Only the bonds of the
+        # original graph say where each copy belongs in the proof.
+        vertices = framework.network.vertices
+        if all(framework.units[f][0].is_periodic for f in vertices):
+            built = build_rods(
+                crystal,
+                shrink(framework.network),
+                framework.units,
+                deadline - time.monotonic(),
+            )
+            found = _judge(kind, "", crystal, framework, built, deadline)
+            others = [replace(found, start="net")]
+            is_cut = others[0].is_cut
     except DecompositionError:
         is_cut = time.monotonic() > deadline
     except TimeIsOver:

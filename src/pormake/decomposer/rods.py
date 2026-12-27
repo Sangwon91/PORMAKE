@@ -18,7 +18,7 @@ from numpy.typing import NDArray
 from ..assembly.framework import Framework
 from ..blocks.periodic_block import Block
 from ..database.net_identity import topology_from_graph
-from ..nets.periodic_graph import PeriodicGraph
+from ..nets.periodic_graph import PeriodicGraph, lattice_basis, walk
 from ..nets.topology import Topology
 from ..rods_sheets.periodic_builder import PeriodicBuilder, PeriodicBuildError
 from .crystal import Crystal
@@ -41,6 +41,8 @@ class RodNet:
         The framework with all its linkers.
     rank : int
         Number of directions in which the blocks repeat, 1 or 2.
+    groups : list of list of (int, array)
+        Fragments at each projected vertex and their shifts in the free axes.
     ends : list of (int, int)
         Vertices that each edge joins.
     images : list of tuple of int
@@ -54,10 +56,16 @@ class RodNet:
 
     network: Network
     rank: int
+    groups: list[list[tuple[int, NDArray[np.int64]]]]
     ends: list[tuple[int, int]]
     images: list[tuple[int, ...]]
     bundles: list[list[NetEdge]]
     basis: NDArray[np.int64]
+
+    @property
+    def vertices(self) -> list[int]:
+        """One representative fragment for each projected vertex."""
+        return [group[0][0] for group in self.groups]
 
     @property
     def graph(self) -> PeriodicGraph:
@@ -66,16 +74,18 @@ class RodNet:
         free = 3 - self.rank
         images[:, :free] = np.array(self.images).reshape(-1, free)
         ends = np.array(self.ends).reshape(-1, 2)
-        return PeriodicGraph(len(self.network.vertices), ends, images)
+        return PeriodicGraph(len(self.groups), ends, images)
 
 
-def shrink(network: Network) -> RodNet:
+def shrink(network: Network, units: Sequence[UnitCopy] = ()) -> RodNet:
     """Return the net between the rods or sheets of a framework.
 
     Parameters
     ----------
     network : Network
         The net of a framework with rods or sheets among its vertices.
+    units : sequence, optional
+        Which fragments are copies of one unit, for mixed nets.
 
     Returns
     -------
@@ -88,7 +98,8 @@ def shrink(network: Network) -> RodNet:
         If the blocks do not repeat in the same directions, with the reason.
     """
     fragments = [network.part.fragments[f] for f in network.vertices]
-    ranks = {fragment.rank for fragment in fragments}
+    # Only the endless blocks constrain the directions to project out.
+    ranks = {fragment.rank for fragment in fragments if fragment.rank}
     if len(ranks) > 1:
         what = " and ".join(
             ("units that do not repeat", "rods", "sheets")[rank]
@@ -108,6 +119,7 @@ def shrink(network: Network) -> RodNet:
     lattices = [
         np.rint(np.array(fragment.lattice) @ inverse).astype(int)
         for fragment in fragments
+        if fragment.rank
     ]
     first = lattices[0]
     for lattice in lattices:
@@ -127,17 +139,89 @@ def shrink(network: Network) -> RodNet:
             f"its {kind} are interwoven with copies of themselves"
         )
 
-    bundles = defaultdict(list)
     to_net = np.linalg.inv(basis @ network.basis)
-    for edge in network.edges:
-        image = np.rint(np.array(edge.cell) @ to_net).astype(int)[rank:]
-        key = (*edge.ends, *image.tolist())
-        back = (*edge.ends[::-1], *(-image).tolist())
+    cells = np.array([edge.cell for edge in network.edges])
+    images = np.rint(cells @ to_net).astype(np.int64)[:, rank:]
+    mixed = any(not f.rank for f in fragments)
+    net = _project(network, rank, basis, images, units if mixed else ())
+    if mixed and len(lattice_basis(walk(net.graph)[2])) != 3 - rank:
+        raise DecompositionError(
+            f"the net between the {kind} repeats in too few directions"
+        )
+    return net
+
+
+def _copies(
+    network: Network, images: NDArray[np.int64], units: Sequence[UnitCopy]
+) -> tuple[list[int], NDArray[np.int64]]:
+    """Group copies of a finite unit held by the same periodic neighbours.
+
+    Give each list of neighbours a common origin, the first neighbour's
+    image. Keep the shifts so the centres and edges use the same images.
+    """
+    vertices = network.vertices
+    shifts = np.zeros((len(vertices), images.shape[1]), dtype=np.int64)
+    first = list(range(len(vertices)))
+    if not units:
+        return first, shifts
+    around = defaultdict(list)
+    for edge, image in zip(network.edges, images, strict=True):
+        i, j = edge.ends
+        linkers = tuple(units[s.fragment][0].name for s in edge.steps)
+        widths = tuple(map(len, edge.bonds))
+        around[i].append((j, tuple(image), linkers, widths))
+        around[j].append((i, tuple(-image), linkers[::-1], widths[::-1]))
+    seen = {}
+    for i, f in enumerate(vertices):
+        unit = units[f][0]
+        if (
+            unit.is_periodic
+            or not around[i]
+            or any(not units[vertices[j]][0].is_periodic for j, *_ in around[i])
+        ):
+            continue
+        neighbours = sorted(around[i])
+        shifts[i] = neighbours[0][1]
+        key = tuple(
+            (j, tuple(image - shifts[i]), linkers, widths)
+            for j, image, linkers, widths in neighbours
+        )
+        first[i] = seen.setdefault((unit, key), i)
+    return first, shifts[first] - shifts
+
+
+def _project(
+    network: Network,
+    rank: int,
+    basis: NDArray[np.int64],
+    images: NDArray[np.int64],
+    units: Sequence[UnitCopy],
+) -> RodNet:
+    """Forget translations along the blocks, retaining every distinct pair."""
+    bundles = defaultdict(list)
+    first, shifts = _copies(network, images, units)
+    indices: dict[int, int] = {}
+    numbers = [indices.setdefault(i, len(indices)) for i in first]
+    groups: list[list[tuple[int, NDArray[np.int64]]]] = [[] for _ in indices]
+    for k, f in enumerate(network.vertices):
+        groups[numbers[k]].append((f, shifts[k]))
+    for edge, translation in zip(network.edges, images, strict=True):
+        i, j = edge.ends
+        image = translation + shifts[i] - shifts[j]
+        a, b = numbers[i], numbers[j]
+        if a == b and not image.any():
+            raise DecompositionError(
+                "a unit joins its own copy along the period of a block, "
+                "so that the projected edge has no length"
+            )
+        key = (a, b, *image.tolist())
+        back = (b, a, *(-image).tolist())
         bundles[min(key, back)].append(edge)
     keys = sorted(bundles)
     return RodNet(
         network,
         rank,
+        groups,
         [(key[0], key[1]) for key in keys],
         [key[2:] for key in keys],
         [bundles[key] for key in keys],
@@ -167,9 +251,7 @@ def blocks_of_rods(
     DecompositionError
         If PORMAKE has no place for all linkers, with the reason.
     """
-    blocks: list[Block | None] = [
-        units[f][0].block for f in net.network.vertices
-    ]
+    blocks: list[Block | None] = [units[f][0].block for f in net.vertices]
     for bundle in net.bundles:
         linkers = {}
         for edge in bundle:
@@ -291,10 +373,13 @@ def place_rods(
     frame = np.array([side, np.cross(axis, side), axis])
 
     places = []
-    for f in network.vertices:
-        shape = shape_of(crystal, network.part.fragments[f])
-        center = shape.positions[shape.numbers == 0].mean(axis=0)
-        places.append(frame @ center)
+    for group in net.groups:
+        copies = []
+        for f, shift in group:
+            shape = shape_of(crystal, network.part.fragments[f])
+            center = shape.positions[shape.numbers == 0].mean(axis=0)
+            copies.append(frame @ (center + shift @ vectors[rank:]))
+        places.append(np.mean(copies, axis=0))
     centers, vectors = np.array(places), vectors @ frame.T
     images = net.images
     if rank == 1:
