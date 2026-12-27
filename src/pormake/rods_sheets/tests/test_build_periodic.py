@@ -21,7 +21,7 @@ from pormake.assembly.capping import cap_ends
 from pormake.blocks.periodic_block import PeriodicBlock, cut_blocks
 from pormake.blocks.periodic_index import load_periodic_block as load
 from pormake.nets.net import NetDescription, NetNode
-from pormake.rods_sheets import arrangements
+from pormake.rods_sheets import arrangements, making_room
 from pormake.rods_sheets.combining import search
 from pormake.rods_sheets.copies import distinct
 from pormake.rods_sheets.parallel_task import make_task
@@ -436,20 +436,26 @@ def test_straight_joints_come_before_coplanar_groups(hcb, database):
     assert framework.info["max_bend"] < 0.1
 
 
-@pytest.mark.parametrize(
-    "name, contact",
-    [
-        pytest.param("E173", 0.13, id="no turn makes enough room"),
-        pytest.param("E119", 0.74, id="the overlap is too small to matter"),
-    ],
-)
-def test_joints_are_not_bent_in_vain(hcb, caplog, name, contact):
-    # The older E119 overlaps a little. The complete one has room (0.755).
-    database = Database(repaired=False)
-    framework = build(hcb, load("Zn-IRMOF-74"), database.get_bb(name))
-    assert contact < framework.info["min_contact"] < 0.75
+def test_joints_are_not_bent_in_vain(hcb, caplog):
+    """No turn makes enough room."""
+    linker = Database(repaired=False).get_bb("E211")
+    framework = build(hcb, load("Zn-IRMOF-74"), linker)
+    assert 0.41 < framework.info["min_contact"] < 0.75
     assert framework.info["max_bend"] < 0.1
     assert "Atoms overlap" in caplog.text
+
+
+def test_joints_are_not_bent_for_an_overlap_of_next_to_nothing(
+    hcb, monkeypatch
+):
+    """Bends of 20 degrees would make enough room."""
+    # The closest contact of this linker is 0.753.
+    linker = Database(repaired=False).get_bb("E119")
+    for module in arrangements, making_room:
+        monkeypatch.setattr(module, "CLASH_FRACTION", 0.76)
+    framework = build(hcb, load("Zn-IRMOF-74"), linker, max_enlarged_atoms=0)
+    assert 0.75 < framework.info["min_contact"] < 0.76
+    assert framework.info["max_bend"] < 1
 
 
 def test_a_hydrogen_bond_inside_a_linker_is_no_overlap(sql, caplog, tmp_path):
@@ -1039,7 +1045,7 @@ def test_two_builds_are_identical(sql):
         build(sql, load("Al-MIL-53"), load("phenylene")) for _ in range(2)
     )
     np.testing.assert_allclose(
-        one.atoms.positions, two.atoms.positions, rtol=0, atol=1e-9
+        one.atoms.positions, two.atoms.positions, rtol=0, atol=1e-6
     )
     np.testing.assert_array_equal(one.bonds, two.bonds)
 

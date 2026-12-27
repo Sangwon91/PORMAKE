@@ -96,6 +96,7 @@ def build_on_net(
     bbs, stand_ins = find_stand_ins(bbs)
     check = time_limit(seconds)
     errors: list[PeriodicBuildError] = []
+    found = None
     whole = SmallNet.of(topology, bbs, smallest=False)
     small = SmallNet.of(topology, bbs, smallest=True)
     nets = (small, whole) if small.n_cells > whole.n_cells else (small,)
@@ -107,7 +108,9 @@ def build_on_net(
             check()
             errors.append(reason)
             continue
-        # If atoms overlap in the smallest cell, they may find room in a larger one.
         if found[0].solution.min_contact >= CLASH_FRACTION or net is nets[-1]:
-            return [each.framework(topology, stand_ins, wrap) for each in found]
-    raise errors[0]
+            break
+        # Atoms overlap in the smallest cell, and may find room in a larger one.
+    if found is None:
+        raise errors[0]
+    return [each.framework(topology, stand_ins, wrap) for each in found]

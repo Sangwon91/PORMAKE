@@ -6,8 +6,8 @@ comes out are starts for :mod:`~pormake.rods_sheets.refinement`.
 
 import itertools
 from collections.abc import Sequence
-from dataclasses import dataclass
-from typing import NoReturn
+from itertools import product
+from typing import NamedTuple, NoReturn
 
 import numpy as np
 from numpy.typing import NDArray
@@ -16,8 +16,10 @@ from ..blocks.periodic_block import nearest
 from .block_net import PeriodicBuildError
 from .copies import distinct
 from .layouts import Start, lay, make_cell
+from .overlays import SAME_MISFIT
+from .pairings import Side, find_joints
 from .parallel_task import Edge, ParallelTask, grow
-from .periodic_joints import SAME_MISFIT, Joint, Link, find_joints, ranked
+from .periodic_joints import Joint, Link, ranked
 from .shared import JointKey
 
 # Combinations of orientations kept during the search, and refined after it.
@@ -29,13 +31,26 @@ N_REFINED = 48
 MAX_JOINTS = 4
 
 
-@dataclass(frozen=True)
-class _State:
-    """A choice of a pose for every node and a joint for every edge."""
+class _State(NamedTuple):
+    """A choice of a pose for every node and a joint for every edge.
+
+    ``n_mirrored`` counts the blocks that are mirror images.
+    """
 
     poses: dict[int, int]
     joints: dict[int, Joint]
     cost: float
+    n_mirrored: int
+
+
+class _Growth(NamedTuple):
+    """A state with one more node, whose costs are known."""
+
+    state: _State
+    pose: int
+    joints: tuple[Joint, ...]
+    cost: float
+    n_mirrored: int
 
 
 def search(task: ParallelTask, crosswise: bool = False) -> list[Start]:
@@ -52,82 +67,149 @@ def search(task: ParallelTask, crosswise: bool = False) -> list[Start]:
         Whether linkers that may turn about their bonds are laid at right
         angles to their preferred orientation.
     """
-    turns, all_poses = task.turns, task.poses
-    mirrored = {
-        i: [np.linalg.det(pose.matrix) < 0 for pose in poses]
-        for i, poses in all_poses.items()
-    }
+    states = [_State({}, {}, 0.0, 0)]
+    for node, edges in grow(task):
+        grown = _grow_states(task, states, node, edges, crosswise)
+        if not grown:
+            _raise_unpaired(task, edges)
+        # Among equals, blocks as they are come before mirror images.
+        best = ranked(
+            grown,
+            (lambda each: each.cost, SAME_MISFIT),
+            (lambda each: each.n_mirrored, 0),
+        )[:BEAM_WIDTH]
+        states = [
+            _State(
+                {**each.state.poses, node: each.pose},
+                each.state.joints
+                | {
+                    edge.slot: joint
+                    for edge, joint in zip(edges, each.joints, strict=True)
+                },
+                each.cost,
+                each.n_mirrored,
+            )
+            for each in best
+        ]
 
-    def joints(edge: Edge, pose: int, other_pose: int) -> list[Joint]:
-        """Return the joints of an edge for two poses, given by index."""
-        task.check_time()
-        i, j = edge.nodes
-        start, end = edge.ends
-        one, two = all_poses[i][pose], all_poses[j][other_pose]
-        key = JointKey(
+    closed = ranked(
+        [_close(task, state) for state in states],
+        (lambda each: each.score, SAME_MISFIT),
+    )
+    # The net and the blocks have symmetries, so most combinations are
+    # copies of others, which must not take the place of different ones.
+    return distinct(task, (each.placed(task) for each in closed), N_REFINED)
+
+
+def _grow_states(
+    task: ParallelTask,
+    states: list[_State],
+    node: int,
+    edges: list[Edge],
+    crosswise: bool,
+) -> list[_Growth]:
+    """Return all ways to add a node, except for those that are too costly.
+
+    Every edge leads from the node to itself or to one that has its pose.
+    """
+    poses = range(len(task.poses[node]))
+    mirrored = [np.linalg.det(p.matrix) < 0 for p in task.poses[node]]
+
+    def ends(edge: Edge, state: _State, pose: int) -> tuple[int, int]:
+        """Return the poses of the two nodes of an edge."""
+        one, two = (pose if i == node else state.poses[i] for i in edge.nodes)
+        return one, two
+
+    tables = [
+        _join(
+            task,
+            edge,
+            sorted({ends(edge, *each) for each in product(states, poses)}),
+            crosswise,
+        )
+        for edge in edges
+    ]
+    costs = [
+        {
+            pair: np.array([j.cost for j in joints])
+            for pair, joints in own.items()
+        }
+        for own in tables
+    ]
+    # First the costs alone: there may be millions, and few of them are kept.
+    choices = list(product(states, poses))
+    totals = []
+    for state, pose in choices:
+        total = np.array([state.cost])
+        for edge, own_costs in zip(edges, costs, strict=True):
+            total = np.add.outer(total, own_costs[ends(edge, state, pose)])
+        totals.append(total.ravel())
+    task.check_time()
+    together = np.concatenate(totals)
+    starts = np.cumsum([0, *map(len, totals)])
+    kept = np.arange(len(together))
+    if len(kept) > BEAM_WIDTH:
+        last = np.partition(together, BEAM_WIDTH)[BEAM_WIDTH]
+        kept = np.flatnonzero(together <= last + SAME_MISFIT)
+    grown = []
+    for k in kept.tolist():
+        number = int(np.searchsorted(starts, k, side="right")) - 1
+        state, pose = choices[number]
+        options = [
+            table[ends(edge, state, pose)]
+            for edge, table in zip(edges, tables, strict=True)
+        ]
+        which = np.unravel_index(k - starts[number], [*map(len, options), 1])
+        grown.append(
+            _Growth(
+                state,
+                pose,
+                tuple(
+                    option[one]
+                    for option, one in zip(options, which, strict=False)
+                ),
+                float(together[k]),
+                state.n_mirrored + mirrored[pose],
+            )
+        )
+    return grown
+
+
+def _join(
+    task: ParallelTask,
+    edge: Edge,
+    pairs: Sequence[tuple[int, int]],
+    crosswise: bool,
+) -> dict[tuple[int, int], list[Joint]]:
+    """Return the best joints of an edge for pairs of poses, given by index."""
+    i, j = edge.nodes
+    start, end = edge.ends
+    turns = task.turns
+    keys = [
+        JointKey(
             kinds=(turns[i].kind, turns[j].kind),
-            poses=(pose, other_pose),
+            poses=pair,
             ends=(turns[i].order[start], turns[j].order[end]),
             linker=id(task.linker_bbs[edge.slot]),
             crosswise=crosswise,
         )
+        for pair in pairs
+    ]
 
-        def find() -> list[Joint]:
-            """Work them out."""
-            return find_joints(
-                one.sites,
-                one.ports[start],
-                two.sites,
-                two.ports[end],
-                task.linkers[edge.slot],
-                task.lattice,
-                crosswise,
-                task.check_time,
-            )[:MAX_JOINTS]
+    def find(missing: Sequence[JointKey]) -> list[list[Joint]]:
+        """Work them out."""
+        found = find_joints(
+            [Side(pose.sites, pose.ports[start]) for pose in task.poses[i]],
+            [Side(pose.sites, pose.ports[end]) for pose in task.poses[j]],
+            [key.poses for key in missing],
+            task.linkers[edge.slot],
+            task.lattice,
+            crosswise,
+            task.check_time,
+        )
+        return [joints[:MAX_JOINTS] for joints in found]
 
-        return task.shared.joints(key, find)
-
-    states = [_State({}, {}, 0.0)]
-    for node, edges in grow(task):
-        grown = []
-        for state, pose in itertools.product(
-            states, range(len(all_poses[node]))
-        ):
-            poses = {**state.poses, node: pose}
-            options = [
-                joints(edge, *(poses[i] for i in edge.nodes)) for edge in edges
-            ]
-            for chosen in itertools.product(*options):
-                cost = state.cost + sum(joint.cost for joint in chosen)
-                slots = (edge.slot for edge in edges)
-                grown.append(
-                    _State(
-                        poses,
-                        state.joints | dict(zip(slots, chosen, strict=True)),
-                        cost,
-                    )
-                )
-        if not grown:
-            _raise_unpaired(task, edges)
-        # Among equals, blocks as they are come before mirror images.
-        states = ranked(
-            grown,
-            (lambda state: state.cost, SAME_MISFIT),
-            (
-                lambda state: sum(
-                    mirrored[i][pose] for i, pose in state.poses.items()
-                ),
-                0,
-            ),
-        )[:BEAM_WIDTH]
-
-    starts = ranked(
-        [_close(task, state) for state in states],
-        (lambda start: start.score, SAME_MISFIT),
-    )
-    # The net and the blocks have symmetries, so most combinations are
-    # copies of others, which must not take the place of different ones.
-    return distinct(task, starts, N_REFINED)
+    return dict(zip(pairs, task.shared.joints(keys, find), strict=True))
 
 
 def _raise_unpaired(task: ParallelTask, edges: list[Edge]) -> NoReturn:
@@ -167,17 +249,52 @@ def _period_text(task: ParallelTask) -> str:
     )
 
 
-def _close(task: ParallelTask, state: _State) -> Start:
+class _Closed(NamedTuple):
+    """A state whose cell is known, but where nothing was placed yet.
+
+    Attributes
+    ----------
+    poses : dict of int
+        Those of the state.
+    positions : numpy.ndarray of shape (n, 3)
+        Where the nodes are.
+    cell : numpy.ndarray of shape (3, 3)
+        The unit cell.
+    links : dict
+        The links of every edge slot.
+    score : float
+        See :class:`~pormake.rods_sheets.layouts.Layout`.
+    """
+
+    poses: dict[int, int]
+    positions: NDArray[np.float64]
+    cell: NDArray[np.float64]
+    links: dict[int, list[Link]]
+    score: float
+
+    def placed(self, task: ParallelTask) -> Start:
+        """Return the start of a refinement."""
+        angles = np.zeros(len(task.nodes))
+        there = lay(
+            task, self.poses, angles, self.positions, self.cell, self.links
+        )
+        return Start(
+            there.cell,
+            there.matrices,
+            there.positions,
+            there.links,
+            score=self.score,
+            poses=self.poses,
+        )
+
+
+def _close(task: ParallelTask, state: _State) -> _Closed:
     """Fit positions and cell to the displacements across all edges.
 
     Displacements are known up to a period of the blocks. The free
     vectors of the cell absorb this on some edges; on all others, the
     period has to be chosen such that the net closes.
 
-    Returns
-    -------
-    Start
-        The start of a refinement.
     """
     inverse = np.linalg.pinv(task.lattice)
     # Follow the net from node to node, without wrapping into the cell.
@@ -246,21 +363,12 @@ def _close(task: ParallelTask, state: _State) -> Start:
     rows, displacements = np.array(equations), np.array(wanted)
     solution = np.linalg.lstsq(rows, displacements, rcond=None)[0]
     misfit = np.sum((rows @ solution - displacements) ** 2)
-    placed = lay(
-        task,
+    return _Closed(
         state.poses,
-        np.zeros(len(task.nodes)),
         np.vstack([np.zeros(3), solution[:n_free]]),
         make_cell(task, solution[n_free:]),
         links,
-    )
-    return Start(
-        placed.cell,
-        placed.matrices,
-        placed.positions,
-        placed.links,
-        score=state.cost + misfit,
-        poses=state.poses,
+        state.cost + float(misfit),
     )
 
 

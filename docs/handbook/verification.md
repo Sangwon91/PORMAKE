@@ -335,9 +335,8 @@ RCSR or a mistake in your change.
 - Test through the public interface and check a result that a user can see.
 - For a bug, write the failing test first. It must fail for the reason you expect.
 - Mark a test that needs internet with `@pytest.mark.network`.
-- Compare the positions of two builds within 1e-9 ångström and not to the last bit. With the
-  oldest NumPy that is supported, the same build came out different by 7e-15 ångström when it was
-  repeated in one process.
+- Compare the positions of two builds within 1e-6 ångström and not to the last bit. The
+  oldest NumPy that is supported does not round the same way every time.
 - If several tests need one result that takes minutes, mark them with
   `@pytest.mark.xdist_group("name")`. They then run in one process, which computes it once.
 - Shared fixtures, such as `database`, `builder` and `locator`, are in

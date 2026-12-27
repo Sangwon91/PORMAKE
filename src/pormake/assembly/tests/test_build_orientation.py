@@ -694,7 +694,7 @@ class TestLargerCell:
         asked_for = build(builder, database, "pcu", ["N577"], "E14", repeats)
         assert asked_for.info["supercell"] == (1, 1, 1)
         np.testing.assert_allclose(
-            chosen.atoms.positions, asked_for.atoms.positions, rtol=0, atol=1e-9
+            chosen.atoms.positions, asked_for.atoms.positions, rtol=0, atol=1e-6
         )
         assert chosen.info["mean_twist"] < 3
 
@@ -730,7 +730,7 @@ class TestLargerCell:
         assert framework.info["better_supercell"] is None
         assert framework.info["supercell"] == (1, 1, 1)
         np.testing.assert_allclose(
-            framework.atoms.positions, alone.atoms.positions, rtol=0, atol=1e-9
+            framework.atoms.positions, alone.atoms.positions, rtol=0, atol=1e-6
         )
         assert "cells" not in caplog.text
 

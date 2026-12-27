@@ -136,6 +136,8 @@ INTERNAL_MODULES = {
     "fusing": "merges rods, sheets and linkers for PeriodicBuilder",
     "making_room": "turns linkers out of the way for PeriodicBuilder",
     "arrangements": "lists all arrangements for PeriodicBuilder",
+    "overlays": "lays linkers onto connection points for PeriodicBuilder",
+    "pairings": "pairs up connection points for PeriodicBuilder",
     "larger_cells": "tries larger cells for PeriodicBuilder",
     "shared": "remembers joints for PeriodicBuilder",
     "parallel_framework": "makes the Framework for PeriodicBuilder",

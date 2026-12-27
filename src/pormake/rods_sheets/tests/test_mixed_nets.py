@@ -6,6 +6,8 @@ import pytest
 import pormake as pm
 from pormake.assembly.capping import remove_linkers, remove_nodes
 from pormake.nets.net import NetDescription, NetEdge, NetNode
+from pormake.rods_sheets import mixed_nets
+from pormake.rods_sheets.along_rods import AlongBlocks
 from pormake.rods_sheets.block_net import PeriodicBuildError
 from pormake.rods_sheets.mixed_nets import find_strands, list_strands
 from pormake.rods_sheets.tests.test_block_net import (
@@ -469,3 +471,27 @@ def test_the_time_can_be_limited(builder):
             blocks_on(honeycomb(), {0: rod(3), 1: star(3)}),
             seconds=0.0,
         )
+
+
+def test_a_larger_cell_that_fails_does_not_undo_the_smaller_one(
+    builder, monkeypatch
+):
+    """A repeated net is built in its smallest cell first, and where atoms overlap there
+    also as it was given."""
+    net = honeycomb() * (2, 1, 1)
+    bbs = blocks_on(net, {0: rod(3), 1: star(3)})
+    expected = builder.build(net, bbs)
+    arrange, tried = AlongBlocks.arrangements, []
+
+    def fail_in_larger_cells(self):
+        tried.append(self)
+        if len(tried) > 1:
+            raise PeriodicBuildError("the blocks do not fit")
+        return arrange(self)
+
+    monkeypatch.setattr(AlongBlocks, "arrangements", fail_in_larger_cells)
+    # Now all atoms overlap.
+    monkeypatch.setattr(mixed_nets, "CLASH_FRACTION", np.inf)
+    found = builder.build(net, bbs)
+    assert len(tried) == 2
+    np.testing.assert_allclose(found.atoms.positions, expected.atoms.positions)

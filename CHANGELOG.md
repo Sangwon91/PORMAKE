@@ -300,7 +300,10 @@ methods are the same as well. Please check these points:
   turned in different ways, as in many crystals. SBMOF-1 comes out with bonds that are bent by 3° and
   no longer by 25°, and rods that alternate like the squares of a chessboard are no longer refused.
   `info["supercell"]` tells how many cells there are, and `max_enlarged_atoms=0` keeps one, as for
-  `Builder`. Searches with straight linkers take less time.
+  `Builder`.
+- A build with one of the bundled rods and the linker of its crystal takes less than 2 s in the
+  median and less than 8 s for nine of ten, on one core of a laptop and with the search in larger
+  cells (535 builds).
 - `seconds=` for `PeriodicBuilder.build`, `build_by_type` and `build_all`: the search
   gives up after this time with a `PeriodicBuildError`.
 - Longer rods, larger sheets and defects in them. A layer net that is repeated across its layers,

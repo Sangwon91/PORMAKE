@@ -8,7 +8,7 @@ from .block_net import PeriodicBuildError
 from .combining import search
 from .copies import distinct
 from .joint_doubts import LARGE_BEND
-from .junctions import is_joined, largest_bend, measure, refuse
+from .junctions import is_joined, largest_bend, refuse
 from .layouts import SCORE_TOLERANCE, Solution
 from .making_room import (
     find_contact,
@@ -16,8 +16,9 @@ from .making_room import (
     ranked_by_room,
     without_overlap,
 )
+from .overlays import SAME_MISFIT
 from .parallel_task import ParallelTask
-from .periodic_joints import SAME_MISFIT, ranked
+from .periodic_joints import ranked
 from .refinement import refine
 from .small_cell import fold_task, unfold
 
@@ -90,7 +91,7 @@ def arrange_in_cell(
     solutions = distinct(
         task,
         ranked(
-            [refine(task, start) for start in starts],
+            refine(task, starts),
             (lambda solution: solution.score, SAME_MISFIT),
         ),
     )
@@ -99,7 +100,7 @@ def arrange_in_cell(
             f"the blocks do not fit together on {task.topology.name}: "
             f"the unit cell would be flat"
         )
-    possible = [s for s in solutions if is_joined(measure(task, s))]
+    possible = [s for s in solutions if is_joined(task, s)]
     if not possible:
         refuse(task, solutions[0])
 
