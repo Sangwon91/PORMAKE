@@ -568,14 +568,14 @@ class Topology(NetSlots):
                 if i in self.node_indices:
                     cn = self.cn[i]
                     p(
-                        f"node type: {self.node_types[i]}, CN: {cn}, "
-                        f"adjecent slot: {adjacent_slot_indices}"
+                        f"node type: {self.node_types[i]}, CN: {cn}, adjacent "
+                        f"slot: {adjacent_slot_indices}"
                     )
                 if i in self.edge_indices:
                     t0, t1 = self.edge_types[i]
                     p(
                         f"edge type: ({t0}, {t1}) or {self.node_types[i]}, "
-                        f"adjecent slot: {adjacent_slot_indices}"
+                        f"adjacent slot: {adjacent_slot_indices}"
                     )
 
         p("=" * 79)

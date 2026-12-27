@@ -94,7 +94,7 @@ def remove_blocks(
     """
     if cap is None and metal_cap is not None:
         raise ValueError(
-            "metal_cap needs a cap for all atoms that are no metals"
+            "metal_cap also needs cap, for the atoms that are not metals"
         )
     whole = Whole(framework)
     chosen = whole.spread(_check_slots(framework, slots))
@@ -105,9 +105,9 @@ def remove_blocks(
         for slot in whole.net.node_indices.tolist()
     ):
         raise ValueError(
-            f"This would remove every node of {whole.net.name}. Take a larger "
-            "cell, for example `pm.make_supercell(framework, (2, 1, 1))`, to have "
-            "others left"
+            f"This would remove every node of {whole.net.name}. Use a larger "
+            "cell, for example `pm.make_supercell(framework, (2, 1, 1))`, so "
+            "that other nodes remain"
         )
     usual = None
     if cap is not None:
@@ -130,7 +130,7 @@ def _check_slots(framework: Framework, given: int | Iterable[int]) -> list[int]:
     for slot in slots:
         if not 0 <= slot < net.n_slots:
             raise ValueError(
-                f"{net.name} has the slots 0 to {net.n_slots - 1}, but no {slot}"
+                f"{net.name} has slots 0 to {net.n_slots - 1}, not {slot}"
             )
         if not blocks_of(framework.info["located_bbs"][slot]):
             raise ValueError(

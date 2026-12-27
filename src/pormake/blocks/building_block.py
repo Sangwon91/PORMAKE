@@ -495,7 +495,9 @@ class BuildingBlock:
                 i, j = j, i
             if i in ends:
                 if j in ends or not 0 <= j < self.n_atoms:
-                    raise ValueError(f"X atom {i} needs a real atom, got {j}")
+                    raise ValueError(
+                        f"X atom {i} must be bonded to a real atom, got {j}"
+                    )
                 ends[i].append(j)
         return [sorted(atoms) for atoms in ends.values()]
 
@@ -753,7 +755,7 @@ class BuildingBlock:
         if len(sub) != 0:
             pair = [(i, self.atoms.symbols[i]) for i in sub]
             logger.warning(
-                "There are atoms without bond: %s, %s.",
+                "There are unbonded atoms: %s, %s.",
                 self.name,
                 pair,
             )
@@ -869,7 +871,7 @@ def find_defect(block: BuildingBlock) -> str:
     if ((bonds < 0) | (bonds >= block.n_atoms)).any():
         return f"a bond names an atom outside 0 to {block.n_atoms - 1}."
     if block.n_connection_points > 1 and (block.lengths < MIN_DISTANCE).any():
-        return "a connection point lies at the center of all of them."
+        return "a connection point lies at the center of all connection points."
     first, second = positions[bonds.T]
     short = np.linalg.norm(first - second, axis=1) < MIN_DISTANCE
     if not short.any():
@@ -883,7 +885,7 @@ def find_defect(block: BuildingBlock) -> str:
             f"connection point {point} lies on atom {atom}. Move it to the "
             "middle of the bond to the next block."
         )
-    return f"the bonded atoms {point} and {atom} lie at the same place."
+    return f"the bonded atoms {point} and {atom} are at the same position."
 
 
 def refuse_defects(blocks: Iterable[BuildingBlock | None]) -> None:

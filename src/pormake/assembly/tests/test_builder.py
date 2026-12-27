@@ -118,7 +118,7 @@ def test_edge_type_given_twice_must_agree(builder, database, tbo):
     e14, e41 = database.get_bb("E14"), database.get_bb("E41")
     same = {(1, 0): e14, (0, 1): e14}
     assert linkers(builder, database, tbo, same) == {"E14"}
-    with pytest.raises(ValueError, match="both"):
+    with pytest.raises(ValueError, match="two orders"):
         linkers(builder, database, tbo, {(1, 0): e14, (0, 1): e41})
 
 
@@ -147,7 +147,7 @@ def test_an_edge_type_may_be_covered_by_its_classes(builder, database):
     bbs = builder.make_bbs_by_type(net, nodes, {(1, 1): e14, **classes})
     names = {i: bbs[i].name for i in net.edge_indices if bbs[i]}
     assert names == dict.fromkeys(slots, "E41")
-    with pytest.raises(ValueError, match=r"no edges of type \[\(2, 3\)\]"):
+    with pytest.raises(ValueError, match=r"for edges of type \[\(2, 3\)\]"):
         builder.make_bbs_by_type(net, nodes, {(1, 1): e14, (2, 3): e14})
 
 
@@ -204,7 +204,7 @@ def test_a_node_with_one_neighbor_is_refused(builder, database, tmp_path):
         0: single_atom("Zn", "square_pyramidal"),
         1: BuildingBlock.from_atoms(atoms, "methyl"),
     }
-    with pytest.raises(ValueError, match=r"one neighbor only.*block of its"):
+    with pytest.raises(ValueError, match=r"only one neighbor.*block of its"):
         builder.build_by_type(Topology(path), blocks)
 
 
@@ -233,7 +233,9 @@ def test_every_node_needs_a_block(builder, database):
 )
 def test_given_permutation_must_be_one(builder, database, permutation):
     topology, bbs = blocks_for(builder, database, "pcu", ["N16"])
-    with pytest.raises(ValueError, match=r"slot 0 .* order .* 0 to 5"):
+    with pytest.raises(
+        ValueError, match=r"slot 0 .* each of the numbers 0 to 5"
+    ):
         builder.build(topology, bbs, permutations={0: permutation})
 
 

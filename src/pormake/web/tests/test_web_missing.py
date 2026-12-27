@@ -87,7 +87,7 @@ def test_caps_without_room_are_explained(app):
     """That turns out while the blocks are made, and is no failure."""
     body = PCU | {"edges": {"0-0": "E50"}, "removed": [1], "cap": "Cs"}
     error = ask(app, "/api/builds", body)["error"]
-    assert error.startswith("This cannot be taken out. E50 is too short")
+    assert error.startswith("This cannot be removed. E50 is too short")
 
 
 def test_a_cap_is_no_block_for_a_node(app):

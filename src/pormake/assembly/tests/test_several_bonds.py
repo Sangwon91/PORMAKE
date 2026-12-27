@@ -77,7 +77,7 @@ def test_several_atoms_have_one_partner_each():
 
 
 def test_numbers_that_do_not_go_together():
-    with pytest.raises(ValueError, match="holds 3 atoms cannot meet one"):
+    with pytest.raises(ValueError, match="with 3 atoms cannot meet one with 2"):
         pair_atoms(np.zeros((3, 3)), np.zeros((2, 3)))
 
 

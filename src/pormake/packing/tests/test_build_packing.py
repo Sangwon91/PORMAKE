@@ -179,7 +179,7 @@ def test_cubic_nets_of_zinc_carboxylates(database, linker, cell, most):
         packed.info["packing"]["shifts"], [[0.25] * 3], atol=1e-6
     )
     assert pm.max_interpenetration(single)[:2] == (most, False)
-    with pytest.raises(ValueError, match=f"with room is {most}"):
+    with pytest.raises(ValueError, match=f"that fits is {most}"):
         pm.interpenetrate(single, most + 1)
 
 

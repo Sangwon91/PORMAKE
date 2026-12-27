@@ -456,9 +456,7 @@ def resolve_blocks(
         return blocks
 
     if selection.may_mirror is not None and not BUILDER_MIRRORS:
-        raise SelectionError(
-            "Only rods and sheets come with a choice for mirror images."
-        )
+        raise SelectionError("Only rods and sheets have a mirror-image option.")
     for place in [*nodes, *edges]:
         if place.block.n_connection_points != place.needed:
             raise SelectionError(
@@ -467,9 +465,9 @@ def resolve_blocks(
             )
         if place.needed == 1:
             raise SelectionError(
-                f"{place.name.capitalize()} has only one neighbor, which "
-                "does not tell how to turn a block. Use a net without loose "
-                "ends."
+                f"{place.name.capitalize()} has only one neighbor, which does "
+                "not determine the orientation of a block. Use a net without "
+                "loose ends."
             )
     for i in selection.turns:
         _check_turn(selection, topology, i)
@@ -614,7 +612,7 @@ def _check_periodic(
         raise SelectionError(
             "Turns of single blocks, the accuracy, the orientation, the gap, "
             "and whether blocks settle or are made symmetric can only be set "
-            f"if all blocks are ordinary, not for {kind}s."
+            f"when all blocks are finite, not for {kind}s."
         )
 
 
@@ -635,9 +633,8 @@ def _check_room(
         }[kind]
         raise SelectionError(
             f"{place.reference} is a {kind}, but no edges of {topology.name} "
-            f"go on without end in {directions} only, where it could lie. "
-            f"Lower the symmetry of the net, or use another one, such as "
-            f"{others}."
+            f"repeat in {directions} only, where it could lie. Lower the "
+            f"symmetry of the net, or use another one, such as {others}."
         )
     if topology.periodicity != 3 - block.periodicity:
         needed = {

@@ -84,7 +84,7 @@ def test_a_number_that_has_room_is_offered(app):
     """The page turns the choice into a button."""
     result = ask(app, "/api/builds", MOF_5 | {"nets": 3})
     assert result["error"].startswith("There is no room for 3 copies")
-    assert "The largest number with room is 2" in result["error"]
+    assert "The largest number that fits is 2" in result["error"]
     assert result["choices"] == {"nets": 2, "inverted": False}
     result = ask(app, "/api/builds", MOF_5 | result["choices"])
     assert result["packing"]["copies"] == 2
@@ -190,8 +190,8 @@ def test_the_command_line_packs_like_the_page(app, tmp_path, capsys):
 @pytest.mark.parametrize(
     ("args", "expected"),
     [
-        (["--interpenetrate", "3"], "The largest number with room is 2"),
-        (["--spacing", "3.4"], "say how they are stacked"),
+        (["--interpenetrate", "3"], "The largest number that fits is 2"),
+        (["--spacing", "3.4"], "also choose how they are stacked"),
         (["--stacking", "abc"], "repeats in three directions"),
     ],
 )

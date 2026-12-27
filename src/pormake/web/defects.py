@@ -184,19 +184,18 @@ class Missing(NamedTuple):
             names = ", ".join(map(format_edge_type, types))
             if not n:
                 notes.append(
-                    f"{place} type {names} has no {what} left that chance could "
-                    "take out."
+                    f"{place} type {names} has no {what} left to remove."
                 )
             elif is_less_than_one(amount, n):
                 notes.append(
-                    f"{amount} of {n} {what}{'s' if n > 1 else ''} is less than "
-                    "one, so chance takes none out. Ask for more, or use a "
+                    f"{amount} of {n} {what}{'s' if n > 1 else ''} is less "
+                    "than one, so none is removed. Ask for more, or use a "
                     "larger cell."
                 )
             else:
                 notes.append(
-                    f"Chance takes out no node of type {names}, as nothing "
-                    "would be left. Use a larger cell."
+                    f"No node of type {names} is removed, as nothing would be "
+                    "left. Use a larger cell."
                 )
         return notes
 
@@ -215,8 +214,8 @@ def parse_amount(text: str) -> str:
         # The same share is always the same text.
         return f"{float(text[:-1]):g}%" if text.endswith("%") else text
     raise SelectionError(
-        f"{text!r} is no number of linkers or nodes, such as 3, and no share of "
-        "them, such as 10%."
+        f"{text!r} is not a count of linkers or nodes, such as 3, or a "
+        "percentage, such as 10%."
     )
 
 
@@ -337,13 +336,13 @@ def check_missing(
         if i in endless:
             raise SelectionError(
                 f"Slot {i} of {topology.name} is a part of a rod or sheet. "
-                "Take out one of the nodes that it lies on, and all of it goes."
+                "Remove one of the nodes it lies on to remove the entire rod "
+                "or sheet."
             )
         if i in empty:
             raise SelectionError(
-                f"Slot {i} of {topology.name} has no linker that could be "
-                "taken out. Put one on its edge type, or leave the slot as "
-                "it is."
+                f"Slot {i} of {topology.name} has no linker to remove. Assign "
+                "one to its edge type, or leave the slot unchanged."
             )
     n = len(missing.nodes)
     if n == len(topology.node_indices):
@@ -351,9 +350,9 @@ def check_missing(
         a, b, c = (m * (1 + (k == axis)) for k, m in enumerate(supercell))
         every = "the only node" if n == 1 else f"all {n} nodes"
         raise SelectionError(
-            f"This takes out {every} of {topology.name}, so nothing would be "
-            f"left. Use a larger cell, such as {a}x{b}x{c}, in which "
-            "other nodes stay.",
+            f"This removes {every} of {topology.name}, so nothing would "
+            f"remain. Use a larger cell, such as {a}x{b}x{c}, so that other "
+            "nodes remain.",
             {"cells": [a, b, c]},
         )
 
@@ -399,7 +398,7 @@ def take_out(
             left = remove_nodes(topology, left, nodes, cap, metal_cap)
         return left
     except ValueError as error:
-        raise SelectionError(f"This cannot be taken out. {error}.") from error
+        raise SelectionError(f"This cannot be removed. {error}.") from error
 
 
 def check_cap(reference: str, block: Block) -> BuildingBlock:

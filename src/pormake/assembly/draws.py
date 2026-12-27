@@ -322,8 +322,8 @@ def _read_amount(
         if share <= 1:
             return share, True
     raise ValueError(
-        f"{amount!r} is no number of {what}, such as 3, and no share of "
-        "them, such as '10%'"
+        f"{amount!r} is not a count of {what}, such as 3, or a percentage, "
+        "such as '10%'"
     )
 
 

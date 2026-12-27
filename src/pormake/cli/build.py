@@ -263,9 +263,9 @@ def run(args: argparse.Namespace) -> None:
             for t in selection.defects.drawn_linkers
         ):
             raise SelectionError(
-                "--remove-linkers is about an edge type without linkers that "
-                "could still be left out. Choose one with --edge, or leave "
-                "out less"
+                "--remove-linkers names an edge type without linkers that "
+                "could be removed. Choose a linker with --edge, or remove "
+                "fewer"
             )
         bbs = blocks.by_slot(topology)
     except SelectionError as error:

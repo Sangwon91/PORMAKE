@@ -111,7 +111,7 @@ def test_blocks_are_made_symmetric_on_request(tmp_path, capsys):
         (["tbo", "-s", "0"], "not a supercell"),
         (["tbo", "--remove", "3;4"], "not a slot"),
         (["tbo", "--remove-linkers", "0-1"], "TYPE=AMOUNT"),
-        (["tbo", "--remove-linkers", "0-1=x"], "'x' is no number of linkers"),
+        (["tbo", "--remove-linkers", "0-1=x"], "'x' is not a count of linkers"),
         (
             ["tbo", "-n", "0=N10", "-n", "1=N409", "--remove-linkers", "0-1=9"],
             "an edge type without linkers",
@@ -238,9 +238,9 @@ def test_build_the_first_periodic_net(
     [
         (["N16", "3"], "the names of all blocks, or the number"),
         (["6", "--linker", "E14"], "--linker needs the names"),
-        (["0"], "'0' is not a number from 1"),
+        (["0"], "'0' is not a whole number of at least 1"),
         (["E14"], "E14 is a linker"),
-        (["N16", "--linker", "N10"], "N10 is no linker"),
+        (["N16", "--linker", "N10"], "N10 is not a linker"),
         (["Zn-MOF-74"], "layers of RCSR"),
         (["N16", "--linker", "Zn-MOF-74"], "does not go on an edge"),
         (["N9999"], "no building block called 'N9999'"),
@@ -396,7 +396,10 @@ def test_the_words_of_an_option_are_all_that_there_are(option, words, capsys):
         (["web", "--port", "99999"], "'99999' is not a port from 0 to 65535"),
         (["web", "--max-memory", "nan"], "'nan' is not a number above 0"),
         (["web", "--max-seconds", "0"], "'0' is not a number above 0"),
-        (["web", "--max-atoms", "0"], "'0' is not a number from 1"),
+        (
+            ["web", "--max-atoms", "0"],
+            "'0' is not a whole number of at least 1",
+        ),
         (["web", "--nets", "no/where"], "there is no directory 'no/where'"),
     ],
 )
@@ -525,7 +528,10 @@ def test_doubts_about_a_later_arrangement_are_told(layers, tmp_path, capsys):
     [
         (["hcb", "-n", "0=Zn-dobpdc", "--arrangement", "9"], "found only 2"),
         (["srs", "-n", "0=N10", "--arrangement", "2"], "only rods and sheets"),
-        (["srs", "-n", "0=Zn-MOF-74"], "no edges of srs go on without end"),
+        (
+            ["srs", "-n", "0=Zn-MOF-74"],
+            "no edges of srs repeat in one direction",
+        ),
         (["hcb", "-n", "0=Al-MIL-53"], "do not fit together on hcb"),
         (["hcb", "-n", "0=Zn-MOF74"], "Did you mean: Zn-MOF-74"),
     ],

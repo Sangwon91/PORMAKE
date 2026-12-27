@@ -99,8 +99,8 @@ class Certainty(enum.StrEnum):
     """What a :class:`NetIdentity` is worth."""
 
     PROVEN = "proven"
-    """The net is the one that is named. There is a correspondence between all
-    vertices and edges, which was checked."""
+    """The net is the named one: a one-to-one correspondence between all vertices
+    and edges was found and checked."""
 
     NOT_KNOWN = "no known net"
     """The net differs from all nets it was compared with."""
@@ -261,8 +261,8 @@ def identify(
     pieces = components(graph)
     if len(pieces) != 1:
         raise ValueError(
-            f"the graph has {len(pieces)} separate pieces; identify the graph "
-            "of each one that components() returns"
+            f"the graph has {len(pieces)} separate pieces; identify each "
+            "component returned by components()"
         )
     geometry = _geometry(graph, cell, positions)
     vectors = None if geometry is None else _edge_vectors(graph, *geometry)
@@ -478,7 +478,7 @@ def topology_from_graph(
     pairs = cKDTree(wrapped, boxsize=1).query_pairs(_SAME_PLACE, p=np.inf)
     if pairs:
         i, j = min(pairs)
-        raise ValueError(f"vertices {i} and {j} are at the same place")
+        raise ValueError(f"vertices {i} and {j} are at the same position")
     starts, stops = graph.ends.T
     return Topology.from_net(
         plain_net(

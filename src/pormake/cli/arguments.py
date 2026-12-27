@@ -27,7 +27,9 @@ def count(text: str) -> int:
 def position(text: str) -> int:
     """Parse the place of an arrangement in the list."""
     if not text.isdecimal() or int(text) < 1:
-        raise argparse.ArgumentTypeError(f"{text!r} is not a number from 1")
+        raise argparse.ArgumentTypeError(
+            f"{text!r} is not a whole number of at least 1"
+        )
     return int(text)
 
 

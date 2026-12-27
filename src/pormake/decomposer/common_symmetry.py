@@ -163,7 +163,7 @@ class PositionSymmetry:
 def _known[Item](item: Item | None) -> Item:
     """Return what there is of operations that are a group."""
     if item is None:
-        raise ValueError("the symmetry operations are no group")
+        raise ValueError("the symmetry operations do not form a group")
     return item
 
 

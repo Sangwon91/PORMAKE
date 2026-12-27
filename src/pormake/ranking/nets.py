@@ -75,7 +75,7 @@ _MIN_PROJECTION = 1e-3
 
 @dataclass(frozen=True)
 class NetFit:
-    """How well building blocks suit a net.
+    """How well building blocks fit a net.
 
     ``Builder().build_by_type(fit.topology, fit.nodes, fit.edges)`` builds the structure.
     For a rod or sheet use ``PeriodicBuilder()`` in the same way.
@@ -87,20 +87,21 @@ class NetFit:
     topology : Topology
         The net itself.
     nodes : dict of int to BuildingBlock or PeriodicBlock
-        Which block suits which type of node best.
+        The block that fits each node type best.
     edges : dict of (int, int) to BuildingBlock or None
         The linker, or ``None``, for every type of edge.
     rmsd : float
-        By how much the connection points miss the directions of the edges, once the net
-        has the size of the blocks. That of the node where it is largest.
-        For rods and sheets, the RMSD of the bond directions projected across the block
-        against the edges as drawn.
+        Largest RMSD of all nodes between the directions of the connection
+        points and those of the edges, after the net was scaled to the blocks.
+        For rods and sheets, the RMSD of the bond directions projected across
+        the block against the edges as drawn.
     strain, contact : float or None
-        ``info["strain"]`` and ``info["min_contact"]`` of the structure, see
-        :meth:`Builder.build <pormake.assembly.builder.Builder.build>`: what is wrong
-        with an average bond between two blocks, and how close the closest atoms are.
-        For rods and sheets, strain measures gaps and bends per junction, from
-        ``info["relax_obj"]``. Both values are ``None`` for nets that were not built.
+        ``info["strain"]`` and ``info["min_contact"]`` of the built structure
+        (see :meth:`Builder.build <pormake.assembly.builder.Builder.build>`):
+        the average distortion of the bonds between blocks, and how close the
+        closest atoms are. For rods and sheets, strain measures gaps and bends
+        per junction, from ``info["relax_obj"]``. Both values are ``None`` for
+        nets that were not built.
     """
 
     name: str
@@ -249,7 +250,7 @@ def check_blocks(
         match block:
             case PeriodicBlock():
                 if len(blocks) != 1:
-                    raise ValueError("give one rod or sheet alone on the nodes")
+                    raise ValueError("pass only one rod or sheet for the nodes")
                 if linker is not None and (
                     not linker.n_connection_points
                     or linker.n_connection_points % 2
@@ -269,7 +270,7 @@ def check_blocks(
             )
     if linker is not None and not linker.is_edge:
         raise ValueError(
-            f"{linker.name} is no linker: it has "
+            f"{linker.name} is not a linker: it has "
             f"{linker.n_connection_points} connection points"
         )
     refuse_defects([*finite, linker])

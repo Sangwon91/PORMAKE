@@ -100,7 +100,7 @@ class SymmetryReduction:
     space_group_number : int
         Number of the subgroup in International Tables.
     index : int
-        How many times fewer operations the subgroup has.
+        Index of the subgroup: how many times fewer operations it has.
     kind : str
         ``"t"`` if the translations are kept, ``"k"`` if the point
         operations are kept.
@@ -240,7 +240,7 @@ def lower_symmetry(
         raise ValueError(
             f"The reduction to {reduction.space_group} merges slots that have "
             f"different types in {topology.name}. Use a reduction computed "
-            "for this very topology."
+            "for this topology."
         )
     # The same types can belong to several groups, so they do not tell all.
     if not _is_subgroup(
@@ -250,7 +250,7 @@ def lower_symmetry(
         raise ValueError(
             f"{reduction.space_group} is not a subgroup of "
             f"{topology.spacegroup}, the current symmetry of {topology.name}. "
-            "Use a reduction computed for this very topology."
+            "Use a reduction computed for this topology."
         )
     return _with_types(
         topology, tags, reduction.space_group, reduction.operations

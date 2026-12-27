@@ -364,7 +364,7 @@ def test_update_keeps_a_good_copy_while_the_main_server_is_down(
     server.requests.clear()
 
     with pytest.raises(
-        rcsr.RcsrDownloadError, match="older than the copy at hand"
+        rcsr.RcsrDownloadError, match="older than the local copy"
     ):
         client.update()
 

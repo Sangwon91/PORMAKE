@@ -544,5 +544,5 @@ def _edge_center(line: _Line, periodicity: _Periodicity) -> NetEdge:
         return NetEdge(_embed(line, line.floats(), periodicity))
     center = _node(line, periodicity)
     if center.coordination_number != 2:
-        raise line.error("an edge center has two neighbors")
+        raise line.error("an edge center must have two neighbors")
     return NetEdge(center.position)

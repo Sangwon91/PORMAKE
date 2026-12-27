@@ -53,7 +53,7 @@ HYDROGEN_NOTES: tuple[HydrogenNote, ...] = get_args(HydrogenNote.__value__)
 
 @dataclass(frozen=True)
 class PeriodicBlockEntry:
-    """What the index knows about a bundled rod, sheet, or linker of one.
+    """What the index lists about a bundled rod, sheet, or linker between them.
 
     Attributes
     ----------
@@ -62,37 +62,43 @@ class PeriodicBlockEntry:
     kind : str
         ``"rod"``, ``"sheet"``, or ``"linker"`` for a finite block between them.
     formula : str
-        The atoms of one period, without connection points.
+        Formula of one period, without connection points.
     n_connection_points : int
-        Connection points of one period.
+        Number of connection points per period.
     periods : tuple of float
-        Lengths of the lattice vectors (angstrom): one of a rod, two of a sheet.
+        Lengths of the lattice vectors (angstrom): one for a rod, two for a
+        sheet.
     nets : tuple of str
-        Nets in which its copies are joined in crystals, the most common one first.
-        That of parallel rods is the flat net that one sees along them.
+        Nets in which its copies are joined in crystals, the most common one
+        first. For parallel rods, this is the 2D net seen along the rods.
     linkers : tuple of str
         Bundled building blocks that join it to others in crystals.
     n_crystals : int
-        In how many of the crystals that were searched it was found.
+        Number of crystals in which it was found, among those that were
+        searched.
     refcode : str
-        Name of the crystal from which it was cut in the Cambridge Structural
-        Database, empty if it comes from elsewhere.
+        Refcode of the crystal from which it was cut, in the Cambridge
+        Structural Database; empty if it comes from elsewhere.
     doi : str
-        Of the article about that crystal, empty if unknown.
+        DOI of the article reporting that crystal; empty if unknown.
     source : str
-        Name of that crystal in the collection it comes from: a refcode, a number of the
-        Crystallography Open Database, or the name of the file from the article.
+        Name of that crystal in the collection it comes from: a refcode, a
+        Crystallography Open Database ID, or the name of the file from the
+        article.
     hydrogen : str
-        Empty for most blocks. If others have the same atoms apart from hydrogen,
-        ``"complete"``, ``"incomplete"`` or ``"unknown"``. The first two follow from the
-        charge that the metal atoms would have. Several can be complete: vanadium is in
-        some rods V(IV) with oxide, in others V(III) with hydroxide.
+        Empty for most blocks. If other bundled blocks differ only in their
+        hydrogen atoms, this is ``"complete"``, ``"incomplete"`` or
+        ``"unknown"``. The first two follow from the oxidation state that the
+        metal atoms would have. Several can be complete: vanadium is V(IV) with
+        oxide in some rods, and V(III) with hydroxide in others.
     twins : tuple of str
-        Those others. One period of a block can be several of its twin.
+        Names of the blocks that differ only in their hydrogen atoms. One period
+        of a block can contain several periods of such a twin.
     combinations : tuple of tuple of str
-        Which of ``nets`` go with which of ``linkers``, as ``(net, linker)``. All pairs were
-        built, and these gave a structure without doubts. The crystals behind the others
-        have a second linker, another form of the block, or a linker that is bent.
+        The ``(net, linker)`` pairs of ``nets`` and ``linkers`` that go
+        together. All pairs were built, and these gave a structure without
+        doubts. The crystals behind the other pairs have a second linker, a
+        different form of the block, or a bent linker.
     """
 
     name: str
@@ -118,7 +124,7 @@ class PeriodicBlockEntry:
 
     @property
     def n_atoms(self) -> int:
-        """int: Atoms of one period without connection points."""
+        """int: Number of atoms in one period, excluding connection points."""
         return sum(self.composition.values())
 
     @property
@@ -137,7 +143,7 @@ class PeriodicBlockEntry:
 
     @property
     def hydrogen_note(self) -> str:
-        """str: What to know about its hydrogen, empty if there is nothing to say."""
+        """str: Remark about its hydrogen atoms; empty if there is none."""
         match self.hydrogen:
             case "" | "complete":
                 return ""
@@ -150,27 +156,28 @@ class PeriodicBlockEntry:
             case "unknown":
                 others = ", ".join(self.twins)
                 return (
-                    f"has other H atoms than {others}, nobody knows which are "
-                    "right"
+                    f"has different H atoms from {others}; it is not known "
+                    "which are correct"
                 )
 
     def goes_with(
         self, net: str | None = None, linker: str | None = None
     ) -> bool:
-        """Tell whether the block makes a structure without doubts.
+        """Return whether the block is known to give a structure without doubts.
 
         Parameters
         ----------
         net : str, optional
-            On this net. On any one without a name.
+            Name of the net. By default, any net counts.
         linker : str, optional
-            With this linker. With any one without a name.
+            Name of the linker. By default, any linker counts.
 
         Returns
         -------
         bool
-            ``True`` if this is one of the ``combinations``. Otherwise it may still be
-            possible: only the nets and linkers of crystals were tried.
+            ``True`` if such a pair is among the ``combinations``. ``False``
+            does not mean that it is impossible: only the nets and linkers of
+            crystals were tried.
         """
         return any(
             net in (None, each) and linker in (None, other)
@@ -218,7 +225,7 @@ def periodic_block_index() -> dict[str, PeriodicBlockEntry]:
     """
     header, *lines = INDEX.read_text(encoding="utf-8").splitlines()
     if tuple(header.split("\t")) != COLUMNS:
-        raise ValueError(f"{INDEX} has other columns than expected")
+        raise ValueError(f"{INDEX} has unexpected columns")
     entries = {}
     for line in lines:
         *start, source, hydrogen, twins, combinations = line.split("\t")
@@ -272,7 +279,7 @@ def why_removed(name: str) -> str:
     if block is None:
         return ""
     advice = f" Use {block.instead!r} instead." if block.instead else ""
-    return f"It was taken out because it was wrong: {block.reason}.{advice}"
+    return f"It was removed because it was wrong: {block.reason}.{advice}"
 
 
 def periodic_block_names() -> list[str]:
@@ -311,7 +318,7 @@ def load_periodic_block(name: str) -> PeriodicBlock | BuildingBlock:
     if name not in periodic_block_index():
         why = (
             why_removed(name)
-            or "find_periodic_blocks lists those that there are."
+            or "find_periodic_blocks lists the available periodic blocks."
         )
         raise KeyError(f"There is no periodic block {name!r}. {why}")
     path = BLOCK_DIR / f"{name}.xyz"

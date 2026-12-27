@@ -15,8 +15,8 @@ def time_limit(seconds: float | None) -> Callable[[], None]:
     def check() -> None:
         if time.monotonic() > deadline:
             raise PeriodicBuildError(
-                "the search for an arrangement of the blocks was given up "
-                f"after {seconds:.0f} s"
+                "the search for an arrangement of the blocks did not finish "
+                f"within {seconds:.0f} s"
             )
 
     return check

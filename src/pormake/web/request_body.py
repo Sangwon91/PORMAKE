@@ -69,7 +69,7 @@ def read_json(environ: WSGIEnvironment) -> Body:
         data = environ["wsgi.input"].read(int(length))
     except OSError:
         raise RequestError(
-            HTTPStatus.REQUEST_TIMEOUT, "The request did not arrive."
+            HTTPStatus.REQUEST_TIMEOUT, "The request did not arrive completely."
         ) from None
     try:
         body = json.loads(data)
@@ -84,7 +84,7 @@ def read_text(body: Body, key: str) -> str:
     """Return a string of the body."""
     value = body.get(key)
     if not isinstance(value, str):
-        raise bad_request(f"{key} must be a text.")
+        raise bad_request(f"{key} must be a string.")
     try:
         value.encode()
     except UnicodeEncodeError:
@@ -242,7 +242,10 @@ def read_exchange(body: Body) -> dict[str, str]:
     """Return the new blocks by the names of the units they replace."""
     blocks = body.get("blocks", {})
     if not isinstance(blocks, dict) or len(blocks) > decompositions.MAX_UNITS:
-        raise bad_request("blocks must be an object with a few entries.")
+        raise bad_request(
+            f"blocks must be an object with at most "
+            f"{decompositions.MAX_UNITS} entries."
+        )
     return {unit: read_text(blocks, unit) for unit in blocks}
 
 
@@ -272,7 +275,10 @@ def read_changes(body: Body) -> Changes:
     """Read what happens to a crystal after it was built."""
     drawn = _read_amounts(body)
     if len(drawn) > decompositions.MAX_UNITS:
-        raise bad_request("drawn must be an object with a few entries.")
+        raise bad_request(
+            f"drawn must be an object with at most "
+            f"{decompositions.MAX_UNITS} entries."
+        )
     return Changes(
         cells=parse_supercell(str(body.get("supercell", "1"))),
         slots=_read_removed(body),
@@ -361,7 +367,7 @@ def read_follows(body: Body, nodes: Collection[int]) -> dict[Place, int]:
         if not isinstance(group, dict) or not all(
             type(t) is int and t in nodes for t in group.values()
         ):
-            raise bad_request(f"{name} can only follow a type of nodes.")
+            raise bad_request(f"{name} can only follow a node type.")
         found |= {(name, parse(key)): t for key, t in group.items()}
     return found
 

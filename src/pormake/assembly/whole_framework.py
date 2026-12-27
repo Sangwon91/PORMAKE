@@ -171,8 +171,8 @@ def _match_ends(
     rows, ends = linear_sum_assignment(away)
     if len(rows) < len(cuts) or away[rows, ends].max() > 1e5:
         raise ValueError(
-            f"{block.name} has a bond where it has no connection point, so nobody "
-            "knows where to put the cap"
+            f"{block.name} has a bond where it has no connection point, so it "
+            "is not known where to place the cap"
         )
     return [
         Cut(cuts[row][1], end, inner[end] + ways[row])

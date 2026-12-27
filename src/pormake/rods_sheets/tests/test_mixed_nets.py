@@ -465,7 +465,7 @@ def test_the_worst_joint_is_named(builder):
 
 
 def test_the_time_can_be_limited(builder):
-    with pytest.raises(PeriodicBuildError, match="given up"):
+    with pytest.raises(PeriodicBuildError, match="did not finish within"):
         builder.build_all(
             honeycomb(),
             blocks_on(honeycomb(), {0: rod(3), 1: star(3)}),

@@ -176,7 +176,7 @@ def test_missing_nets_are_reported(database, only, caplog):
     [
         ([], None, "no building block"),
         (["E14"], None, "E14 is a linker"),
-        (["N16", "N10"], "N10", "N10 is no linker: it has 3"),
+        (["N16", "N10"], "N10", "N10 is not a linker: it has 3"),
     ],
 )
 def test_blocks_that_cannot_be_used(database, nodes, linker, message):

@@ -163,14 +163,14 @@ def _nearest_pairs(
         raise net_error(
             net,
             f"neighbors {number} and {number + 1} of node {node.label} are "
-            f"{last:.4g} and {following:.4g} away, which does not tell the "
-            "nearest ones; list the edges",
+            f"{last:.4g} and {following:.4g} away, so it is not clear which "
+            "are the nearest ones; list the edges",
         )
     if following < _RIVAL_MARGIN * last:
         logger.info(
             "Net %s lists no edges, so its nodes are joined to their nearest "
             "neighbors. Another neighbor of node %s is only %.2f times as far "
-            "away as the last of them.",
+            "away as the farthest of these.",
             net.name,
             node.label,
             following / last,

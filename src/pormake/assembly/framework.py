@@ -303,14 +303,14 @@ class Framework:
             self.info.get(key) is None for key in ("topology", "located_bbs")
         ):
             raise ValueError(
-                "nobody knows which slots the atoms belong to, because the "
+                "it is not known which slots the atoms belong to, because the "
                 "info of this framework has no topology or no located_bbs. "
                 "Frameworks that a builder returns have both"
             )
         owners = find_owners(self)
         if owners is None:
             raise ValueError(
-                "nobody knows any more which slots the atoms belong to. Atoms "
+                "it is no longer known which slots the atoms belong to. Atoms "
                 "were added or removed, or moved too far from where the "
                 "builder put them"
             )

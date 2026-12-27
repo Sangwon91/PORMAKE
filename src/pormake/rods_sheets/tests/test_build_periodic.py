@@ -1199,7 +1199,7 @@ def test_arrangements_with_a_flat_cell_are_left_out(sql, monkeypatch):
 
     monkeypatch.setattr(arrangements, "search", lambda *_, **__: starts[:2])
     monkeypatch.setattr(arrangements, "refine", lambda task, start: start)
-    with pytest.raises(PeriodicBuildError, match="would be flat"):
+    with pytest.raises(PeriodicBuildError, match="would have zero volume"):
         arrangements.find_arrangements(task)
 
 

@@ -253,8 +253,8 @@ class Framework:
             if not any(map(rings.lattice, atoms)):
                 if largest:
                     self.warn(
-                        f"Rings of more than {limit} atoms were taken for "
-                        "pores of the framework, not for parts of its units."
+                        f"Rings of more than {limit} atoms were treated as "
+                        "pores of the framework, not as parts of its units."
                     )
                 return bonds
             largest = largest or bonds

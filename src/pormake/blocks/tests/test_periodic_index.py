@@ -219,7 +219,7 @@ def test_where_the_charge_does_not_tell_the_index_says_so():
     """R1550 could have Co(II) and Co(III) side by side."""
     entry = periodic_block_index()["R1550"]
     assert entry.hydrogen == "unknown"
-    assert "nobody knows" in entry.hydrogen_note
+    assert "it is not known" in entry.hydrogen_note
 
 
 def test_twins_name_each_other():

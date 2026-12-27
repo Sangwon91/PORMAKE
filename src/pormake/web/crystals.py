@@ -114,8 +114,8 @@ def cut_crystal(
     except ValueError as error:
         if "still repeats" in str(error):
             return SelectionError(
-                "A part of the crystal still goes on in all three "
-                "directions. Choose more bonds to cut."
+                "Part of the crystal still repeats in all three directions. "
+                "Choose more bonds to cut."
             )
         return SelectionError(f"The crystal cannot be cut: {error}")
     first: dict[tuple[int, ...], int] = {}
@@ -254,9 +254,9 @@ def _find_disorder(crystal: ase.Atoms, bonds: list[Bond]) -> list[str]:
         for site in occupancy.values()
     ):
         found.append(
-            "Some atoms are there only in a part of all cells (occupancy "
-            "below 1). Here every one of them counts, so remove what does "
-            "not belong together from the file first."
+            "Some atoms are present in only some of the unit cells (occupancy "
+            "below 1). Here every one of them counts, so remove what does not "
+            "belong together from the file first."
         )
     radii = covalent_radii[crystal.numbers]
     n_close = sum(

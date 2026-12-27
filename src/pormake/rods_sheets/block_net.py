@@ -134,8 +134,8 @@ class BlockNet:
                 rank and np.linalg.matrix_rank(np.reshape(rows, (-1, 3))) < rank
             ):
                 raise PeriodicBuildError(
-                    f"{block.name} repeats in {rank} directions, and the net "
-                    f"has {len(rows)} for it"
+                    f"{block.name} repeats in {rank} directions, but the net "
+                    f"gives it {len(rows)}"
                 )
             for point in range(block.n_connection_points):
                 if (n := used.pop((k, point), 0)) != 1:
@@ -349,8 +349,8 @@ def regular_start(
     spread = vectors.T @ vectors
     if np.linalg.matrix_rank(spread) < 3:
         raise PeriodicBuildError(
-            "the blocks are not joined in three directions, so nothing says "
-            "how large their cell is"
+            "the blocks are not joined in three directions, so the size of "
+            "their cell is not determined"
         )
     size = sum(length**2 for *_, length in edges) / 3
     cell: NDArray[np.float64]

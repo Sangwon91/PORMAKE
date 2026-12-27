@@ -78,8 +78,9 @@ def choose_bonds(
                 pass
         if content.bonds:
             warnings.append(
-                f"The file {problem}. So its bonds were not used, but found "
-                f"from the distances ({BOND_SCALE} times the covalent radii)."
+                f"The file {problem}. So its bonds were not used; they were "
+                f"inferred from interatomic distances ({BOND_SCALE} times the "
+                "covalent radii)."
             )
         return by_distance
 
@@ -105,9 +106,12 @@ def choose_bonds(
             lacking = [bond for bond in lacking if bond not in colliding]
             added = lacking
             decision = (
-                ". The list seems to have gaps, so they were taken as bonded."
+                ". The bond list seems to be incomplete, so they were treated "
+                "as bonded."
             )
-    refusal = ", but have all their bonds. They were not taken as bonded."
+    refusal = (
+        ", but already have all their bonds. They were not treated as bonded."
+    )
     warnings.extend(
         "The file lists no bond between "
         f"{_name_pairs(atoms, labels, bonds)}, which are as close as "
@@ -117,9 +121,9 @@ def choose_bonds(
     )
     if too_long:
         warnings.append(
-            f"The file lists a bond between "
+            "The file lists a bond between "
             f"{_name_pairs(atoms, labels, too_long)}, which are too far apart "
-            "for one. They were taken as bonded."
+            "for a bond. They were still treated as bonded."
         )
     listed |= dict.fromkeys(added, "S")
     return (
@@ -219,14 +223,17 @@ def _listed_bonds(
         What is wrong with the list, as the rest of a sentence about the file.
     """
     if not content.bonds:
-        return {}, "lists no bonds with their types for all atoms"
+        return {}, "does not list the bonds of all atoms with their types"
     index = defaultdict(list)
     for k, label in enumerate(labels):
         index[label].append(k)
     listed = {}
     for a, b, image, length, kind in content.bonds:
         if len(index[a]) != 1 or len(index[b]) != 1:
-            return {}, f"lists a bond from {a} to {b}, which are not two atoms"
+            return {}, (
+                f"lists a bond from {a} to {b}, but these labels do not name "
+                "exactly one atom each"
+            )
         bond = _one_way(index[a][0], index[b][0], image)
         if abs(_length(atoms, bond) - length) > _LENGTH_ERROR:
             return {}, (

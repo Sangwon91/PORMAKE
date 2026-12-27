@@ -206,7 +206,9 @@ def test_a_layer_may_lack_all_atoms(layers, builder, warnings_of):
 def test_something_must_have_atoms(database, builder):
     pcu = database.get_topo("pcu")
     nothing = by_hand(pm.vacancy(database.get_bb("N16")))
-    with pytest.raises(ValueError, match="No building block has an atom"):
+    with pytest.raises(
+        ValueError, match="No building block contains any atoms"
+    ):
         builder.build_by_type(pcu, {0: nothing})
 
 

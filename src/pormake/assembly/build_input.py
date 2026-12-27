@@ -42,8 +42,9 @@ def permutations_by_slot(
         if len(permutations) != topology.n_slots:
             raise ValueError(
                 f"{len(permutations)} permutations were given for the "
-                f"{topology.n_slots} slots of {topology.name}. Those in the "
-                "info of a framework belong to `topology * info['supercell']`"
+                f"{topology.n_slots} slots of {topology.name}. The "
+                "permutations in the `info` of a framework belong to "
+                "`topology * info['supercell']`"
             )
         permutations = dict(enumerate(permutations))
     return {
@@ -73,9 +74,9 @@ def check_input(
     for slot in given:
         if not 0 <= slot < topology.n_slots:
             raise ValueError(
-                f"There is a permutation for slot {slot}, but "
-                f"{topology.name} only has slots 0 to {topology.n_slots - 1}. "
-                "The permutations in the info of a framework belong to "
+                f"There is a permutation for slot {slot}, but {topology.name} "
+                f"only has slots 0 to {topology.n_slots - 1}. The "
+                "permutations in the `info` of a framework belong to "
                 "`topology * info['supercell']`"
             )
     nodes = set(topology.node_indices.tolist())
@@ -98,19 +99,19 @@ def check_input(
         if n_neighbors == 1:
             raise ValueError(
                 f"Node slot {i} (type {topology.node_types[i]}) of "
-                f"{topology.name} has one neighbor only, so nothing says how a "
-                "block lies there. Leave the node out of the net, and add what "
-                "ends there to the block of its neighbor"
+                f"{topology.name} has only one neighbor, so the orientation "
+                "of a block there is undetermined. Leave the node out of the "
+                "net, and add its group to the block of its neighbor"
             )
         if i in given and sorted(given[i].tolist()) != [*range(n_neighbors)]:
             raise ValueError(
-                f"The permutation for slot {i} must be an order of the "
-                f"numbers 0 to {n_neighbors - 1}, not {given[i].tolist()}"
+                f"The permutation for slot {i} must have each of the numbers 0 "
+                f"to {n_neighbors - 1} once, not {given[i].tolist()}"
             )
         finite.append(bb)
     refuse_defects(finite)
     if not any(bb is not None and bb.atoms.numbers.any() for bb in finite):
-        raise ValueError("No building block has an atom")
+        raise ValueError("No building block contains any atoms")
     return finite
 
 
@@ -122,8 +123,8 @@ def _refuse_endless(block: Block) -> BuildingBlock:
         case PeriodicBlock():
             shape = "rod" if block.periodicity == 1 else "sheet"
             raise ValueError(
-                f"{block.name} is an endless {shape}. Builder joins finite "
-                "blocks only, use PeriodicBuilder for this one"
+                f"{block.name} is an infinite {shape}. Builder joins finite "
+                "blocks only; use PeriodicBuilder for this one"
             )
 
 

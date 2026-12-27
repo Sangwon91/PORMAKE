@@ -252,8 +252,8 @@ class _Arrangement(Positions):
                     mixed[self._place(i), self._place(j)] += 1
         for (kept, left), count in mixed.items():
             self.warnings.append(
-                f"{kept} and {left} share one place in the crystal "
-                f"({count} in the unit cell). It was given to the first."
+                f"{kept} and {left} share a site in the crystal ({count} in "
+                "the unit cell). The first was kept."
             )
 
     def _place(self, i: int) -> str:
@@ -287,8 +287,8 @@ class _Arrangement(Positions):
             if shares[best] - shares[order[1]] < 0.02:
                 text = (
                     f"The positions {self.names_of(members[best])} and "
-                    f"{self.names_of(members[order[1]])} are equally frequent. "
-                    "The first ones were kept."
+                    f"{self.names_of(members[order[1]])} have equal "
+                    "occupancies. The first ones were kept."
                 )
                 if text not in self.warnings:
                     self.warnings.append(text)
@@ -765,7 +765,7 @@ class _Arrangement(Positions):
             f"{max(distances):.2f} Å from others of the same element that "
             f"take their place, for example {self.labels[first[0]]} from "
             f"{self.labels[first[1]]}. The file seems to list both positions "
-            "of disordered atoms, so one of each two was left out."
+            "of disordered atoms, so one of each pair was omitted."
         )
 
     def report_given_up(self) -> None:
@@ -777,8 +777,8 @@ class _Arrangement(Positions):
             "The search for the best arrangement of the disordered positions "
             f"{self.names_of(self.given_up[0])}"
             + (f" and at {places - 1} other places" if places > 1 else "")
-            + " was given up after a fixed amount of work. Another one may "
-            "agree better with the file."
+            + " stopped after a fixed amount of work. Another arrangement "
+            "may agree better with the file."
         )
 
     def describe_conflicts(self) -> list[tuple[list[int], str]]:
@@ -799,15 +799,15 @@ class _Arrangement(Positions):
                 for symbol, kept, wanted in surplus
             )
             text = (
-                f"The file does not say which of the positions "
-                f"{self.names_of(places[0][0])} are taken together. Those that "
-                f"fit to each other amount to {counts} according to the "
-                "occupancies."
+                "The file does not say which of the positions "
+                f"{self.names_of(places[0][0])} occur together. The positions "
+                f"that were kept are compatible and contain {counts} "
+                "according to the occupancies."
             )
             if len(places) > 1:
                 text += f" There are {len(places)} such places."
             if not is_best and not self.reconnected:
-                text += " The search for a better selection was given up."
+                text += " The search for a better selection stopped early."
             atoms = [i for _, chosen in places for i in chosen if self.kept[i]]
             described.append((atoms, text))
         if self.crowded:
@@ -822,8 +822,8 @@ class _Arrangement(Positions):
                 (
                     sorted(self.crowded),
                     text + ". The file seems to list several positions of "
-                    "disordered atoms as if they were always there, without "
-                    "saying which of them are taken together.",
+                    "disordered atoms as if they were always present, "
+                    "without saying which of them occur together.",
                 )
             )
         return described

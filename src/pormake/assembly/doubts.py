@@ -101,7 +101,7 @@ def describe_overlap(framework: Framework) -> str:
         f"{pair.first} and {pair.second})."
     )
     if _may_be_hydrogen_bond(framework, pair):
-        text += " It can be a hydrogen bond, which needs no more room."
+        text += " It may be a hydrogen bond, which can be this short."
     return text
 
 
@@ -123,7 +123,7 @@ def measure_contact(framework: Framework) -> float:
     """
     owners = find_owners(framework)
     if owners is None:
-        raise ValueError("nobody knows which blocks the atoms belong to")
+        raise ValueError("it is not known which blocks the atoms belong to")
     return closest_contact(*_with_whole_blocks(framework, owners))
 
 

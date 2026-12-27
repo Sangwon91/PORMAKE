@@ -226,9 +226,9 @@ def _describe_long_joints(
         return []
     return [
         f"{n_long} of {len(lengths)} bonds between building blocks of "
-        f"{topology.name} are longer than {MAX_BOND_LENGTH:.1f} angstrom, the "
-        f"longest measures {lengths.max():.2f}. The blocks do not suit the net "
-        "and the structure is not usable."
+        f"{topology.name} are longer than {MAX_BOND_LENGTH:.1f} angstrom; the "
+        f"longest is {lengths.max():.2f} angstrom. The blocks do not suit the "
+        "net and the structure is not usable."
     ]
 
 
@@ -313,10 +313,10 @@ def _describe_loose_cell(
             ]
         case "volume", _:
             return [
-                f"{topology.name} folds up with these building blocks, so they "
-                "do not determine its volume. It was held at half the volume "
-                "that their bonds allow at most. Check the structure before "
-                "you use it."
+                f"{topology.name} folds up with these building blocks, so "
+                "they do not determine its volume. It was held at half the "
+                "maximum volume that their bonds allow. Check the structure "
+                "before you use it."
             ]
         case "shape", _:
             logger.info(

@@ -146,7 +146,9 @@ def checked_cell(net: NetDescription, cell: Cell, symmetry: Symmetry) -> Cell:
     Where the group fixes all angles, wrong ones are corrected; a length that
     contradicts the group cannot be.
     """
-    impossible = net_error(net, f"{cell} is no cell of {net.space_group}")
+    impossible = net_error(
+        net, f"{cell} is not a valid cell for {net.space_group}"
+    )
     if not np.isfinite(cell).all() or min(cell) <= 0:
         raise impossible
     lattice = _lattice(cell)

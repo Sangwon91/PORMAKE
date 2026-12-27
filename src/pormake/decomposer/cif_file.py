@@ -196,9 +196,9 @@ def read_cif(path: str | Path, block: str | int | None = None) -> CifStructure:
     )
     if n_positions > _MAX_POSITIONS:
         raise DecompositionError(
-            f"the {len(sites)} atoms and the symmetry of {path.name} make "
+            f"the {len(sites)} atoms and the symmetry of {path.name} generate "
             f"{n_positions} positions in the unit cell. At most "
-            f"{_MAX_POSITIONS} are possible"
+            f"{_MAX_POSITIONS} are supported"
         )
     bonds = []
     if len(operations) == 1 and len(operations[0][0]) == 1:
@@ -253,7 +253,7 @@ def _choose_block(
             if not 0 <= wanted < len(usable):
                 raise DecompositionError(
                     f"{filename} has {len(usable)} structures, so there is no "
-                    f"number {wanted}"
+                    f"structure {wanted}"
                 )
             return usable[wanted]
         case str():
@@ -261,7 +261,7 @@ def _choose_block(
     # Whatever else a caller may give is refused here, too.
     if wanted not in names:
         raise DecompositionError(
-            f"{filename} has no structure {wanted!r}, but "
+            f"{filename} has no structure {wanted!r}; it has "
             + ", ".join(map(repr, names))
         )
     return usable[names.index(wanted)]
@@ -377,7 +377,7 @@ def _sites(
         number = _element(symbol, label, formula)
         if number is None:
             name = label if _is_missing(symbol) else str(symbol).strip()
-            skipped.append((label, f"{name} is no element"))
+            skipped.append((label, f"{name} is not an element"))
             unknown.append(label)
             continue
         sites.append(
@@ -500,7 +500,7 @@ def _operations(
     number = _number(_first(block, _NUMBERS))
     if not halls and not names and number is None:
         notes.append(
-            "The file says nothing about symmetry. It was taken to list all "
+            "The file says nothing about symmetry. It was assumed to list all "
             "atoms of the unit cell."
         )
         return [(np.eye(3, dtype=int)[np.newaxis], np.zeros((1, 3)))]

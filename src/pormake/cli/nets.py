@@ -113,7 +113,8 @@ def _rank(database: "Database", args: argparse.Namespace) -> None:
     joined = f" joined by {args.linker}" if linker else ""
     names = " and ".join(dict.fromkeys(args.blocks))
     print(
-        f"Trying nets for {names}{joined}, which takes some minutes", flush=True
+        f"Trying nets for {names}{joined}, which takes several minutes",
+        flush=True,
     )
     try:
         fits = rank_nets(
@@ -152,8 +153,9 @@ def _rank(database: "Database", args: argparse.Namespace) -> None:
             for i, j in best.topology.unique_edge_types
         ]
     print(
-        "\nstrain: what is wrong with an average bond between two blocks, best 0"
-        "\nclosest atoms: their distance, of the sum of their van der Waals radii"
+        "\nstrain: average distortion of the bonds between blocks, 0 is ideal"
+        "\nclosest atoms: their distance, in % of the sum of their van der Waals "
+        "radii"
         "\nto build the first one:"
         f"\n  pormake build {best.name} {' '.join(options)} -o {best.name}.cif"
     )

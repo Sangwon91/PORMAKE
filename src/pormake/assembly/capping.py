@@ -133,7 +133,7 @@ def cap_ends[Kind: Block](
     for given in (ends, metal_ends):
         if any(end not in range(n) for end in given):
             raise ValueError(
-                f"{linker.name} has the ends 0 to {n - 1}, but no {[*given]}"
+                f"{linker.name} has ends 0 to {n - 1}, not {[*given]}"
             )
     metal = None if metal_cap is None else as_block(metal_cap).copy()
     caps = Caps(
@@ -375,9 +375,9 @@ def remove_nodes[Kind: Block](
     for slot in chosen:
         if why := find_refusal(topology, slot, removed, empty, endless):
             raise ValueError(
-                f"Node slot {slot} of {topology.name} {why}. Which ends of the "
-                "block those are is not known before the build. Give all edges "
-                "of this node linkers"
+                f"Node slot {slot} of {topology.name} {why}. Which ends of "
+                "the block those are is not known before the build. Assign "
+                "linkers to all edges of this node"
             )
     # Nodes that were removed before need no cap on the sides that are gone now.
     beside = before.intersection(
@@ -406,8 +406,9 @@ def remove_nodes[Kind: Block](
         )
     if all(_is_left_over(filled(result, i)) for i in topology.node_indices):
         raise ValueError(
-            f"This would remove every node of {topology.name}. Repeat the net, "
-            "for example `topology * (2, 1, 1)`, to have others left"
+            f"This would remove every node of {topology.name}. Repeat the "
+            "net, for example `topology * (2, 1, 1)`, so that other nodes "
+            "remain"
         )
     for slot in chosen:
         for edge in {n.index for n in topology.neighbor_list[slot]}:
@@ -472,9 +473,9 @@ def warn_of_hydrides(metals: Collection[str]) -> None:
     """Tell the user that hydrogen became the cap of some metals, if there are any."""
     if metals:
         logger.warning(
-            "Hydrogen is no usual cap for %s, as it makes a hydride. Metal atoms "
-            "without a linker mostly bind water: use the block C_water as the cap "
-            "for metal atoms (metal_cap).",
+            "Hydrogen is not a usual cap for %s, as it forms a hydride. Metal "
+            "atoms without a linker mostly bind water: use the block C_water "
+            "as the cap for metal atoms (metal_cap).",
             ", ".join(sorted(metals)),
         )
 
@@ -571,8 +572,8 @@ def _check_slots(
     for slot in slots:
         if not 0 <= slot < topology.n_slots:
             raise ValueError(
-                f"{topology.name} has the slots 0 to {topology.n_slots - 1}, "
-                f"but no {slot}"
+                f"{topology.name} has slots 0 to {topology.n_slots - 1}, not "
+                f"{slot}"
             )
         if (slot in nodes) != (kind == "node"):
             found = (
@@ -694,8 +695,8 @@ def _cap_towards_neighbors[Kind: Block](
         block = bbs[node]
         if block is not None and block.has_several_bonds:
             raise ValueError(
-                f"A connection of {block.name} stands for several bonds, and a "
-                "cap closes only one"
+                f"A connection point of {block.name} represents several "
+                "bonds, and a cap closes only one"
             )
     beyond = [filled(bbs, i) for i in [first] * size + [second] * size]
     bbs[slot] = cap_ends(
@@ -749,8 +750,8 @@ def as_block(cap: str | BuildingBlock) -> BuildingBlock:
             pass
     if not atomic_numbers.get(cap):
         raise ValueError(
-            f"{cap!r} is no chemical element. Give a building block with one "
-            "connection point for a cap of several atoms"
+            f"{cap!r} is not a chemical element. Pass a building block with "
+            "one connection point for a multi-atom cap"
         )
     atoms = ase.Atoms([cap, "X"], [[usual_radius(cap), 0, 0], [0, 0, 0]])
     return BuildingBlock.from_atoms(atoms, cap, np.array([[0, 1]]))

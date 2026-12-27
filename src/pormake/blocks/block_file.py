@@ -63,7 +63,7 @@ def read_building_block_xyz(bb_file: str | Path) -> ase.Atoms:
     bonds = None
     bond_types = None
     if len(lines) > n_atoms + 2:
-        logger.debug("There are bonds in building block xyz. Reading...")
+        logger.debug("Found bonds in building block xyz file; reading them.")
         pairs = []
         types = []
 

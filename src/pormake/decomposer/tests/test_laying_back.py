@@ -91,10 +91,10 @@ def exchange_an_element(block):
 @pytest.mark.parametrize(
     "change, reason",
     [
-        (move_an_atom, "has another shape"),
+        (move_an_atom, "has a different shape"),
         (move_a_connection_point, "from the middle of its bond"),
-        (shuffle_the_coordinates, "has another"),
-        (exchange_an_element, "has other atoms"),
+        (shuffle_the_coordinates, "has a different"),
+        (exchange_an_element, "has different atoms"),
     ],
 )
 def test_a_changed_block_is_noticed(parts, change, reason):
@@ -134,7 +134,7 @@ def test_a_rod_with_another_period_is_noticed(rods):
         block.atoms.set_cell(1.2 * block.atoms.cell.array, scale_atoms=False)
 
     blocks, _, _ = conclude(with_block(rods.net, rods.nodes[0], change))
-    assert "has another period" in blocks.reason
+    assert "has a different period" in blocks.reason
 
 
 def test_exchanged_edges_are_noticed(parts):
@@ -154,7 +154,7 @@ def test_an_edge_into_another_cell_is_noticed(finite):
     first, *others = finite.net.network.edges
     moved = replace(first, cell=(first.cell[0] + 1, *first.cell[1:]))
     _, net, _ = conclude(with_edges(finite.net, [moved, *others]))
-    assert net.reason == "an edge of the net leads into another cell"
+    assert net.reason == "an edge of the net leads to a different cell"
 
 
 def test_missing_and_double_edges_are_noticed(parts):

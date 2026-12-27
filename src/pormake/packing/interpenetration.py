@@ -67,7 +67,7 @@ class Nets:
         if periodicity != 3 or not set(found) <= {0, 3}:
             advice = {
                 2: "Use stack_layers() to arrange them.",
-                3: "It holds layers or rods besides its net.",
+                3: "It contains layers or rods in addition to its net.",
             }.get(periodicity, "")
             raise ValueError(
                 "only frameworks that repeat in three directions can "
@@ -510,7 +510,7 @@ def explain_no_room(nets: Nets, copies: int, inverted: bool) -> str:
     if inverted:
         text += " if every second one is inverted"
     if most > 1:
-        text += f". The largest number with room is {most}"
+        text += f". The largest number that fits is {most}"
         if is_inverted:
             text += ", with the second one inverted (inverted=True)"
         elif inverted:

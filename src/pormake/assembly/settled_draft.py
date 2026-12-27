@@ -101,7 +101,8 @@ def settle_draft(task: Task, draft: Draft) -> Draft:
     if result.contact < min(draft.contact, CLASH_FRACTION):
         logger.debug(
             "The blocks of %s do not settle, because atoms would overlap: the "
-            "closest contact would be %.2f instead of %.2f.",
+            "closest contact would be %.2f instead of %.2f of the van der "
+            "Waals distance.",
             net.name,
             result.contact,
             draft.contact,
@@ -110,7 +111,7 @@ def settle_draft(task: Task, draft: Draft) -> Draft:
     if settled.strain > accepted * (1 + SAME_STRAIN):
         logger.debug(
             "The blocks of %s do not settle, because neighboring layers or "
-            "rods would be in each other's way.",
+            "rods would collide.",
             net.name,
         )
         return replace(draft, settled=settling.unsettled(*structure))

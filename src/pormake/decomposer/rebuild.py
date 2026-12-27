@@ -140,7 +140,7 @@ def fill_slots(
                 if (name := units[step.fragment][0].name) in chosen:
                     raise DecompositionError(
                         f"{name} is a part of a chain of linkers, which "
-                        "cannot be exchanged one by one"
+                        "cannot be replaced one by one"
                     )
             block, member = chains[number]
             slots.append(_with_joints(block, member, [0, 1]))

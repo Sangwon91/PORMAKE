@@ -140,8 +140,8 @@ def take_place(new: BuildingBlock, old: BuildingBlock) -> TakenPlace:
     best = [hand.best() for hand in hands if hand.orders]
     if not best:
         raise ValueError(
-            f"no orientation of {new.name} puts the bond counts at "
-            f"the matching points of {old.name}"
+            f"no orientation of {new.name} matches the bond counts at the "
+            f"connection points of {old.name}"
         )
     if len(best) == 2 and best[1][0] < best[0][0] - _HAND_GAIN:
         return best[1][1]

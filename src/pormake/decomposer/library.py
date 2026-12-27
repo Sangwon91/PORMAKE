@@ -75,12 +75,12 @@ class LibraryBlock:
     Attributes
     ----------
     name : str
-        The name of the bundled block that it equals, otherwise its formula
-        and a number.
+        Name of the bundled block that it equals; otherwise its formula and a
+        number.
     path : pathlib.Path or None
-        Its file, ``None`` for bundled blocks.
+        Path of its file; ``None`` for bundled blocks.
     sources : list of Source
-        All units that equal it.
+        All units that this block represents.
     """
 
     name: str
@@ -166,8 +166,8 @@ class Library:
             self.entries, n_damaged = read_index(path)
             if n_damaged:
                 logger.warning(
-                    "%d lines of %s are damaged and left out. The files that "
-                    "have no other line are read again when they are added.",
+                    "%d lines of %s are damaged and were skipped. Files "
+                    "without another entry are read again when they are added.",
                     n_damaged,
                     path,
                 )
@@ -180,8 +180,8 @@ class Library:
                 continue
             del self.entries[name]
             logger.warning(
-                "%s is left out until it is added again, because a file of its "
-                "blocks is gone.",
+                "%s is skipped until it is added again, because one of its "
+                "block files is missing.",
                 name,
             )
 
@@ -254,7 +254,7 @@ class Library:
             json.dumps(settings)
         except TypeError as error:
             raise TypeError(
-                f"only options that the index can hold are possible: {error}"
+                f"only options that the index can store are possible: {error}"
             ) from error
         new: dict[str, Entry] = {}
         version = package_version()
@@ -262,8 +262,8 @@ class Library:
         given = {path.as_posix() for path in paths}
         if outdated := given.intersection(self._outdated):
             logger.info(
-                "%d files are read again, because another version of PORMAKE "
-                "was used for them.",
+                "%d files will be read again, because they were processed "
+                "with a different version of PORMAKE.",
                 len(outdated),
             )
         with BoundedWorker(
@@ -395,18 +395,16 @@ class Library:
         lines = [
             f"{len(self.entries)} files: "
             + ", ".join(f"{n} {state}" for state, n in states.most_common()),
-            f"{rebuilt} of {len(done)} were built again with all atoms in place"
-            + (
-                f", for {open_ones} the time was too short" if open_ones else ""
-            ),
+            f"{rebuilt} of {len(done)} were rebuilt with all atoms in place"
+            + (f", {open_ones} reached the time limit" if open_ones else ""),
             "Nets: " + ", ".join(f"{n} {net}" for net, n in nets.most_common()),
             f"{len(self)} distinct blocks",
         ]
         if n_outdated := len(self._outdated):
             lines.insert(
                 1,
-                f"{n_outdated} files were read by another version of PORMAKE, "
-                "add them again to have one version for all",
+                f"{n_outdated} files were processed with a different version "
+                "of PORMAKE; add them again so all use the same version",
             )
         lines += [
             f"  {block.name}: {len(block.files)} files" for block in self.blocks

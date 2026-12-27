@@ -179,8 +179,8 @@ def _sort_by_name(
     for name in names:
         if name not in known:
             raise ValueError(
-                f"There is no block {name!r} in this framework, but "
-                f"{', '.join(sorted(known))}"
+                f"There is no block {name!r} in this framework; available "
+                f"blocks are {', '.join(sorted(known))}"
             )
     named: dict[str, list[list[int]]] = {name: [] for name in names}
     for unit in units:

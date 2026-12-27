@@ -119,7 +119,9 @@ def parse_symmetry(text: str) -> tuple[int | str, ...]:
     if len(steps) > _MAX_STEPS or not all(
         re.fullmatch(r"[0-9]{1,3}|P1", step) for step in steps
     ):
-        raise SelectionError(f"{text!r} are no steps down in symmetry.")
+        raise SelectionError(
+            f"{text!r} is not a valid list of steps down in symmetry."
+        )
     return tuple(step if step == P1 else int(step) for step in steps)
 
 

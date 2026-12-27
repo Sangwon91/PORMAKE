@@ -300,10 +300,10 @@ def _signs_of_defects(units: Sequence[Unit]) -> list[str]:
         whole = max(group, key=lambda unit: unit.n_connection_points)
         most = whole.n_connection_points
         found += [
-            f"{unit.name} has the atoms of {whole.name} except for hydrogen, but "
-            f"{unit.n_connection_points} connection points instead of {most}. If "
-            "linkers are missing there, the net is that of the crystal with its "
-            "gaps, not of the framework without defects."
+            f"{unit.name} has the atoms of {whole.name} except for hydrogen, "
+            f"but {unit.n_connection_points} connection points instead of "
+            f"{most}. If linkers are missing there, the net is that of the "
+            "crystal with its defects, not that of the framework without them."
             for unit in group
             if unit.n_connection_points < most
         ]
@@ -340,8 +340,8 @@ def _contacts_between_units(
         for (a, b), distance in sorted(found.items(), key=lambda x: x[1])[:4]
     )
     return [
-        "Some units are a little too far apart for a bond. The net is another "
-        f"one if these are bonds: {listed}."
+        "Some units are a little too far apart for a bond. The net is "
+        f"different if these are counted as bonds: {listed}."
     ]
 
 
@@ -447,7 +447,7 @@ class Decomposition:
             unit.name + (f" = {unit.known_as}" if unit.known_as else "")
             for unit in self.units
         )
-        raise KeyError(f"{name!r} is no unit of {self.name}: {names}")
+        raise KeyError(f"{name!r} is not a unit of {self.name}: {names}")
 
     def verify(self, seconds: float = 60.0) -> Proof:
         """Build the crystal again and compare every atom.
@@ -588,7 +588,7 @@ class Decomposition:
             if framework.has_rods:
                 lines.append(
                     "    Frameworks with rods are often named by their points "
-                    "of extension, see nets()."
+                    "of extension; see nets()."
                 )
         if self.n_frameworks > 1:
             lines.append(
@@ -605,7 +605,7 @@ class Decomposition:
                 lines += ["", title, *(f"  {text}" for text in texts)]
         lines += ["", "Proof"]
         if self.proof is None:
-            lines.append("  This result was not verified, call verify().")
+            lines.append("  This result was not verified; call verify().")
         else:
             lines += [f"  {line}" for line in str(self.proof).splitlines()]
         return "\n".join(lines)

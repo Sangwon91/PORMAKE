@@ -27,8 +27,9 @@ def _check_exchange(unit: Unit, block: Block) -> None:
         )
     if unit.n_connection_points == block.n_connection_points:
         raise ValueError(
-            f"{block.name} cannot replace {unit.name}: each point needs "
-            "the same number of bonds or one atom to take them all"
+            f"{block.name} cannot replace {unit.name}: each connection point "
+            "needs the same number of bonds, or a single atom that forms all "
+            "of them"
         )
     raise ValueError(
         f"{unit.name} has {unit.n_connection_points} connection points "
@@ -65,7 +66,7 @@ class BuildOptions(TypedDict, total=False):
 
 
 class Design:
-    """A crystal in which some building units are exchanged for others.
+    """A crystal in which some building units are replaced by other blocks.
 
     Parameters
     ----------
@@ -90,7 +91,7 @@ class Design:
         self.blocks = dict(blocks)
 
     def replace(self, blocks: Mapping[str, Block]) -> "Design":
-        """Exchange more units.
+        """Replace more units.
 
         Parameters
         ----------
@@ -100,15 +101,15 @@ class Design:
         Returns
         -------
         Design
-            A new object with all exchanges.
+            A new design with all replacements.
 
         Raises
         ------
         KeyError
-            If a name is no unit of the crystal.
+            If a name is not that of a unit of the crystal.
         ValueError
-            If a new block has another number of connection points, or repeats
-            in other directions than the unit.
+            If a new block has a different number of connection points than the
+            unit, or repeats in a different number of directions.
         """
         chosen = dict(self.blocks)
         for name, block in blocks.items():
@@ -125,43 +126,46 @@ class Design:
         n_built: int = 20,
         **options: Unpack[BuildOptions],
     ) -> list[BlockFit]:
-        """Find the blocks that suit the place of a unit, the best first.
+        """Rank blocks by how well they fit in place of a unit, best first.
 
-        Every block is compared with the unit: whether its bonds leave in the same
-        directions, how large it is, and which atoms are at its ends. The best ones are
-        then built in the crystal, together with everything else that this design
-        exchanges. That takes seconds for a crystal with some hundred atoms.
+        Every block is compared with the unit: the directions of its bonds, its
+        size, and the elements at its ends. The best ones are then built into
+        the crystal, together with all other replacements of this design. That
+        takes seconds for a crystal with a few hundred atoms.
 
         Parameters
         ----------
         name : str
             See :meth:`Decomposition.replace`.
         blocks : iterable of BuildingBlock or PeriodicBlock, optional
-            The candidates. Those with another number of connection points than the unit
-            are left out, as are those with incompatible bond counts or periods. By default,
-            these are all blocks of the database that the crystal was compared with, and
-            the bundled rods or sheets if the unit is one.
+            The candidates. Those that have a different number of connection
+            points than the unit are left out, as are those with incompatible
+            bond counts or periods. By default, these are all blocks of the
+            database that the crystal was compared with, and the bundled rods or
+            sheets if the unit is one.
         n_built : int, optional
             How many of them are built.
         **options
-            How they are built, see :meth:`build`.
+            Options for :meth:`build`.
 
         Returns
         -------
         list of BlockFit
-            Blocks whose ends are of the same elements as those of the unit come before
-            the others. Among them, those that were built come first: sound structures by
-            their strain, then those with doubts, then those whose atoms overlap. The
-            rest follows by the directions of the bonds, and where these are about the
-            same, by how close the size is to that of the unit. Blocks that cannot be
-            built are the last ones.
+            Blocks whose ends are of the same elements as those of the unit come
+            before the others. Within each of these two groups, blocks that were
+            built come first: sound structures by their strain, then those with
+            doubts, then those whose atoms overlap. Blocks that were not built
+            follow by the directions of their bonds and, where these are about
+            the same, by how close their size is to that of the unit. Blocks
+            that cannot be built come last.
 
         Raises
         ------
         KeyError
-            If the name is no unit of the crystal.
+            If the name is not that of a unit of the crystal.
         ValueError
-            If nothing can be built with one of the blocks at all.
+            If one of the blocks is invalid, so that nothing can be built with
+            it.
 
         Examples
         --------
@@ -182,7 +186,7 @@ class Design:
         n_built: int = 20,
         **options: Unpack[BuildOptions],
     ) -> Iterator[list[BlockFit]]:
-        """Do the same as :meth:`rank_blocks`, and tell what is known in between.
+        """Do the same as :meth:`rank_blocks`, with a ranking after each build.
 
         Parameters
         ----------
@@ -192,8 +196,8 @@ class Design:
         Yields
         ------
         list of BlockFit
-            All blocks, the best first: before the first one is built, and again after
-            each.
+            All blocks, the best first: once before the first one is built, and
+            again after each build.
         """
         units = self.decomposition.find(name)
         _check_net(options.get("net", "crystal"))
@@ -217,34 +221,36 @@ class Design:
         Parameters
         ----------
         net : {"crystal", "ideal"}, optional
-            Whether to change the crystal, or to build on the regular geometry of
-            the net that it is named after. A net without a known name is drawn from
-            its connections alone. In the crystal every unit that is not
-            exchanged keeps its shape and its turn, and moves only as far as the
-            new ones ask for. Without any exchange, the result is the crystal
-            without what was in its pores.
+            Whether to change the crystal (``"crystal"``) or to build on the
+            regular geometry of the net that it is named after (``"ideal"``). A
+            net without a known name is drawn from its connectivity alone. In
+            the crystal, every unit that is not replaced keeps its geometry and
+            orientation, and moves only as far as the new blocks require.
+            Without any replacement, the result is the crystal without the
+            contents of its pores.
         framework : int, optional
-            Which one to build if the crystal has several separate frameworks, in
-            the smallest cell that it has alone. By default, all are built where
-            they are in the crystal. How they lie in each other does not follow
-            from the parts, so on the regular net this is always one of them, the
-            first by default.
+            Index of the framework to build if the crystal has several separate
+            ones, in the smallest cell that this framework has alone. By
+            default, all are built at their positions in the crystal. How they
+            interpenetrate does not follow from the parts, so on the regular net
+            only one of them is built, by default the first.
 
         Returns
         -------
         Framework
             The new structure. It is not relaxed. With rods or sheets it has the
-            primitive cell, also if the file has a centered one. Layers repeat
-            along the first two vectors, chains along the last one. ``info["units"]``
-            has the name of the unit whose place it is for every slot, or a tuple
-            of names if there are several between two nodes, and ``None`` if there
-            is none. ``info["mirrored"]`` lists the slots with mirror images of a
-            unit or of the block that was chosen instead.
+            primitive cell, even if the file has a centered one. Layers repeat
+            along the first two vectors, chains along the last one.
+            ``info["units"]`` gives, for every slot, the name of the unit that
+            was there in the crystal: a tuple of names if several linkers join
+            the same two nodes, and ``None`` if there is no linker.
+            ``info["mirrored"]`` lists the slots that hold a mirror image of a
+            unit or of its replacement.
 
         Raises
         ------
         DecompositionError
-            If the blocks cannot be joined, with the reason.
+            If the blocks cannot be joined. The message gives the reason.
         """
         _check_net(net)
         frameworks = self.decomposition.frameworks

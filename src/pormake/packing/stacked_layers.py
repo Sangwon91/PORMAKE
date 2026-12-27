@@ -137,8 +137,8 @@ def find_layer(framework: Framework) -> Layer:
     periodicity = max((piece.periodicity for piece in pieces), default=0)
     if periodicity != 2 or any(piece.periodicity == 1 for piece in pieces):
         advice = {
-            3: "Use interpenetrate() to put copies of it into each other.",
-            2: "It holds rods besides its layers.",
+            3: "Use interpenetrate() to make interpenetrating copies of it.",
+            2: "It contains rods in addition to its layers.",
         }.get(periodicity, "")
         raise ValueError(
             "only frameworks that repeat in two directions have layers to stack, "
@@ -523,10 +523,10 @@ def pore_offset(
     """Return the offset that puts a node above the middle of a pore."""
     if not len(layer.nodes):
         raise ValueError(
-            "nobody can tell where the nodes of this framework are, because its "
-            "atoms were not placed by a builder or were changed too much since. "
-            "Pass the offsets of the layers instead of a name, for example "
-            "[(1/3, 2/3), (-1/3, -2/3)] for hexagonal layers"
+            "it is not known where the nodes of this framework are, because "
+            "its atoms were not placed by a builder or were changed too much "
+            "since. Pass the offsets of the layers instead of a name, for "
+            "example [(1/3, 2/3), (-1/3, -2/3)] for hexagonal layers"
         )
     inverse = np.linalg.pinv(layer.plane)
     offsets = [
@@ -571,7 +571,7 @@ def explain_overlap(
 ) -> str:
     """Say that layers overlap and what would give them room."""
     text = (
-        "The layers overlap: atoms of different ones come as close as "
+        "The layers overlap: atoms in different layers come as close as "
         f"{100 * room:.0f}% of their van der Waals distance, and less than "
         f"{100 * CLASH_FRACTION:.0f}% is too close."
     )

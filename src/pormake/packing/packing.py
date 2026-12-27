@@ -74,14 +74,14 @@ from .surroundings import centered
 
 
 class MostCopies(NamedTuple):
-    """How many copies of a framework have room in each other, and which.
+    """How many interpenetrating copies of a framework fit, and which.
 
     Attributes
     ----------
     copies : int
-        The largest number, the given framework included.
+        The largest number of copies that fit, including the given framework.
     inverted : bool
-        Whether there is room only if every second copy is inverted.
+        Whether they fit only if every second copy is inverted.
     room : float
         The smallest distance between atoms of different copies, divided by the sum
         of their van der Waals radii, at the best position; infinite for one copy.
@@ -311,9 +311,10 @@ def interpenetrate(
         room = nets.room(shifts, inverted)
         if room < CLASH_FRACTION:
             logger.warning(
-                "The copies overlap: atoms of different ones come as close as "
-                "%.0f%% of their van der Waals distance, and less than %.0f%% "
-                "is too close. Without shift, the best position is searched for.",
+                "The copies overlap: atoms of different copies come as close "
+                "as %.0f%% of their van der Waals distance, and less than "
+                "%.0f%% is too close. Omit shift to search for the best "
+                "position.",
                 100 * room,
                 100 * CLASH_FRACTION,
             )

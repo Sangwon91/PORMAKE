@@ -56,10 +56,9 @@ def blocks_by_slot(
     ]
     if undefined and missing:
         raise ValueError(
-            f"{topology.name} has no edges of type {missing}, for which "
-            f"edge_bbs holds linkers, but edges of type "
-            f"{sorted(undefined)}, for which it holds none. Use None as "
-            "the value to leave edges empty."
+            f"edge_bbs gives linkers for edges of type {missing}, which "
+            f"{topology.name} does not have, but none for its edges of type "
+            f"{sorted(undefined)}. Use None as the value to leave edges empty."
         )
     for pair in undefined:
         logger.info("No edge building block for type %s in edge_bbs.", pair)
@@ -94,7 +93,7 @@ def _normalize_edge_types(
         t = _read_edge_type(key)
         if normalized.get(t, bb) is not bb:
             raise ValueError(
-                f"edge_bbs holds different linkers for both orders of {t}"
+                f"edge_bbs gives different linkers for the two orders of {t}"
             )
         normalized[t] = bb
     return normalized

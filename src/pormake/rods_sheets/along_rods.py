@@ -315,8 +315,8 @@ class AlongBlocks(Arranger):
             raise PeriodicBuildError(
                 f"{block.name} on slot {group.slot} of {self.name} has "
                 f"{block.n_connection_points} connection points for "
-                f"{len(group.ends)} neighbors, and it does not follow from the "
-                "net how many belong to each"
+                f"{len(group.ends)} neighbors, and the net does not determine "
+                "how many belong to each"
             )
         for end in group.ends:
             bonds.setdefault(end, *known)
@@ -329,8 +329,9 @@ class AlongBlocks(Arranger):
         if rest or not copies:
             raise PeriodicBuildError(
                 f"{block.name} on slot {group.slot} of {self.name} has {size} "
-                f"connection points, but its neighbors offer {sum(wanted)} per "
-                f"period, {wanted} on its edges; this has to be a multiple"
+                f"connection points, but its neighbors offer {sum(wanted)} "
+                f"per period, {wanted} on its edges; the total must be a "
+                f"multiple of {size}"
             )
         shares = [[n // copies for n in wanted] for _ in range(copies)]
         # What is left goes to one copy after the other.

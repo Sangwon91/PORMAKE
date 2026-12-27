@@ -138,7 +138,7 @@ def test_changed_files_and_options_are_read_again(cifs, tmp_path):
     library.add([source], verify=False)
     assert {block.name for block in library.blocks} == {"N16", "E34"}
     assert len(library["N16"].sources) == 1
-    with pytest.raises(TypeError, match="index can hold"):
+    with pytest.raises(TypeError, match="index can store"):
         library.add([source], database=pm.Database())
 
 
@@ -195,7 +195,7 @@ def test_blocks_are_kept_if_the_time_ends_during_the_check(
     assert entry["status"] == "done"
     assert entry["reproduced"] is None
     assert len(library) == 2
-    assert "for 1 the time was too short" in library.summary()
+    assert "1 reached the time limit" in library.summary()
     assert not library.add(cifs / "a.cif", seconds=5)
     assert library.add(cifs / "a.cif", seconds=6)
 
@@ -215,7 +215,7 @@ def test_files_read_by_another_version_are_read_again(
     Library(tmp_path).add([cifs / "a.cif", cifs / "d.cif"], verify=False)
     monkeypatch.setattr(library_module, "package_version", lambda: "99.0")
     library = Library(tmp_path)
-    assert "2 files were read by another version of PORMAKE" in (
+    assert "2 files were processed with a different version of PORMAKE" in (
         library.summary()
     )
 
@@ -225,8 +225,8 @@ def test_files_read_by_another_version_are_read_again(
 
     assert len(new) == 4
     assert {entry["version"] for entry in new.values()} == {"99.0"}
-    assert "2 files are read again" in caplog.text
-    assert "another version" not in library.summary()
+    assert "2 files will be read again" in caplog.text
+    assert "different version" not in library.summary()
     assert library.add(cifs, verify=False) == {}
 
 

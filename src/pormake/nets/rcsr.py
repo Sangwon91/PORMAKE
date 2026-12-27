@@ -363,8 +363,8 @@ class RcsrClient:
                 and self._has_good_copy(data_file)
             ):
                 failures.append(
-                    f"  {url}: not used, as it may be older than the copy at "
-                    "hand, which is kept"
+                    f"  {url}: not used, as it may be older than the local "
+                    "copy, which is kept"
                 )
                 continue
             try:
@@ -387,7 +387,8 @@ class RcsrClient:
                 logger.warning(
                     "%s came over plain, insecure HTTP from %s, because the "
                     "main server did not deliver it. "
-                    "Database.update_topologies() replaces it once that works.",
+                    "Database.update_topologies() will replace it once the "
+                    "main server works again.",
                     data_file.name,
                     url,
                 )
@@ -543,9 +544,9 @@ def _read_given(
             nets = _read_nets(content, data_file)
         except ValueError as error:
             raise NetFormatError(
-                f"cannot use {name} as RCSR "
-                f"data: {error}. It must be 3dall.txt, 2dall.txt or 1dall.txt "
-                f"as {BASE_URLS[0]} has them."
+                f"cannot use {name} as RCSR data: {error}. It must be "
+                "3dall.txt, 2dall.txt or 1dall.txt as provided at "
+                f"{BASE_URLS[0]}."
             ) from error
         if data_file.name in given:
             raise ValueError(f"{data_file.name} of RCSR was given twice")

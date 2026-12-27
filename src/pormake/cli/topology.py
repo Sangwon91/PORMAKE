@@ -87,7 +87,7 @@ def _print_periodic_blocks(topology: "Topology", n_shown: int) -> None:
     from ..web.nets import node_coordination
 
     kind = "rod" if topology.periodicity == 2 else "sheet"
-    print(f"\nBundled {kind}s, for all nodes instead of building blocks")
+    print(f"\nBundled {kind}s, for all nodes instead of finite building blocks")
     print("-" * 79)
     for t, cn in node_coordination(topology).items():
         # Those that share their connection points equally come first.
@@ -107,7 +107,11 @@ def _print_periodic_blocks(topology: "Topology", n_shown: int) -> None:
         for entry in fitting[:n_shown]:
             n = entry.n_connection_points
             periods = " x ".join(f"{period:.2f}" for period in entry.periods)
-            share = "" if n % cn == 0 else ", an unequal share per edge"
+            share = (
+                ""
+                if n % cn == 0
+                else ", unequal numbers of connection points per edge"
+            )
             if entry.hydrogen_note:
                 share += f"; {entry.hydrogen_note}"
             if good := [

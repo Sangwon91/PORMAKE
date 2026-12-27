@@ -283,7 +283,7 @@ def test_too_many_combinations_are_refused(client):
         ({"edges": {"0-0": ["E1"]}}, "no edge type 0-0"),
         ({"edges": {"0-1": ["E1", "NOPE"]}}, "no building block called 'NOPE'"),
         ({"edges": {"0-1": ["mine.xyz"]}}, "was not sent"),
-        ({"follows": {"edges": {"0-1": 7}}}, "can only follow a type of nodes"),
+        ({"follows": {"edges": {"0-1": 7}}}, "can only follow a node type"),
     ],
 )
 def test_impossible_batches_are_explained(client, change, expected):

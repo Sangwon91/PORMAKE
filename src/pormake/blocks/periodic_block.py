@@ -521,7 +521,7 @@ class PeriodicBlock:
         """Explain why a rod or sheet lacks what a finite block has."""
         if not name.startswith("_") and hasattr(BuildingBlock, name):
             raise AttributeError(
-                f"{self.name} repeats in space and has no '{name}'; only "
+                f"{self.name} is a periodic block and has no '{name}'; only "
                 "PeriodicBuilder can build with rods and sheets"
             )
         raise AttributeError(

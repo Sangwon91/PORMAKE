@@ -434,8 +434,8 @@ def test_caps_without_room_are_reported(crystal, messages):
 @pytest.mark.parametrize(
     ("slots", "options", "expected"),
     [
-        (0, {"cap": None, "metal_cap": "H"}, "metal_cap needs a cap"),
-        (999, {}, "has the slots 0 to 95, but no 999"),
+        (0, {"cap": None, "metal_cap": "H"}, "metal_cap also needs cap"),
+        (999, {}, "has slots 0 to 95, not 999"),
         (1.5, {}, "Slots must be whole numbers, not [1.5]"),
         (range(24), {}, "This would remove every node of"),
     ],

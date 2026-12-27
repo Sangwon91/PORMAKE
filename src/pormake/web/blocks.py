@@ -230,7 +230,7 @@ def read_lattice(text: str) -> NDArray[np.float64] | None:
     except Exception:  # noqa: BLE001 - ASE raises any, whatever is in the file
         raise ValueError("the lattice does not consist of 9 numbers") from None
     if not np.isfinite(lattice).all():
-        raise ValueError("a number of the lattice is not finite")
+        raise ValueError("a lattice value is not finite")
     pbc = np.broadcast_to(entries.get("pbc", True), 3).tolist()
     if pbc == [False, False, False]:
         return None
@@ -245,7 +245,7 @@ def _find_problem_in_file(atoms: ase.Atoms, n_declared: int) -> str:
     """Return what is wrong with the atoms of a file, or an empty string."""
     n_atoms = len(atoms)
     if n_atoms != n_declared:
-        return f"it announces {n_declared} atoms but lists {n_atoms}."
+        return f"it declares {n_declared} atoms but lists {n_atoms}."
     if not np.isfinite(atoms.positions).all():
         return "a coordinate is not a finite number."
     if not len(atoms.info["cpi"]):

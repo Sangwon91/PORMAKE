@@ -45,7 +45,7 @@ class SetAside:
     label : str
         Name of the atom in the file.
     symbol : str
-        Its element, empty if it is unknown.
+        Element symbol; empty if unknown.
     count : int
         Number of positions in the unit cell.
     reason : str
@@ -242,16 +242,16 @@ def _from_atoms(atoms: ase.Atoms, bonds: Bonds, name: str | None) -> Crystal:
     """Return a periodic structure as a crystal."""
     match bonds:
         case "file":
-            raise DecompositionError("ase.Atoms have no bonds to be taken over")
+            raise DecompositionError("ase.Atoms does not store bonds")
         case "auto" | "distances":
             pass
     if not atoms.pbc.all() or abs(atoms.cell.volume) < 1.0:
         raise DecompositionError(
             "the structure does not repeat in all three directions, so it is "
-            "no crystal"
+            "not a crystal"
         )
     if (atoms.numbers == 0).any():
-        raise DecompositionError("the structure contains atoms of no element")
+        raise DecompositionError("the structure contains atoms with no element")
     labels = [f"{symbol}{k}" for k, symbol in enumerate(atoms.symbols)]
     arrangement = _arrange(
         atoms.numbers,
@@ -398,10 +398,8 @@ def _from_cif(
         more = f" and {len(partial) - 8} more" if len(partial) > 8 else ""
         crystal.notes.append(
             "These atoms are missing in some unit cells of the crystal and "
-            "were counted as present, their occupancies are in brackets: "
-            + ", ".join(partial[:8])
-            + more
-            + "."
+            "were treated as always present; their occupancies are in "
+            "parentheses: " + ", ".join(partial[:8]) + more + "."
         )
     return crystal
 
@@ -481,8 +479,9 @@ def _apply(
         sources += united
         if moved > _SAME_COPY:
             warnings.append(
-                f"{site.label} is {moved:.2f} Å away from its own copy. They "
-                "were taken as one atom on the symmetry element between them."
+                f"{site.label} is {moved:.2f} Å away from its symmetry image. "
+                "The two were merged into one atom on the symmetry element "
+                "between them."
             )
         orders = {len(copies), len(rotations) // len(copies)}
         if site.multiplicity and site.multiplicity not in orders:

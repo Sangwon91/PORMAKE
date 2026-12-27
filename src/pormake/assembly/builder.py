@@ -550,8 +550,8 @@ class Builder:
             logger.warning("%s", doubt)
         logger.info(
             "Built %s with %d atoms per cell. RMSD of the nodes: at most "
-            "%.3f, %.3f on average. Misfit of the net: %.3f. Longest joint: "
-            "%.2f angstrom.",
+            "%.3f, %.3f on average. Misfit of the net: %.3f. Longest bond "
+            "between blocks: %.2f angstrom.",
             task.topology.name,
             len(framework.atoms),
             info["max_rmsd"],

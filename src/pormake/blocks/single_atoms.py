@@ -126,7 +126,7 @@ def single_atom(
         raise ValueError(f"unknown element: {symbol!r}")
     if arm is None:
         if symbol not in ELEMENTS:
-            raise ValueError(f"the radius of {symbol} is not known, give arm")
+            raise ValueError(f"the radius of {symbol} is not known; pass arm")
         arm = usual_arm(symbol, geometry)
     if not arm > 0:
         raise ValueError(f"arm must be positive: {arm}")

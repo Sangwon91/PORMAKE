@@ -121,7 +121,7 @@ def test_guests_and_ions_are_named(mof5):
     }
     # The framework is neutral, so the charge of the cation is left over.
     (warning,) = (w for w in parts.warnings if "do not balance" in w)
-    assert "a charge of +1 is left in the unit cell. Anions" in warning
+    assert "a net charge of +1 remains in the unit cell. Anions" in warning
     assert {unit.known_as for unit in parts.units} == {"N16", "E14"}
 
 

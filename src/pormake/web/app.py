@@ -339,7 +339,7 @@ class Application:
         if allowed:
             raise RequestError(
                 HTTPStatus.METHOD_NOT_ALLOWED,
-                f"This address only answers {' and '.join(sorted(allowed))}.",
+                f"This address only accepts {' and '.join(sorted(allowed))}.",
             )
         raise RequestError(HTTPStatus.NOT_FOUND, "There is nothing here.")
 
@@ -376,8 +376,8 @@ class Application:
         if not environ.get("HTTP_X_PORMAKE"):
             raise RequestError(
                 HTTPStatus.FORBIDDEN,
-                "Only the page may ask here. A program has to send the header "
-                "'X-Pormake: 1'.",
+                "Only the web page may send requests here. A program has to "
+                "send the header 'X-Pormake: 1'.",
             )
 
     def _is_own_host(self, host: str) -> bool:
@@ -444,7 +444,8 @@ class Application:
         except BusyError:
             raise RequestError(
                 HTTPStatus.SERVICE_UNAVAILABLE,
-                "Nets are being tried for others. Try again when that is done.",
+                "Another net search is already running. Try again when that "
+                "is done.",
             ) from None
         return stream(
             events,
@@ -466,8 +467,8 @@ class Application:
             self._kept.clear()
         except RcsrOfflineError:
             raise SelectionError(
-                "PORMAKE was told to stay offline, so it cannot update the "
-                "nets of RCSR. Start it without --offline and without "
+                "PORMAKE is running in offline mode, so it cannot update the "
+                "RCSR nets. Start it without --offline and without "
                 "PORMAKE_OFFLINE for that."
             ) from None
         except RcsrDownloadError as error:
@@ -475,8 +476,8 @@ class Application:
             logger.warning("%s", error)
             raise RequestError(
                 HTTPStatus.SERVICE_UNAVAILABLE,
-                "The nets of RCSR could not be downloaded, so those that were "
-                "there stay. Check the network connection. The terminal "
+                "The nets of RCSR could not be downloaded, so the existing "
+                "nets were kept. Check the network connection. The terminal "
                 "PORMAKE runs in shows the reason.",
             ) from None
         finally:
@@ -760,8 +761,8 @@ class Application:
         if batch is None:
             raise RequestError(
                 HTTPStatus.NOT_FOUND,
-                "These structures are gone. PORMAKE keeps the last ones until "
-                "it is stopped. Build them again.",
+                "These structures are no longer available. PORMAKE keeps the "
+                "most recent ones until it is stopped. Build them again.",
             )
         return batch
 
