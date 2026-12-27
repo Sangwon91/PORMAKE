@@ -211,6 +211,15 @@ uniform vec3 uBoxColor[3];
 uniform vec3 uRoomBack, uRoomFront, uRoomTop, uGround;
 uniform vec3 uBackdropLow, uBackdropHigh, uGlow;
 
+// Only the shadows end at the sphere. The table itself still extends
+// beneath the entire scene, even when two views share it.
+uniform bool uLocal;
+uniform vec3 uCenter;
+uniform float uRadius, uTableRadius;
+float shadowWeight(vec3 p) {
+  return uLocal ? 1.0 - smoothstep(0.8 * uRadius, uRadius, distance(p, uCenter)) : 1.0;
+}
+
 // A soft box is brighter in the middle, and its corners are round.
 float boxShape(vec2 at) {
   vec2 q = at * at;

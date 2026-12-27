@@ -231,7 +231,6 @@ uniform float uTableRoughness, uTableIndex;
 uniform bool uHasTable, uIsTransparent;
 uniform vec4 uTable;
 uniform vec3 uTablePlace;
-uniform float uRadius;
 uniform float uAperture, uFocus;
 uniform float uBoxChance[3];
 
@@ -338,13 +337,14 @@ Seen follow(vec3 o, vec3 d, vec2 place) {
   vec3 tint = vec3(1.0); // of the glass, for each angstrom
   int bounces = 0;
   bool isFirst = true;
+  bool isOpen = false;
   float path = 0.0;
   for (int event = 0; event < EVENTS; event += 1) {
     Hit hit;
-    bool isMet = trace(o, d, own, isInside, hit);
+    bool isMet = !isOpen && trace(o, d, own, isInside, hit);
     float slope = dot(uTable.xyz, d);
     float down = uHasTable && depth == 0 && slope < -1e-5 && own != -2 ? (uTable.w - dot(uTable.xyz, o)) / slope : -1.0;
-    bool isTable = down > 0.0 && (!isMet || down < hit.t);
+    bool isTable = !isOpen && down > 0.0 && (!isMet || down < hit.t);
     vec3 v = -d;
     vec3 w = uStudio * d;
     if (!isMet && !isTable) {
@@ -379,7 +379,7 @@ Seen follow(vec3 o, vec3 d, vec2 place) {
     }
     vec3 p = o + hit.t * d;
     if (isFirst && isTable) {
-      float fade = smoothstep(5.0 * uRadius, 14.0 * uRadius, length(p - uTablePlace));
+      float fade = smoothstep(5.0 * uTableRadius, 14.0 * uTableRadius, length(p - uTablePlace));
       seen.light += backdrop(w, place) * weight * fade;
       weight *= 1.0 - fade;
       if (fade >= 1.0) return seen;
@@ -448,6 +448,10 @@ Seen follow(vec3 o, vec3 d, vec2 place) {
     // How much light comes back in total: what is left without it is smooth.
     if (isFirst) seen.color *= mix(s.kind == METAL ? y.share : y.share + (1.0 - y.share) * s.color, vec3(1.0), y.coat);
     isFirst = false;
+    // At the rim, a growing share of rays see the unobstructed studio.
+    // Use the same choice for both ways of finding a lamp.
+    float coverage = shadowWeight(p);
+    isOpen = coverage < 1.0 && next2().x >= coverage;
     if (bounces < 7) {
       // Light straight from one of the boxes.
       vec3 toBox = sampleBoxes(next2());
@@ -459,7 +463,7 @@ Seen follow(vec3 o, vec3 d, vec2 place) {
         vec3 light = weight * share * (studioLight(toBox) - room(toBox)) * found / (found * found + own_ * own_);
         if (largest(light) > 1e-4) {
           if (bounces > 0) light *= min(1.0, 12.0 / max(brightness(light), 1e-4));
-          seen.light += light * passing(o, l, hit.id);
+          seen.light += light * (isOpen ? vec3(1.0) : passing(o, l, hit.id));
         }
       }
     }

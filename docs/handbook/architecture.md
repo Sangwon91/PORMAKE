@@ -389,6 +389,7 @@ checks both, and that no script depends on itself.
 | Question | Files |
 | --- | --- |
 | What is drawn? | `cif.js`, `pieces.js` (which building blocks of an endless structure), `faces.js` (which of them are on a face of the cell), `hydrogen.js` (hydrogen bonds, which no file lists), `scene.js` (spheres, cylinders and their materials), `polyhedra.js`, `elements.js` |
+| When is a frame drawn? | `frames.js` starts and stops the frames, chooses how many pixels to draw and blends in the traced picture |
 | How does it look in motion? | `raster.js` with `glsl-raster.js`: visible surfaces, shadows, occlusion, light, smooth edges, depth of field |
 | How does it look at rest? | `path.js` with `glsl-path.js`: path tracing and its denoiser; `bvh.js` finds what a ray meets |
 | What do both share? | `glsl-common.js` (shapes, materials, camera), `studio.js` (lamps, table, backdrop), `albedo.js`, `finish.js` with `glsl-finish.js` (glare and film), `gl.js` (programs and textures), `math.js` |
@@ -400,7 +401,7 @@ checks both, and that no script depends on itself.
 
 Six rules hold it together:
 
-- **Nothing is drawn when nothing changes.** `Viewer.#go` starts the frames, and they end
+- **Nothing is drawn when nothing changes.** `Frames.go` starts the frames, and they end
   when the picture is finished.
 - **The computer stays usable.** The view measures how long its work takes and does less at
   once if needed: fewer pixels in motion, smaller steps at rest. Long calculations on the
@@ -488,6 +489,23 @@ pan-y` for `.view-canvas`.
 
 Two views on top of each other, of which one shows only a part of the model, have two tables,
 and so two shadows. `part.shareTable(whole)` puts the table of the first where the second has it.
+
+When one crystal in a row fills the picture, `light` can give it the full detail of the
+shadows. Give the sphere in the same coordinates as the target of `look`, with a positive
+radius in ångström. Both calls can go in `onFrame`. Repeating the same values draws nothing.
+
+```js
+const center = [36, 0, 0];
+viewer.look({ target: center, distance: 80 });
+viewer.light({ center, radius: 24 });
+```
+
+Leave room for the shadow on the table. Shadows fade over the outer fifth of the radius
+and disappear at its edge, both in motion and when rays take over. The lamps move their
+maps by whole pixels so that a shadow stays on the same atoms as the center moves.
+The camera still takes the whole scene into account for clipping, zoom and `fit`. Picking
+works everywhere. Each view chooses its own sphere, even with a shared table. Moving
+parts keeps it. `viewer.light(null)` or showing a new scene lights the whole scene again.
 
 `move` is made for thousands of changes in every frame. Parts that turn and shift as a whole take
 half as long as their spheres and cylinders one by one.
