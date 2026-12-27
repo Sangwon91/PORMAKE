@@ -56,6 +56,9 @@ def describe_carbon_on_metals(
     )
 
 
+_CARBON_DONOR = {("C", "N"), ("C", "O"), ("C", "S")}
+
+
 def _chelate_on_carbon(
     symbols: Sequence[str],
     neighbors: dict[int, list[int]],
@@ -65,11 +68,17 @@ def _chelate_on_carbon(
     donors: defaultdict[int, list[int]] = defaultdict(list)
     for i, j in pairs:
         for c, d in ((i, j), (j, i)):
-            if symbols[c] == "C" and symbols[d] in ("N", "O", "S"):
+            if (symbols[c], symbols[d]) in _CARBON_DONOR:
                 donors[c].append(d)
     for carbon, ends in donors.items():
+        if len(set(ends)) != 2:
+            continue
         others = [i for i in neighbors[carbon] if i not in ends]
-        if len(ends) == 2 and [symbols[i] for i in others] == ["O", "O"]:
+        if len(others) == 2 and all(
+            symbols[o] == "O"
+            and any(needs_donor(symbols[j]) for j in neighbors[o])
+            for o in others
+        ):
             return (
                 "A chelating group binds to carboxylate carbon atoms. "
                 "Use a node with exposed metal atoms, or a linker that "

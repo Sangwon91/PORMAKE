@@ -3,7 +3,7 @@
 A connection point usually stands for one bond. With
 :attr:`~pormake.blocks.building_block.BuildingBlock.holders` it stands for all bonds to
 one neighbor, as where a catecholate holds a metal atom with two oxygen atoms. Then it
-lies in the middle of these bonds, and two such points still meet at one place.
+lies at the mean of the cuts on these bonds.
 
 If one side has one atom, that atom is bonded to all atoms of the other side. If both have
 several, each entry has one partner. An atom can occur more than once, but a pair
