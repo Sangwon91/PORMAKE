@@ -1,7 +1,9 @@
 """What the tests in a browser say when the browser says nothing."""
 
 import contextlib
+import json
 import urllib.request
+from pathlib import Path
 from types import SimpleNamespace
 
 from . import browser
@@ -42,3 +44,27 @@ def test_browser_that_opened_the_page_tells_how_far_it_came(
     [reason] = set(results.values())
     assert "is open" in reason
     assert "the last ones for /checks.js" in reason
+
+
+def test_check_that_failed_tells_which_files_are_lost(monkeypatch, tmp_path):
+    def visit(url):
+        events = [
+            '{"constants":{"netError":{"ERR_FAILED":-2,"ERR_ABORTED":-3}},',
+            '"events": [',
+            f'{{"params":{{"url":"{url}app.js"}},"source":{{"id":7}}}},',
+            '{"params":{"net_error":-2},"source":{"id":7}},',
+            '{"params":{"net_error":-2},"source":{"id":7}},',
+            '{"params":{"net_error":-3},"source":{"id":8}},',
+        ]
+        log = Path(tmp_path, browser.NETWORK_LOG)
+        log.write_text("\n".join(events), "utf-8")
+        for name, result in [(first, "no app"), (second, "ok")]:
+            body = json.dumps([name, result]).encode()
+            urllib.request.urlopen(f"{url}results", data=body).close()
+        urls.append(url)
+
+    urls = []
+    first, second, *_ = browser.CheckedPage("page_checks.js").names
+    _, results = run_with(monkeypatch, tmp_path, None, visit)
+    assert results[first] == f"no app\n{urls[0]}app.js: ERR_FAILED"
+    assert results[second] == "ok"

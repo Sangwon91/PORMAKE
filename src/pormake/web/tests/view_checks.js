@@ -406,7 +406,8 @@ const CHECKS = {
     let nFrames = 0;
     viewer.onFrame = () => { nFrames += 1; };
     wheel();
-    await sleep(100);
+    // Slow computers need more than 0.1 s for the next frame.
+    for (const end = performance.now() + PATIENCE; !nFrames && performance.now() < end;) await sleep(20);
     equal(nFrames > 0, true, "frames come after the page was asked, so it can place the model there");
     Object.assign(viewer, { onZoom: null, onFrame: null });
     viewer.look({ turn: turnAbout([0, 1, 0], 1), target: [9, 0, 0] });
