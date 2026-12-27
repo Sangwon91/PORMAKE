@@ -83,10 +83,12 @@ class CheckedPage:
         )
         self.page = page
         self.results = queue.Queue()
+        self.asked = []
 
     def __call__(self, environ, start_response):
         """Answer a request."""
         path = environ["PATH_INFO"]
+        self.asked.append(path)
         if path == "/results":
             size = int(environ["CONTENT_LENGTH"])
             self.results.put(json.loads(environ["wsgi.input"].read(size)))
@@ -115,9 +117,10 @@ class CheckedPage:
         """Run all checks in one browser; return the result of each.
 
         A check gives up what it waits for by itself. If no result comes even
-        so, the run ends.
+        so, the run ends, and the checks that are left say what the browser did.
         """
         self.app = Application()
+        self.asked.clear()
         results = {}
         with server.make_server("127.0.0.1", 0) as httpd:
             httpd.set_app(self)
@@ -125,21 +128,41 @@ class CheckedPage:
             thread.start()
             url = f"http://127.0.0.1:{httpd.server_port}{address}"
             try:
-                with _open(url, folder, flags):
-                    while len(results) < len(self.names):
-                        name, result = self.results.get(timeout=2 * PATIENCE)
-                        results[name] = result
-            except queue.Empty:
-                pass  # the checks without a result fail
+                with _open(url, folder, flags) as browser:
+                    try:
+                        while len(results) < len(self.names):
+                            name, result = self.results.get(
+                                timeout=2 * PATIENCE
+                            )
+                            results[name] = result
+                    except queue.Empty:
+                        silence = self._describe_silence(browser)
+                        results |= {
+                            name: silence
+                            for name in self.names
+                            if name not in results
+                        }
             finally:
                 httpd.shutdown()
                 thread.join()
         return results
 
+    def _describe_silence(self, browser):
+        """Say what a browser did that sends no more results."""
+        code = None if browser is None else browser.poll()
+        state = "is open" if code is None else f"has ended with code {code}"
+        last = ", ".join(self.asked[-5:]) or "nothing"
+        return (
+            f"no result: the browser {state}. It sent {len(self.asked)} "
+            f"requests, the last ones for {last}"
+        )
+
 
 @contextlib.contextmanager
 def _open(url, folder, flags):
     """Show a page in the browser, without a window, as long as it is needed.
+
+    Yields the process, or ``None`` if another one started it.
 
     ``flags`` are those of Chrome. The other browsers draw with the graphics
     processor if there is one.
@@ -147,7 +170,7 @@ def _open(url, folder, flags):
     name = Path(BROWSER).name.lower()
     if name == "pw_run.sh":
         with _open_webkit(url, folder):
-            yield
+            yield None
         return
     if "firefox" in name:
         settings = [f'user_pref("{key}", {value});' for key, value in QUIET]
@@ -163,7 +186,7 @@ def _open(url, folder, flags):
         stderr=subprocess.DEVNULL,
     )
     try:
-        yield
+        yield browser
     finally:
         browser.kill()
         browser.wait()
