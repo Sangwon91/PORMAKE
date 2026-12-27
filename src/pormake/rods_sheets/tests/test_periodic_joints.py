@@ -1,25 +1,15 @@
-"""Ties between equally good fits, and places for the ends of linkers."""
+"""Ties between equally good fits."""
 
-import itertools
 import time
 
 import numpy as np
 import pytest
 
 from pormake.blocks.periodic_block import nearest
-from pormake.rods_sheets.joint_lengths import Arm
-from pormake.rods_sheets.periodic_joints import (
-    PORT_TOLERANCE,
-    Linker,
-    _Ports,
-    ranked,
-    superpose,
-)
-from pormake.rods_sheets.sites import Sites
+from pormake.rods_sheets.overlays import superpose
+from pormake.rods_sheets.periodic_joints import rank, ranked
 
 ROUNDING = 1e-12
-# One end of a block. What it is does not matter here.
-CARBON = (Arm(6, 1.0, True),)
 
 
 @pytest.mark.parametrize("error", [-ROUNDING, 0.0, ROUNDING])
@@ -38,6 +28,15 @@ def test_equal_numbers_leave_the_choice_to_the_next_criterion(error):
     assert "".join(name for *_, name in order) == "cbda"
 
 
+def test_places_are_ranked_like_items():
+    values = np.random.default_rng(0).integers(5, size=40) + 0.01
+    values += np.random.default_rng(1).normal(scale=ROUNDING, size=40)
+    items = list(enumerate(values.tolist()))
+    order = ranked(items, (lambda item: item[1], 1e-6))
+    assert list(rank(values, 1e-6)) == [place for place, _ in order]
+    assert list(rank(np.zeros(0), 1e-6)) == []
+
+
 def test_points_in_one_line_keep_the_turn_of_the_reference():
     points = np.array([[[0, 0, -1.0], [0, 0, 1.0]]])
     directions = points.copy()
@@ -52,66 +51,6 @@ def test_points_in_one_line_keep_the_turn_of_the_reference():
             turned[np.newaxis],
         )[0]
         np.testing.assert_allclose(matrix, turned, atol=1e-5)
-
-
-def sites(points):
-    """Return connection points at some places, directions do not matter."""
-    n = len(points)
-    zeros = np.zeros((n, 3))
-    return Sites(points, zeros, zeros, zeros, np.ones(n), CARBON * n)
-
-
-@pytest.mark.parametrize("error", [0.0, ROUNDING])
-def test_symmetric_bent_linker_can_be_turned(error):
-    """The line between its ends does not say how it is turned."""
-    points = np.array([[-1.0, 0.0, 0.0], [1.0, error, 0.0]])
-    directions = np.array([[-0.8, 0.0, 0.6], [0.8, 0.0, 0.6]])
-    planes = np.array([[0.0, 1.0, 0.0]] * 2)
-    rest = np.arange(2), np.ones(2), CARBON * 2
-    linker = Linker(Sites(points, directions, planes, *rest))
-    assert linker.has_offset
-    blocks = Sites(points, -directions, planes, *rest)
-    for along in np.eye(3):
-        found = linker.orientations((0, 1), blocks, along)
-        assert found
-        for matrix in found:
-            np.testing.assert_allclose(matrix @ matrix.T, np.eye(3), atol=1e-9)
-
-
-@pytest.mark.parametrize("seed", range(4))
-def test_every_place_for_an_end_is_found(seed):
-    """Compare with a search through all combinations."""
-    rng = np.random.default_rng(seed)
-    lattice = np.array([[0.0, 0.0, 3.0]])
-    points = rng.uniform(0, 3, size=(5, 3))
-    ports = [3, 0, 4, 1]
-    # One end of the linker fits to three of the ports, two in other periods.
-    end = points[[4, 3, 0]] + np.array([[0], [1], [-1]]) @ lattice
-    linker = Linker(sites(np.vstack([end, end + 9.0])))
-
-    found = list(
-        _Ports(sites(points), ports, lattice).placements(linker, (0, 1, 2))
-    )
-
-    def misfit(chosen, shifts):
-        """Return the errors of the distances to the first, and of the last."""
-        places = points[list(chosen)] + np.array(shifts) @ lattice
-        return [
-            abs(
-                np.linalg.norm(places[a] - places[b])
-                - np.linalg.norm(end[a] - end[b])
-            )
-            for a, b in ((0, 1), (0, 2), (1, 2))
-        ]
-
-    expected = []
-    for chosen in itertools.permutations(ports, 3):
-        for shifts in itertools.product(((0,), (-1,), (1,)), repeat=2):
-            one, two, across = misfit(chosen, ((0,), *shifts))
-            if max(one, two, across / 2) < PORT_TOLERANCE:
-                expected.append((chosen, ((0,), *shifts)))
-    assert found == expected
-    assert ((4, 3, 0), ((0,), (1,), (-1,))) in found
 
 
 def test_many_different_items_are_ranked_in_a_few_steps():

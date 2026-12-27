@@ -1,6 +1,6 @@
 """Lay blocks and linkers in a unit cell, and say how well they meet there."""
 
-from collections.abc import Iterable, Mapping
+from collections.abc import Iterable, Iterator, Mapping
 from dataclasses import dataclass
 from typing import NamedTuple
 
@@ -8,14 +8,9 @@ import numpy as np
 from numpy.typing import NDArray
 
 from ..blocks.periodic_block import rotation
+from .overlays import TWIST_WEIGHT, misfits
 from .parallel_task import ParallelTask
-from .periodic_joints import (
-    TWIST_WEIGHT,
-    Link,
-    joined,
-    joint_misfit,
-    twist_mismatches,
-)
+from .periodic_joints import Link, Linker, joined, stacked
 from .sites import Sites
 
 # Two arrangements fit equally well, and one has no gaps and bends, within this
@@ -116,17 +111,22 @@ def lay(
     placed = {
         i: pose.sites.moved(turns[i], places[i]) for i, pose in chosen.items()
     }
-    laid: dict[int, list[LaidLink]] = {}
+    waiting: list[tuple[int, Link, Sites]] = []
     for edge in task.edges:
         i, j = edge.nodes
-        linker = task.linkers[edge.slot]
         far = placed[j].moved(np.eye(3), edge.image @ cell)
-        laid[edge.slot] = []
-        for link in links[edge.slot]:
-            targets = joined(link, placed[i], far, task.lattice)
-            laid[edge.slot].append(
-                LaidLink(link, targets, *linker.placed(link, targets))
-            )
+        waiting += [
+            (edge.slot, link, joined(link, placed[i], far, task.lattice))
+            for link in links[edge.slot]
+        ]
+    laid: dict[int, list[LaidLink]] = {edge.slot: [] for edge in task.edges}
+    for linker, group in _by_linker(task, waiting):
+        of_group = [link for _, link, _ in group]
+        targets = [there for *_, there in group]
+        for (slot, link, there), matrix, shift in zip(
+            group, *linker.placed(of_group, targets), strict=True
+        ):
+            laid[slot].append(LaidLink(link, there, matrix, shift))
     matrices = {i: pose.matrix @ turns[i] for i, pose in chosen.items()}
     return Placement(cell, matrices, places, laid)
 
@@ -134,13 +134,24 @@ def lay(
 def make_solution(task: ParallelTask, placed: Placement) -> Solution:
     """Return placed blocks and linkers with their misfit."""
     misfit, twist, strangeness = 0.0, 0.0, 0.0
-    for slot, laid in placed.links.items():
-        linker = task.linkers[slot]
-        for link, targets, matrix, shift in laid:
-            own = linker.reaching(link.order, targets).moved(matrix, shift)
-            misfit += float(joint_misfit(own, targets))
-            twist += float(np.sum(twist_mismatches(linker, own, targets)))
-            strangeness += linker.strangeness(link.order, targets)
+    everything = [
+        (slot, each) for slot, laid in placed.links.items() for each in laid
+    ]
+    for linker, group in _by_linker(task, everything):
+        laid = [each for _, each in group]
+        targets = stacked([each.targets for each in laid])
+        own = stacked(
+            [linker.reaching(each.link.order, each.targets) for each in laid]
+        ).moved(
+            np.array([each.matrix for each in laid]),
+            np.array([each.shift for each in laid]),
+        )
+        misfit += float(misfits(own, targets).sum())
+        twist += float(linker.mismatches(own, targets).sum())
+        strangeness += sum(
+            linker.strangeness(each.link.order, each.targets.arms)
+            for each in laid
+        )
     return Solution(
         placed.cell,
         placed.matrices,
@@ -149,6 +160,20 @@ def make_solution(task: ParallelTask, placed: Placement) -> Solution:
         score=misfit + TWIST_WEIGHT * twist + strangeness,
         misfit=misfit,
     )
+
+
+def _by_linker[Row: tuple[int, *tuple[object, ...]]](
+    task: ParallelTask, rows: Iterable[Row]
+) -> Iterator[tuple[Linker, list[Row]]]:
+    """Put rows together, which begin with an edge slot, if their linkers are equal.
+
+    Linkers are laid many at a time, which takes hardly longer than laying one.
+    """
+    groups: dict[int, list[Row]] = {}
+    for row in rows:
+        groups.setdefault(id(task.linkers[row[0]]), []).append(row)
+    for group in groups.values():
+        yield task.linkers[group[0][0]], group
 
 
 def make_cell(

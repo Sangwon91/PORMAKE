@@ -15,7 +15,7 @@ The build is a search followed by a refinement:
 2. For every node, list the orientations of its block, rotated, turned over
    or mirrored, that point connection points at every neighbor.
 3. For every edge and every pair of orientations, find the ways to pair up
-   the connection points through linkers (:mod:`~pormake.rods_sheets.periodic_joints`),
+   the connection points through linkers (:mod:`~pormake.rods_sheets.pairings`),
    and combine the best ones over the whole net.
 4. Refine the most promising combinations: the free cell vectors, the
    position of every block, the rotation of rods about their axis and that

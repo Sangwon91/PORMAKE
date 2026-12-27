@@ -56,7 +56,7 @@ MAX_STRAIN = 0.02
 # this by 0.05 angstrom.
 _ROUNDS = 12
 # Angstrom. What a bend of one radian counts in these rounds, see
-# :data:`~pormake.rods_sheets.periodic_joints.BEND_LENGTH`.
+# :data:`~pormake.rods_sheets.overlays.BEND_LENGTH`.
 _ARM = 0.5
 # In the linear equations, a period counts this many times as much as a joint, and
 # the wish to stay where a block is this small part of it.

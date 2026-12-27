@@ -322,11 +322,15 @@ def _sort_blocks(
 def _read_linkers(
     linker_bbs: Mapping[int, BuildingBlock | None],
 ) -> dict[int, Linker]:
-    """Return how the linker of every edge slot is joined to the blocks."""
-    linkers = {
-        e: Linker(NO_LINKER if bb is None else block_sites(bb))
-        for e, bb in linker_bbs.items()
+    """Return how the linker of every edge slot is joined to the blocks.
+
+    Edges with the same linker share one object, so that many can be laid together.
+    """
+    kinds = {
+        id(bb): Linker(NO_LINKER if bb is None else block_sites(bb))
+        for bb in linker_bbs.values()
     }
+    linkers = {e: kinds[id(bb)] for e, bb in linker_bbs.items()}
     for e, bb in linker_bbs.items():
         if bb is None:
             continue

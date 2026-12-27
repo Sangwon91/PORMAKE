@@ -10,8 +10,8 @@ import numpy as np
 
 from ..assembly.contacts import CLASH_FRACTION, has_room
 from ..assembly.twist import CLASH_WEIGHT, STRETCH_WEIGHT
-from .fusing import closest, contacts, fuse
-from .junctions import is_joined, measure
+from .fusing import Crowd, closest, contacts, fuse
+from .junctions import is_joined
 from .layouts import (
     SCORE_TOLERANCE,
     LaidLink,
@@ -19,8 +19,9 @@ from .layouts import (
     Solution,
     make_solution,
 )
+from .overlays import SAME_MISFIT
 from .parallel_task import ParallelTask, grow
-from .periodic_joints import NO_LINKER, SAME_MISFIT, ranked
+from .periodic_joints import NO_LINKER, ranked
 from .placed_blocks import locate
 
 # Where atoms would overlap, straight linkers are turned out of the common
@@ -46,7 +47,8 @@ def without_overlap(task: ParallelTask, solution: Solution) -> Solution:
     turning = [
         slot for slot in _turnable(task) if task.linkers[slot].is_straight
     ]
-    best, most_room = solution, find_contact(task, solution)
+    crowd = Crowd(task, solution)
+    best, most_room = solution, crowd.closest(solution)
     if not turning or most_room >= CLASH_FRACTION:
         return best
     for step in range(TURN_STEP, 90 + TURN_STEP, TURN_STEP):
@@ -55,9 +57,9 @@ def without_overlap(task: ParallelTask, solution: Solution) -> Solution:
             turned = _turned(task, solution, turning, angle)
             # The ends of a linker are not exactly in line, so a turn may
             # bend its bonds.
-            if not is_joined(measure(task, turned)):
+            if not is_joined(task, turned):
                 continue
-            room = find_contact(task, turned)
+            room = crowd.closest(turned)
             if room >= CLASH_FRACTION:
                 roomy.append(turned)
             elif room > most_room + 1e-6:
@@ -93,6 +95,7 @@ def make_room(
         task,
         [turned for _, turned in tight],
         (lambda turned: _strain(task, turned), SCORE_TOLERANCE),
+        (lambda turned: turned.score, SCORE_TOLERANCE),
     )
     limit = _strain(task, overlapping[0]) if vital else np.inf
     bent = []
@@ -166,12 +169,13 @@ def _bent_to_fit(task: ParallelTask, solution: Solution) -> Solution | None:
             _turned(task, solution, _turnable(task), angle) for angle in angles
         ]
         roomy: list[Solution] = []
+        crowd = Crowd(task, solution)
         for option in ranked(turned, (lambda s: s.misfit, SAME_MISFIT)):
             if roomy and option.misfit > roomy[0].misfit + SAME_MISFIT:
                 break
             if (
-                is_joined(measure(task, option))
-                and find_contact(task, option) >= CLASH_FRACTION
+                is_joined(task, option)
+                and crowd.closest(option) >= CLASH_FRACTION
             ):
                 roomy.append(option)
         if not roomy:

@@ -26,7 +26,7 @@ from ..nets.periodic_graph import lattice_basis
 from ..nets.topology import Topology
 from .block_net import BlockNet, Junction, Solution
 from .joint_doubts import describe_doubts
-from .periodic_joints import BEND_LENGTH
+from .overlays import BEND_LENGTH
 from .sites import Sites, block_sites
 
 # Two nodes of a net need places of their own. Where the middles of two blocks are

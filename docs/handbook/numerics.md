@@ -459,8 +459,12 @@ consist of several separate ones and names with `-b` whose plain name is found a
 | `EQUAL_ENDS` | 1e-3 | `src/pormake/rods_sheets/periodic_joints.py` | A linker whose ends can be exchanged this well (ångström, or parts of a unit vector) is tried in one direction only. 65 of the 235 bundled linkers with two ends are, and far larger gaps are left in every joint of a real crystal |
 | `BEAM_WIDTH` | 300 | `src/pormake/rods_sheets/combining.py` | Partial arrangements kept during the search. In 114 builds, a search four times wider found nothing better |
 | `N_REFINED` | 48 | `src/pormake/rods_sheets/combining.py` | Arrangements that are refined afterwards, and the most that `build_all` returns. 16 are too few when each straight linker can turn in several ways |
-| `MAX_STEPS` | 100 | `src/pormake/rods_sheets/refinement.py` | Steps of one refinement. Arrangements that fit take 5 to 30 |
+| `MAX_STEPS` | 300 | `src/pormake/rods_sheets/refinement.py` | Steps of one refinement. Most take 5 to 20, and the longest known one 114. It follows a linker whose ends are nearly in line while it turns about that line. An arrangement that is not finished looks worse than it is |
+| `SMALL_STEP` | 1e-9 | `src/pormake/rods_sheets/refinement.py` | A refinement is over when nothing moves farther in one step (ångström, radians) |
+| `FIRST_DAMPING`, `LEAST_DAMPING` | 1e-3, 1e-7 | `src/pormake/rods_sheets/refinement.py` | How much a step is held back at first, and at least after one that was too long. They decide how many steps it takes |
+| `NOISE` | 1e-13 | `src/pormake/rods_sheets/refinement.py` | Rounding error of the misfit, relative to its largest terms. A step may raise the misfit by this much. Close to the minimum, the change of the misfit is smaller than its rounding error |
 | `START_WEIGHT` | 3e-4 | `src/pormake/rods_sheets/refinement.py` | Pull towards the start of the refinement, as a gap in ångström per ångström. Where bent linkers fit equally well over a wide range, it picks the nearest place, and not rounding errors. Real misfits are at least 100 times steeper |
+| `HOLD_WEIGHT` | 0.015 | `src/pormake/rods_sheets/refinement.py` | The same for the orientation of a bent linker, as a gap in ångström per radian. If its two bonds are parallel, it may turn about them while the block at one end moves around the other. The search lays it such that planes are coplanar or at right angles, and this keeps it there. A quarter of a turn counts as much as a gap of 0.02 ångström or a bend of 3 degrees |
 | `MAX_JOINTS` | 4 | `src/pormake/rods_sheets/combining.py` | Ways to pair up connection points, per edge and pair of orientations |
 | `LATTICE_TOLERANCE` | 5e-3 | `src/pormake/rods_sheets/copies.py` | Two lattices are the same if their vectors agree this well (relative) |
 | `SCORE_TOLERANCE` | 1e-4 | `src/pormake/rods_sheets/layouts.py` | Two arrangements fit equally well within this (square ångström), and one with a smaller misfit has no gaps and bends. Atoms are compared only within it, to find out if two arrangements are the same crystal |
@@ -472,12 +476,13 @@ consist of several separate ones and names with `-b` whose plain name is found a
 | `ROD_ROTATION_STEP` | 5 | `src/pormake/rods_sheets/poses.py` | Start angles of a rod; the refinement finds the exact one |
 | `TURN_STEP` | 15 | `src/pormake/rods_sheets/making_room.py` | Step in which straight linkers turn away from an overlap |
 | `BENT_TURN_STEP` | 5 | `src/pormake/rods_sheets/making_room.py` | Step in which bent linkers are turned where turning straight ones does not prevent overlap. The best angle is then refined to 1 degree |
-| `BEND_LENGTH` | 0.5 | `src/pormake/rods_sheets/periodic_joints.py` | Converts a bend into a length: bending a bond by 0.1 rad costs about as much energy as stretching it by 0.05 ångström |
-| `TWIST_WEIGHT` | 0.01 | `src/pormake/rods_sheets/periodic_joints.py` | Weight of the twist against gaps and bends. It decides between arrangements that fit equally well, and never outweighs a gap of 0.1 ångström |
-| `FREE_TURN` | 1e-4 | `src/pormake/rods_sheets/periodic_joints.py` | A linker is free to turn about its axis if a full turn changes the misfit by less than this (square ångström) |
-| `MEMORY_WEIGHT` | 1e-6 | `src/pormake/rods_sheets/periodic_joints.py` | How strongly a linker that is free to turn keeps its orientation, relative to the pull of the connection points (square ångström). Far above rounding errors, far below real differences |
-| `SAME_MISFIT` | 1e-6 | `src/pormake/rods_sheets/periodic_joints.py` | Two linkers fit equally well within this (square ångström). The first one is then taken, and not the one that rounding errors prefer |
-| `PORT_TOLERANCE` | 0.3 | `src/pormake/rods_sheets/periodic_joints.py` | How well the distances between connection points must agree when a linker has several at one end |
+| `BEND_LENGTH` | 0.5 | `src/pormake/rods_sheets/overlays.py` | Converts a bend into a length: bending a bond by 0.1 rad costs about as much energy as stretching it by 0.05 ångström |
+| `TWIST_WEIGHT` | 0.01 | `src/pormake/rods_sheets/overlays.py` | Weight of the twist against gaps and bends. It decides between arrangements that fit equally well, and never outweighs a gap of 0.1 ångström |
+| `FREE_TURN` | 1e-4 | `src/pormake/rods_sheets/overlays.py` | A linker is free to turn about its axis if a full turn changes the misfit by less than this (square ångström) |
+| `MEMORY_WEIGHT` | 1e-6 | `src/pormake/rods_sheets/overlays.py` | How strongly a linker that is free to turn keeps its orientation, relative to the pull of the connection points (square ångström). Far above rounding errors, far below real differences |
+| `SAME_MISFIT` | 1e-6 | `src/pormake/rods_sheets/overlays.py` | Two linkers fit equally well within this (square ångström). The first one is then taken, and not the one that rounding errors prefer |
+| `PORT_TOLERANCE` | 0.3 | `src/pormake/rods_sheets/pairings.py` | How well the distances between connection points must agree when a linker has several at one end |
+| `LINKERS_AT_ONCE` | 10_000 | `src/pormake/rods_sheets/pairings.py` | Linkers that are laid onto connection points together. This limits the memory: each takes about 3 kB for the moment |
 
 ### Blocks whose bonds are known
 

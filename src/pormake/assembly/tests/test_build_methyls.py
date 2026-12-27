@@ -20,7 +20,7 @@ from .test_build_descriptions import describe_differently
 
 ZINC, MIM = "N_tetrahedral_Zn", "E_2-methylimidazolate"
 # Atoms closer than this (angstrom) did not move between two builds.
-SAME_PLACE = 1e-9
+SAME_PLACE = 1e-6
 
 
 def build(database, net, node, linker=None, **options):

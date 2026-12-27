@@ -27,7 +27,7 @@ from scipy.spatial.transform import Rotation
 from ..blocks.periodic_block import Block
 from .block_net import BlockNet, outward
 from .joint_lengths import extension, find_arms, strangeness
-from .periodic_joints import BEND_LENGTH
+from .overlays import BEND_LENGTH
 
 # Partial choices that are kept, and complete ones that are worked out.
 BEAM_WIDTH = 100

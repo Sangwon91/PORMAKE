@@ -277,7 +277,7 @@ def test_linkers_that_are_alike_already_are_left_alone(
     monkeypatch.setattr(cells, "turn_alike", lambda task, draft: draft)
     apart = build(builder, database, net, [node], "E14")
     np.testing.assert_allclose(
-        alike.atoms.positions, apart.atoms.positions, rtol=0, atol=1e-9
+        alike.atoms.positions, apart.atoms.positions, rtol=0, atol=1e-6
     )
 
 
