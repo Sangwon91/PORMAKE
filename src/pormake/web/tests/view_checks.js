@@ -11,6 +11,10 @@ import { blockScene, structureScene } from "/static/render/scene.js";
 import { OwnScene } from "/static/render/own.js";
 
 const { Painter, STUDIOS, Viewer, cellPart, combineTurns, crystalParts, elementLook, moleculePart, turnAbout } = view;
+// Some computers ask for little motion, as those of a test service do. Here the check says it.
+let isMotionReduced = false;
+const { matchMedia } = window;
+window.matchMedia = (query) => (query.includes("prefers-reduced-motion") ? { matches: isMotionReduced } : matchMedia.call(window, query));
 const sleep = (ms) => new Promise((resolve) => { setTimeout(resolve, ms); });
 
 function near(actual, expected, tolerance, what) {
@@ -66,6 +70,17 @@ const rest = (viewer, what) => new Promise((resolve, reject) => {
     resolve();
   };
 });
+// A hand turns the model and lets go while it moves. Returns how the model is turned then.
+async function swing({ element, camera }) {
+  const send = (type, clientX) => element.dispatchEvent(new PointerEvent(type, { clientX, clientY: 0, pointerId: 1, buttons: 1, bubbles: true }));
+  send("pointerdown", 0);
+  for (let i = 1; i <= 5; i += 1) {
+    await sleep(5);
+    send("pointermove", 6 * i);
+  }
+  send("pointerup", 30);
+  return camera.turn;
+}
 function placeOf(viewer, point) {
   const [x, y] = viewer.camera.project(point);
   const { left, top, width, height } = viewer.element.getBoundingClientRect();
@@ -282,18 +297,6 @@ const CHECKS = {
   async a_swing_goes_on_while_the_page_places_the_model() {
     const viewer = theViewer();
     viewer.showParts(scene(), { turn: FROM_FRONT });
-    const send = (type, clientX, more = {}) => {
-      viewer.element.dispatchEvent(new PointerEvent(type, { clientX, clientY: 0, pointerId: 1, buttons: 1, bubbles: true, ...more }));
-    };
-    const swing = async () => {
-      send("pointerdown", 0);
-      for (let i = 1; i <= 5; i += 1) {
-        await sleep(5);
-        send("pointermove", 6 * i);
-      }
-      send("pointerup", 30);
-      return viewer.camera.turn;
-    };
     const turns = new Set(); // one for each frame in which the model still turned
     let nFrames = 0;
     viewer.onFrame = () => {
@@ -301,7 +304,7 @@ const CHECKS = {
       turns.add(viewer.camera.turn.join());
       viewer.look({ target: [0, 1, 0], distance: 30 + (nFrames % 2), offset: [0.2, 0] });
     };
-    await swing();
+    await swing(viewer);
     turns.clear();
     for (let i = 0; i < 200 && turns.size < 4; i += 1) await sleep(20);
     viewer.onFrame = null;
@@ -309,11 +312,34 @@ const CHECKS = {
     equal(turns.size > 1, true, `turned on in ${turns.size} of ${nFrames} frames`);
     await rest(viewer, "after a swing");
     // A turn that is given ends it.
-    const again = await swing();
+    const again = await swing(viewer);
     viewer.look({ turn: again });
     await rest(viewer, "after a turn");
     near(viewer.camera.turn, again, 1e-9, "where the page stopped it");
     viewer.look({ offset: [0, 0] });
+  },
+
+  // Who asks for little motion sees only what a hand moves.
+  async nothing_moves_by_itself_if_little_motion_is_asked_for() {
+    const viewer = theViewer();
+    const { camera, element } = viewer;
+    const act = async () => {
+      viewer.showParts(scene(), { turn: FROM_FRONT });
+      viewer.look({ target: [2, 0, 0] }, { isGliding: true });
+      const { target } = camera;
+      element.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowLeft", bubbles: true, cancelable: true }));
+      const isTurned = camera.turn.join() !== FROM_FRONT.join();
+      await swing(viewer);
+      return [target[0] === 2, isTurned, camera.spin.some((v) => v !== 0)];
+    };
+    isMotionReduced = true;
+    try {
+      equal(await act(), [true, true, false], "at the place at once, turned at once, no swing");
+    } finally {
+      isMotionReduced = false;
+    }
+    equal(await act(), [false, false, true], "a glide, a glide after a key, a swing");
+    viewer.look({ turn: FROM_FRONT });
   },
 
   async a_page_keeps_what_the_view_does_not_take() {
