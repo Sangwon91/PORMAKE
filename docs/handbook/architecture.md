@@ -175,29 +175,25 @@ except for the fit of the nodes to the net. A custom scaler or locator, or
 `optimize_orientation=False`, switches this stage off, for the same reason as above.
 `settle=False` does so on request.
 
-When the two halves of every bond have the same length, the directions
-of the bonds can fix even the turn of a ring. Before searching over
-symmetries, `settling.py` tries to join the halves with no gap or bend.
-It uses only the blocks, their joints and the scaled net. A fit has to
-lower the full strain of the initial placement, leave room for the atoms
-and keep the strands linked as before. The derivatives of the gaps and
-bends must leave only a common translation free. Such a fit fixes even
-a volume that was arbitrary for the scaler. `settled_draft.py` then
-clears the warning about the cell. Otherwise the ordinary search
-decides. Two collinear bonds leave a ring free to turn, as checked
-in `src/pormake/assembly/tests/test_matching_halves.py`. The same
-test file gives two stepped rings that fit exactly in either of two
-cells. A check of the derivatives sees only one cell at a time.
-So the builder also closes the joints from the best arrangement
-of the ordinary search and compares the full strains of the fits.
+Blocks that were cut from one crystal have halves of equal length at every bond, and fit
+together without any gap or bend. So `settling.py` first closes the joints alone, from the
+blocks and the scaled net. It keeps the result if
 
-When no linker is bent or stepped, the same fit can also give a starting
-place for the ordinary search. Bent and stepped linkers have their own
-starts without contacts.
-Two side groups that belong on opposite sides of each other can pass
-while only the joints count. The full strain then decides whether the
-blocks fit better there. The test with a short cell in the same file
-checks this even when the two halves disagree in length.
+- every gap and bend is zero, and both halves of each bond have the same length,
+- nothing but a common translation is free, as the derivatives of the joints tell,
+- the atoms have room, and the nets are linked as before,
+- and the full strain is less than that of the blocks as they were placed.
+
+Such a fit also fixes a volume that the scaler had to choose, so `settled_draft.py` clears the
+warning about the cell. In all other cases the ordinary search decides, for example for a ring
+that can turn about two collinear bonds. Two separate arrangements can both fit exactly, and
+derivatives see only one of them. The builder therefore closes the joints once more from the
+result of the ordinary search, and takes the fit with less strain.
+
+If the fit is not exact and no linker is bent or stepped, it is one more start of the ordinary
+search: side groups can pass each other while only the joints count. Bent and stepped linkers
+have such starts already. `src/pormake/assembly/tests/test_matching_halves.py` has a small
+example of each case.
 
 Stage 5 exists because methyl groups that turn one by one follow no symmetry. In stage 3 they
 do so, to tell which arrangements have room. In the end, `atom_symmetry.py` finds the operations

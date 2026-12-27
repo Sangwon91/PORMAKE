@@ -266,7 +266,7 @@ derivative.
 | --- | --- | --- | --- |
 | `SAME_STRAIN` | 0.01 | `src/pormake/assembly/settling.py` | What errors in the shapes of the blocks can add to the strain of a joint without any: that of a gap of 0.01 ångström or a bend of 1.5 degrees. [Below](#which-of-two-arrangements-is-taken) is what follows from it. The given arrangement is kept if less than this is gained, so MOF-5 stays as it is |
 | `SAME_CELL` | 1e-3 | `src/pormake/assembly/settling.py` | A cell whose vectors are within this fraction of a symmetric one has the symmetry already |
-| `JOINT_PRECISION` | 1e-3 | `src/pormake/assembly/settling.py` | Largest norm of all weighted gaps, bends and differences of half lengths together for an exact fit. This allows a single gap or length difference of 0.0001 Å or a bend of 0.015 degrees, below the accuracy of the blocks and above the stopping error of the solver. A singular value this small can hide a motion of a whole angstrom or radian in that error. |
+| `JOINT_PRECISION` | 1e-3 | `src/pormake/assembly/settling.py` | Largest norm of all weighted gaps, bends and differences of half lengths together for an exact fit. One gap or difference of 0.0001 Å or one bend of 0.015 degrees is as large. That is less than the errors of the blocks and more than those of the solver. It is also the smallest singular value of a rigid fit: with a smaller one, a motion of a whole ångström or radian would go unnoticed |
 | `TURN_LIMITS` | 20, 5, 1 | `src/pormake/assembly/candidates.py` | Largest turn (degrees) of a block when an arrangement is made symmetric. The first value that gives a symmetry is used, and the others as alternatives |
 | `MAX_ASYMMETRY` | 0.2 | `src/pormake/assembly/block_images.py` | A block has a symmetry if its connection points deviate by less than this (ångström). Paddle wheels from crystals are no exact squares, and the cell of HKUST-1 with such a one is cubic nevertheless |
 | `MAX_ATOM_SHIFT` | 0.6 | `src/pormake/assembly/block_images.py` | The same for its atoms |
@@ -302,25 +302,21 @@ derivative.
 
 ### When the bonds fix the turns
 
-A cut through the middle of a bond leaves two equal lengths. If one end
-is longer, the gap that would remain on making the lengths equal counts
-with `STRETCH_WEIGHT`, just as a gap between the connection points does.
-Try closing the gaps and continuing the bonds without pulling
-neighbouring planes together. Keep the result
-only if the fit is rigid to first order. One joint fixes at most five
-coordinates. For *n* blocks the cell and the blocks have 6*n* + 6
-motions, of which three translate the structure. Fix the first centre
-and check that all remaining columns of the Jacobian are independent.
-This tests local rigidity. There could still be a separate solution.
+A cut through the middle of a bond leaves two halves of equal length. A difference between
+them counts like a gap of that size, with `STRETCH_WEIGHT`. A fit of the joints alone is exact
+if all of this together is less than `JOINT_PRECISION`.
 
-Each fit uses at most `MAX_STEPS` and the dense solver limit
-`MAX_DENSE`. The rigidity check leaves out layers, fixed cells,
-hinges and joints with several bonds, where one direction need not
-describe what was cut. There must be room for every atom. A rigid
-fit determines the [volume](#volume-and-strain) too.
-The full strain must fall by more than `SAME_STRAIN` per joint from
-the initial placement. It still includes contacts and twist, so it can
-exceed that of a structure with bent bonds. No symmetry is imposed.
+An exact fit is kept only if it is rigid. For *n* blocks, the blocks and the cell have
+6*n* + 6 motions. Three of them move the whole structure, and each joint fixes five at most.
+The centre of the first block is held, and all other columns of the Jacobian have to be
+independent. This tells whether the arrangement can move, not whether there is another one.
+
+Each fit takes at most `MAX_STEPS`, and only models within `MAX_DENSE` are tried. Layers, fixed
+cells, hinges and joints with several bonds are left out, because there the direction of one
+bond does not describe the cut. The full strain has to be less than that of the initial
+placement by more than `SAME_STRAIN` per joint. It has contacts and twists in it, so it can
+be larger than that of another arrangement with bent bonds. No symmetry is imposed, and the
+fit fixes the [volume](#volume-and-strain) too.
 
 ### What the search leaves out
 
@@ -347,16 +343,11 @@ that leaves out only rule 1. One, zinc benzimidazolate on `rho`, ended with less
 
 ### Which of two arrangements is taken
 
-For a three-dimensional framework without hinges, the fit of the joints
-alone gives another start unless bent or stepped linkers already have
-starts without contacts. This costs at most `MAX_STEPS` for the joints
-and as many with all interactions, only for models within `MAX_DENSE`.
-The extra start enters the comparison only if it beats even the least
-strain found so far by more than the uncertainty in rule 1. A small
-difference gives no reason to give up a turn chosen by symmetry.
-When the first fit is exact and rigid, the second set of `MAX_STEPS`
-is used to close the joints from the result of the ordinary search
-instead. Of two rigid fits the one with less strain is taken.
+A [rigid fit](#when-the-bonds-fix-the-turns) comes before these rules, and of two such fits the
+one with less strain is taken. A fit of the joints that is not rigid gives one more start, unless
+bent or stepped linkers have starts without contacts already. What it leads to is compared with
+the others only if it has less strain than the best of them by more than the uncertainty in
+rule 1. A smaller difference is no reason to give up a turn that symmetry chose.
 
 1. The square root of the strain is linear in the errors of the shapes. So blocks that are
    known no better than `SAME_STRAIN` can explain a difference of these roots of up to the root
@@ -438,15 +429,12 @@ ends with a strain between 7.6 and 9.1, although there is an arrangement with 1.
 
 ### Volume and strain
 
-A net that can fold up keeps the volume that the scaler gave it. For other
-nets the limit is half the largest volume that the lengths of the joints
-allow. Several nets have to shrink to it before their strain is small.
-Both limits prevent free folding. Neither applies when the gaps, bends
-and differences of half lengths vanish to `JOINT_PRECISION` with full
-rank after removing translations.
-Then even a small change in volume would open or bend a joint.
-The scaler measures the positions of the connection points alone and
-can miss this constraint.
+A net that can fold up keeps the volume that the scaler gave it. For all others the limit is half
+of the largest volume that the lengths of the joints allow: sound frameworks with bent linkers
+keep more, and several nets have to shrink to it before their strain is small. Neither limit
+applies to a [rigid fit](#when-the-bonds-fix-the-turns), where any change of the volume would
+open or bend a joint. The scaler sees the connection points and not the directions of the
+bonds, so it can take such a volume for free.
 
 `info["strain"]` and `info["strain_before"]` are the values of this model per joint, also where blocks
 are exchanged in a crystal. They

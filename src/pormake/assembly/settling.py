@@ -8,10 +8,10 @@ moves and turns rigid blocks, and strains the cell, until the joints are as
 good as they can be (:mod:`pormake.assembly.rigid_blocks`). Joints, bonds and their
 lattice translations stay as they are, and so does the hand of every block.
 
-When every bond was cut at its midpoint, both halves give the same length.
-First try to join all those halves exactly. If that leaves no freedom to
-turn a block or change the cell, the directions of the bonds say more than
-the preferred angles of the planes beside them.
+Blocks that were cut from one crystal, each bond at its midpoint, fit together
+without any gap or bend. If this fit leaves no block and no cell vector free to
+move, it is the result, because the directions of the bonds say more than the
+angles that neighboring planes prefer.
 
 Otherwise four things make the result more than the nearest minimum.
 

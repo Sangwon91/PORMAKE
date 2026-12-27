@@ -102,16 +102,10 @@ methods are the same as well. Please check these points:
   did an overlap appear or grow. Of 94 structures whose symmetry was measured, 6 gained
   some and 1 lost some. The blocks of that one do not suit its net.
 
-  When the two halves of every bond have equal lengths, the builder
-  also checks whether joining them exactly fixes the whole structure.
-  In that case it can keep a ring tilted even when neighbouring groups
-  would prefer it flat. The same fit can determine a smaller cell when
-  the connection points alone left its volume free.
-  When two rigid fits are found, the one with less strain wins.
-  A ring free to turn on two collinear bonds still takes its angle
-  from the surrounding atoms. Even with straight linkers, letting
-  the joints close first can put two side groups on the right sides
-  of one another when the initial cell was too short.
+  Blocks that were cut from one crystal fit together without any gap or bend. If this fit
+  leaves nothing free to move, the builder keeps it, although a ring is then tilted against
+  the angle that it prefers, or the cell is smaller than the scaling of the net suggests. A
+  ring that can turn about its bonds still takes the angle that suits the atoms around it.
 - **`Builder` raises `ValueError` for blocks that cannot belong to the net:** a block with
   the wrong number of connection points, a missing node block, a linker for a type of edge
   that the net does not have, or a permutation that is not an order of the connection
