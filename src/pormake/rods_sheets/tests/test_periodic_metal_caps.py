@@ -31,7 +31,7 @@ def with_ends(block, symbols):
     atoms.set_chemical_symbols(chosen)
     name = f"{block.name}-{''.join(symbols)}"
     if isinstance(block, pm.PeriodicBlock):
-        return pm.PeriodicBlock.from_atoms(name, atoms, block.bonds.tolist())
+        return pm.PeriodicBlock.from_atoms(atoms, name, block.bonds.tolist())
     return pm.BuildingBlock.from_atoms(atoms, name, block.bonds.tolist())
 
 
@@ -49,7 +49,7 @@ def two_faced():
     atoms.positions[low] = place - [0, 0, 0.71]
     bonds = [pair for pair in sheet.bonds.tolist() if low not in pair]
     return pm.PeriodicBlock.from_atoms(
-        "two-faced", atoms, [*bonds, (int(zinc), n), (n, int(low))]
+        atoms, "two-faced", [*bonds, (int(zinc), n), (n, int(low))]
     )
 
 

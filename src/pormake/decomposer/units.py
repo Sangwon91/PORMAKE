@@ -496,7 +496,7 @@ def block_of(
     cell[pbc] = shape.lattice
     atoms.set_cell(cell)
     atoms.set_pbc(pbc)
-    return PeriodicBlock.from_atoms(name, atoms, bonds)
+    return PeriodicBlock.from_atoms(atoms, name, bonds)
 
 
 def find_units(

@@ -436,7 +436,7 @@ def complete(block: Block, lacks: Sequence[Lack]) -> Block | None:
     types = [*block.bond_types, *["S"] * (len(bonds) - len(block.bonds))]
     full: Block
     if isinstance(block, PeriodicBlock):
-        full = PeriodicBlock.from_atoms(block.name, atoms, bonds, types)
+        full = PeriodicBlock.from_atoms(atoms, block.name, bonds, types)
     else:
         full = BuildingBlock.from_atoms(atoms, block.name, bonds, types)
     judge = Judge(full)

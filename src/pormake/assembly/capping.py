@@ -175,8 +175,8 @@ def cap_ends[Kind: Block](
     match original:
         case PeriodicBlock():
             block = PeriodicBlock.from_atoms(
-                what,
                 atoms,
+                what,
                 bonds,
                 bond_types,
                 may_be_open=True,

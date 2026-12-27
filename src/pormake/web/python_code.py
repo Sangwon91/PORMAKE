@@ -52,7 +52,7 @@ def python_code(
     def load(reference: str | None) -> str:
         return write_load(reference, endless_files) if reference else "None"
 
-    imports, lines = _write_net(selection.net, steps)
+    lines = _write_net(selection.net, steps)
     lines += ["", "node_bbs = {"]
     for node_type in node_coordination(topology):
         if node_type in selection.nodes:
@@ -89,7 +89,7 @@ def python_code(
         lines.append(f"framework = {selection.packing.call()}")
     file_name = selection.title(arrangement) + ".cif"
     lines.append(f"framework.write_cif({quote(file_name)})")
-    return _script(imports, lines, database)
+    return _script(["import pormake as pm"], lines, database)
 
 
 def python_code_of_all(
@@ -112,7 +112,7 @@ def python_code_of_all(
     """
     selection = combinations.selection
     endless = combinations.first.find_endless(topology, endless_files)
-    imports, lines = _write_net(selection.net, steps)
+    lines = _write_net(selection.net, steps)
     labels = combinations.labels
     lines += ["", "blocks = {"]
     for reference, label in labels.items():
@@ -188,7 +188,8 @@ def python_code_of_all(
         '    framework.write_cif(f"{title}.cif")',
         '    print(title, framework.info["max_rmsd"])',
     ]
-    return _script(["import itertools", *imports], lines, database)
+    imports = ["import itertools", "", "import pormake as pm"]
+    return _script(imports, lines, database)
 
 
 def _write_blocks_by_slot(
@@ -247,13 +248,10 @@ def write_database(database: Database) -> str:
 
 
 def _script(imports: list[str], lines: list[str], database: str) -> str:
-    """Join the parts of a script; add what nearly all of them need."""
+    """Join the parts of a script; add the database if it needs one."""
     if any("database." in line for line in lines):
         lines = [f"database = {database}", *lines]
-    of_python = [line for line in imports if line.startswith("import ")]
-    head = [*of_python, "", "import pormake as pm"]
-    head += [line for line in imports if line not in of_python]
-    return "\n".join([*head, "", *lines]).lstrip() + "\n"
+    return "\n".join([*imports, "", *lines]) + "\n"
 
 
 def write_load(reference: str, endless_files: Collection[str] = ()) -> str:
@@ -368,9 +366,8 @@ def _write_amounts[Type](
     ]
 
 
-def _write_net(net: Net, steps: Sequence[str]) -> tuple[list[str], list[str]]:
-    """Return the imports and the lines that make the net."""
-    imports = []
+def _write_net(net: Net, steps: Sequence[str]) -> list[str]:
+    """Return the lines that make the net."""
     copies = "" if net.copies is None else f", copies={net.copies}"
     if net.name == STACK:
         call = "pm.stack()" if net.sheets == 1 else f"pm.stack({net.sheets})"
@@ -379,31 +376,24 @@ def _write_net(net: Net, steps: Sequence[str]) -> tuple[list[str], list[str]]:
     elif net.entry is None:
         call = f"pm.Topology({quote(net.name)}{copies})"
     else:
-        imports.append("from pormake.nets.cgd import read_cgd_nets")
         call = (
             f"pm.Topology.from_net(\n    "
-            f"read_cgd_nets({quote(net.name)})[{net.entry}]{copies}\n)"
+            f"pm.read_cgd_nets({quote(net.name)})[{net.entry}]{copies}\n)"
         )
     if net.supercell != (1, 1, 1):
         call += f" * {net.supercell}"
     lines = [f"topology = {call}"]
-    functions = set()
     for number, step in enumerate(net.symmetry):
         if step == P1:
-            functions.add("to_p1")
-            lines.append("topology = to_p1(topology)")
+            lines.append("topology = pm.to_p1(topology)")
             continue
-        functions |= {"lower_symmetry", "maximal_subgroups"}
         if number < len(steps):
             lines.append(f"# {steps[number]}")
         lines += [
-            f"step = maximal_subgroups(topology)[{step}]",
-            "topology = lower_symmetry(topology, step)",
+            f"step = pm.maximal_subgroups(topology)[{step}]",
+            "topology = pm.lower_symmetry(topology, step)",
         ]
-    if functions:
-        names = ", ".join(sorted(functions))
-        imports.append(f"from pormake.nets.subgroups import {names}")
-    return imports, lines
+    return lines
 
 
 def _name_joined_nodes(

@@ -48,11 +48,16 @@ cut_blocks, find_periodic_blocks, load_periodic_block, stack
     Make a rod or sheet from a crystal, find and load bundled ones, and
     arrange sheets without connection points.
 decompose
-    Take a crystal apart into building blocks and their net.
+    Take a crystal apart into building blocks and their net. It raises
+    DecompositionError if the file does not tell enough.
 draw_linkers, draw_nodes
     Choose at random what to leave out.
 find_doubts
     Tell what speaks against a framework.
+find_strands
+    Find the edges of a net on which rods or sheets can lie.
+lower_symmetry, maximal_subgroups, to_p1
+    Split the slot types of a net by removing symmetry.
 make_supercell, draw_blocks, remove_blocks
     Repeat the cell of a finished framework, choose some of its blocks, and leave
     them out.
@@ -63,6 +68,8 @@ log
     Switches for the messages, such as ``log.disable_print()``.
 rank_nets
     Find the nets that suit the shapes of building blocks.
+read_cgd_nets
+    Read all nets of a file, for ``Topology.from_net``.
 stack_layers
     Stack the layers of a finished framework in another way.
 utils
@@ -96,7 +103,9 @@ if TYPE_CHECKING:
     from .blocks.single_atoms import single_atom
     from .compat import utils
     from .database import Database
-    from .decomposer import Decomposition, decompose
+    from .decomposer import Decomposition, DecompositionError, decompose
+    from .nets.cgd import read_cgd_nets
+    from .nets.subgroups import lower_symmetry, maximal_subgroups, to_p1
     from .nets.topology import Topology
     from .packing.packing import (
         interpenetrate,
@@ -106,6 +115,7 @@ if TYPE_CHECKING:
     from .packing.supercells import make_supercell
     from .platform import log
     from .ranking.nets import rank_nets
+    from .rods_sheets.mixed_nets import find_strands
     from .rods_sheets.periodic_builder import PeriodicBuilder, stack
 
 __version__ = _package_version()
@@ -117,6 +127,7 @@ _MODULE_OF = {
     "BuildingBlock": "blocks.building_block",
     "Database": "database",
     "Decomposition": "decomposer",
+    "DecompositionError": "decomposer",
     "Framework": "assembly.framework",
     "Locator": "assembly.locator",
     "PeriodicBlock": "blocks.periodic_block",
@@ -131,17 +142,22 @@ _MODULE_OF = {
     "draw_nodes": "assembly.draws",
     "find_doubts": "assembly.doubts",
     "find_periodic_blocks": "blocks.periodic_index",
+    "find_strands": "rods_sheets.mixed_nets",
     "interpenetrate": "packing.packing",
     "load_periodic_block": "blocks.periodic_index",
+    "lower_symmetry": "nets.subgroups",
     "make_supercell": "packing.supercells",
     "max_interpenetration": "packing.packing",
+    "maximal_subgroups": "nets.subgroups",
     "rank_nets": "ranking.nets",
+    "read_cgd_nets": "nets.cgd",
     "remove_blocks": "assembly.defects",
     "remove_linkers": "assembly.capping",
     "remove_nodes": "assembly.capping",
     "single_atom": "blocks.single_atoms",
     "stack": "rods_sheets.periodic_builder",
     "stack_layers": "packing.packing",
+    "to_p1": "nets.subgroups",
     "vacancy": "assembly.capping",
 }
 
@@ -150,6 +166,7 @@ __all__ = [
     "BuildingBlock",
     "Database",
     "Decomposition",
+    "DecompositionError",
     "Framework",
     "Locator",
     "PeriodicBlock",
@@ -164,19 +181,24 @@ __all__ = [
     "draw_nodes",
     "find_doubts",
     "find_periodic_blocks",
+    "find_strands",
     "interpenetrate",
     "load_periodic_block",
     # Scripts use this and ``utils`` after ``from pormake import *``.
     "log",
+    "lower_symmetry",
     "make_supercell",
     "max_interpenetration",
+    "maximal_subgroups",
     "rank_nets",
+    "read_cgd_nets",
     "remove_blocks",
     "remove_linkers",
     "remove_nodes",
     "single_atom",
     "stack",
     "stack_layers",
+    "to_p1",
     "utils",
     "vacancy",
 ]

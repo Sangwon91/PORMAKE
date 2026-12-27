@@ -26,6 +26,7 @@ New in this version, and what to change in old scripts: [CHANGELOG.md](./CHANGEL
 - [Command line and web page](#command-line-and-web-page)
 - [With an AI agent](#with-an-ai-agent)
 - [Examples](#examples): [HKUST-1](#1-construction-of-hkust-1) · [linkers](#2-inserting-edge-building-block-to-hkust-1) · [chimera MOFs](#3-construction-of-chimera-mof) · [RMSD](#4-calculation-of-rmsd-between-node-and-building-block) · [low-symmetry blocks](#5-simple-example-of-mof-construction-using-low-symmetry-building-blocks) · [custom blocks](#6-custom-building-block) · [any net of RCSR](#7-any-net-of-rcsr-by-name) · [layers](#8-layers) · [MOF-5](#9-orientation-of-linkers-and-nodes-mof-5) · [lower symmetry](#10-more-freedom-by-lowering-the-symmetry) · [rods and sheets](#11-rods-and-sheets) · [missing linkers and clusters](#12-missing-linkers-and-clusters) · [bent linkers](#13-bent-linkers-zif-8) · [taking a crystal apart](#14-taking-a-crystal-apart) · [partial charges](#15-partial-charges) · [exact symmetry](#16-blocks-with-exact-symmetry)
+- [What stays the same in new versions](#what-stays-the-same-in-new-versions)
 - [How to cite](#how-to-cite)
 - [Contributions](#contributions)
 
@@ -922,7 +923,7 @@ A larger cell is taken up to 5000 atoms. `max_enlarged_atoms` changes this limit
 
 A linker between single atoms can turn freely, and many turns are equally good. Then the net decides. Its symmetry makes linkers equivalent, and `Builder` turns these alike as far as the shape of the linker allows. 2-Methylimidazolate on `sod` gets the space group of ZIF-8 in this way (I-43m), see [below](#13-bent-linkers-zif-8). The hydrogen atoms of its methyl groups follow it, too, as far as three hydrogen atoms can and as they have room. A linker with two different ends gets a regular order of its ends as well.
 
-`optimize_orientation=False` leaves it arbitrary, as before version 0.3. If you know better how a block should be placed, give the order of its connection points for each slot: `permutations={0: [0, 1, 2, 3, 4, 5]}`. They are never changed. `info["permutations"]` holds the ones that were used. They belong to the cells that `info["supercell"]` names, so build on these to get the same structure again:
+`optimize_orientation=False` leaves it arbitrary, as in version 0.2. If you know better how a block should be placed, give the order of its connection points for each slot: `permutations={0: [0, 1, 2, 3, 4, 5]}`. They are never changed. `info["permutations"]` holds the ones that were used. They belong to the cells that `info["supercell"]` names, so build on these to get the same structure again:
 
 ```python
 again = builder.build_by_type(
@@ -943,10 +944,8 @@ atoms: 424 strain: 0.00
 In `pcu`, symmetry makes all nodes equivalent, so all of them get the same building block. Removing some of the symmetry splits them into several types, each with its own block. `maximal_subgroups` lists the smallest possible steps:
 
 ```python
-from pormake.nets.subgroups import lower_symmetry, maximal_subgroups, to_p1
-
 net = pcu * 2
-reductions = maximal_subgroups(net)
+reductions = pm.maximal_subgroups(net)
 for reduction in reductions:
     if reduction.splits:
         print(reduction)
@@ -961,7 +960,7 @@ Im-3m (k, index 4): 2 node types, 2 edge types
 The first one is the checkerboard: every node has only neighbors of the other type. The second one separates one direction from the other two, so that pillars can differ from layers. Slot numbers stay the same.
 
 ```python
-tetragonal = lower_symmetry(net, reductions[1])
+tetragonal = pm.lower_symmetry(net, reductions[1])
 tetragonal.describe(symmetry_edge_type=True)
 ```
 
@@ -993,7 +992,7 @@ print(MOF.atoms.cell.lengths().round(1))
 [33.1 25.9 25.9]
 ```
 
-You can lower the result again. `to_p1(net)` goes to the end at once, where every slot has its own type.
+You can lower the result again. `pm.to_p1(net)` goes to the end at once, where every slot has its own type.
 
 ### 11. Rods and sheets
 
@@ -1125,10 +1124,8 @@ A layer says which blocks are neighbors, but not how many linkers there are per 
 A rod can also lie on a net that repeats in three directions, as in the literature: MOF-74 is `etb` there and MIL-53 `sra`. Give the rod for the nodes and for the edges that it runs along. `find_strands` lists the edge classes that go on without end, with the connection points that a rod on them needs per period:
 
 ```python
-from pormake.rods_sheets.mixed_nets import find_strands
-
 etb, zinc = database.get_topo("etb"), database.get_bb("Zn-MOF-74")
-print(find_strands(etb))
+print(pm.find_strands(etb))
 MOF74 = periodic_builder.build_by_type(
     topology=etb,
     node_bbs={0: zinc},
@@ -1429,7 +1426,7 @@ the crystal. Use `parts.replace(...).build()` to keep their places and turns.
 
 `parts.write("parts")` saves the types and a recipe for the files in
 `decomposition.json`. If no net can describe the units, `blocks_by_type` raises
-`DecompositionError` with the reason.
+`pm.DecompositionError` with the reason.
 
 Some options for real crystals:
 
@@ -1504,6 +1501,23 @@ Fm-3m (225)
 ```
 
 No atom moves by more than 0.1 Å; `symmetrize=0.05` sets another limit, up to 0.5. A block whose lower symmetry is real, such as a twisted linker or a chiral one, keeps it. The option is off by default, because symmetry is all that it improves: strain and contacts change in both directions.
+
+## What stays the same in new versions
+
+A script that runs with version 1.0 runs with every version 1.x. This holds for what you use from outside, but structures can get better:
+
+| Stays the same in all versions 1.x | Can change |
+| --- | --- |
+| The names that `pormake` offers, the methods of its objects, and the names, order and defaults of their arguments ([full list](./tests/data/interface.json)) | What you import from a folder inside of the package, such as `pormake.assembly`. The addresses of version 0.2 keep working |
+| The numbers and types of the slots of a net, and the order of their neighbors | The structure that comes out, if the builder finds a better one or a mistake is corrected |
+| The names of nets and building blocks, and the numbers of the atoms in a block | The places of the atoms in a block that turns out to be wrong. A rod or sheet may be removed then, and the error says why |
+| The keys of `Framework.info` | The texts of messages, and what the commands print |
+| The commands of `pormake` and their options | The web page, and the addresses that it asks |
+| The files that PORMAKE can read | The versions of Python and of other packages that it needs |
+
+[CHANGELOG.md](./CHANGELOG.md) names every change of a result that we know of. With the same version of PORMAKE and of its packages, the same input gives the same structure, so note `pormake.__version__` with your results.
+
+Versions such as `1.0.0rc1` are candidates for testing. You only get one if you ask for it by its number: `uv add pormake==1.0.0rc1`, or `pip install pormake==1.0.0rc1`.
 
 ## How to cite
 

@@ -316,7 +316,7 @@ class Builder:
             Whether to wrap the framework into the unit cell.
         optimize_orientation : bool, optional
             ``False`` keeps the first fit found for every node and leaves
-            the rotation of linkers arbitrary, as before version 0.3. A
+            the rotation of linkers arbitrary, as in version 0.2. A
             custom locator has the same effect.
         gap : float, optional
             Distance in angstrom between the outermost atoms of neighboring

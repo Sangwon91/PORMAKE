@@ -542,7 +542,7 @@ def with_groups_along_x(name, group, places):
         for symbol, distance in group:
             atoms += ase.Atoms(symbol, [start + distance * outward])
     del atoms[list(places)]
-    return PeriodicBlock.from_atoms(name, atoms)
+    return PeriodicBlock.from_atoms(atoms, name)
 
 
 def test_arrangements_that_differ_in_their_linkers_only_are_not_copies():
@@ -615,13 +615,13 @@ def test_an_atom_overlaps_with_the_image_of_its_neighbor(sql, tmp_path):
     """Two F atoms on one Si are close anyway, but not those one period on."""
     arms = [[4, 0, 0], [-4, 0, 0], [0, 4, 0], [0, -4, 0]]
     rod = PeriodicBlock.from_atoms(
-        "short",
         ase.Atoms(
             "ZnX4",
             positions=[[0, 0, 0], *arms],
             cell=[0, 0, 4.0],
             pbc=[False, False, True],
         ),
+        "short",
         bonds=[(0, k) for k in range(1, 5)],
     )
     linker = write_linker(
@@ -727,7 +727,7 @@ def with_stereocenters(rod):
             across = np.array([0, 0, np.cos(angle)]) + np.sin(angle) * side
             arm = outward / 3 + 8**0.5 / 3 * across
             atoms += ase.Atoms(symbol, [carbon + length * arm])
-    return PeriodicBlock.from_atoms("enantiopure", atoms)
+    return PeriodicBlock.from_atoms(atoms, "enantiopure")
 
 
 def hands(framework):
@@ -782,7 +782,7 @@ def with_phosphonates(rod):
         atoms += ase.Atoms(
             "O", [center + 1.5 * (0.58 * outward - 0.81 * upward)]
         )
-    return PeriodicBlock.from_atoms("phosphonate", atoms, bonds)
+    return PeriodicBlock.from_atoms(atoms, "phosphonate", bonds)
 
 
 def neighbor_vectors(rod, atom):
@@ -841,7 +841,7 @@ def test_a_block_with_both_hands_excludes_nothing(caplog):
     guest.positions[:, 2] *= -1
     atoms += guest
 
-    sheet = PeriodicBlock.from_atoms("both hands", atoms)
+    sheet = PeriodicBlock.from_atoms(atoms, "both hands")
     assert len(sheet.stereocenters) == 2
     build(stack(), sheet, load("dabco"))
     assert "stereocenter" not in caplog.text
@@ -950,7 +950,7 @@ def test_the_result_does_not_depend_on_how_a_rod_is_stored(hcb, seed):
     matrix = np.diag(random.choice([-1.0, 1.0], 3)) @ matrix
     rod = load("Zn-MOF-74").transformed(matrix, random.uniform(-9, 9, 3))
     # The lattice vector may now point down, which files allow as well.
-    rod = PeriodicBlock.from_atoms("moved", rod.atoms, rod.bonds)
+    rod = PeriodicBlock.from_atoms(rod.atoms, "moved", rod.bonds)
     framework = build(hcb, rod, load("dobdc-ring"))
     number, cell = symmetry(framework.atoms)
     assert number == 148
@@ -1022,8 +1022,8 @@ def test_the_order_of_atoms_does_not_choose_the_arrangement(
         tmp_path / f"{name}.xyz", rows, linker.n_atoms - 1 - linker.bonds
     )
     stored = PeriodicBlock.from_atoms(
-        rod.name,
         rod.atoms[::-1],
+        rod.name,
         rod.n_atoms - 1 - rod.bonds,
     ).transformed(Rotation.from_rotvec([0, 0, 1.234]).as_matrix())
 
@@ -1170,13 +1170,13 @@ def test_connection_points_that_stay_apart_are_refused():
     x = [0.0, 3.0, 0.0, 3.0, 0.0, 5.0, 0.0, 5.0]
     z = [0.0, 0.0, -0.7, -0.7, 1.4, 1.4, 2.1, 2.1]
     sheet = PeriodicBlock.from_atoms(
-        "crooked",
         ase.Atoms(
             "C2X2C2X2",
             positions=np.column_stack([x, np.zeros(8), z]),
             cell=[12.0, 9.0, 0.0],
             pbc=[True, True, False],
         ),
+        "crooked",
         bonds=[(0, 2), (1, 3), (4, 6), (5, 7)],
     )
     with pytest.raises(PeriodicBuildError, match=r"is 1\.00 angstrom away"):

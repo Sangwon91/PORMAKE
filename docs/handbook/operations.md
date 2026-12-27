@@ -64,6 +64,8 @@ Windows, run `make` in Git Bash.
 | Add an option to the command or web page | The Python API first, then `src/pormake/web/selection.py`, which both share, and the module of the command in `src/pormake/cli/` |
 | Change what agents know about PORMAKE | `skills/pormake/`. `tests/test_skill.py` runs its code, but only a reader can tell whether the advice is good |
 | Use a module of another folder that is not declared yet | `__all__` in the `__init__.py` of that folder, see [architecture.md](architecture.md#folders) |
+| Offer another function or option to scripts | `_MODULE_OF` and `__all__` in `src/pormake/__init__.py`, then `make data-interface`. It stays until the next major version, so choose its name and the order of its arguments like those of its neighbors |
+| Rename something that scripts use | Add the new name and keep the old one, which calls it. The docstring of the old one says what to use. The next major version removes it |
 | Move a module that was in a release | Enter its old address in `NEW_ADDRESSES` in `src/pormake/compat/old_addresses.py` |
 
 ## Dependencies
@@ -153,8 +155,16 @@ workflow file directly (OIDC), so there is no token to keep.
 2. Merge it after the checks have passed.
 3. Tag the merge commit as `vX.Y.Z`, with the `v`, and push the tag.
 4. In the next pull request, set the version of the coming release with `.dev0` at the
-   end, such as `make version VERSION=0.4.0.dev0`. A package built from the repository is then
+   end, such as `make version VERSION=1.1.0.dev0`. A package built from the repository is then
    not mistaken for the one on PyPI.
+
+Which number comes next depends on what users notice:
+
+| The release has | After 1.0.0 comes |
+| --- | --- |
+| Corrections only | 1.0.1 |
+| New names, options or blocks, or better structures | 1.1.0 |
+| Something gone or different in `tests/data/interface.json` | 2.0.0 |
 
 `.github/workflows/release.yml` then checks that the tag equals the version and that
 the changelog has a section for it, runs all checks again, uploads the files that
@@ -172,6 +182,25 @@ make release-check TAG=vX.Y.Z
 > Do not rename `release.yml` and do not add `environment:` to its jobs. PyPI
 > identifies the publisher by both, and publishing would fail. A version on PyPI
 > cannot be replaced; a mistake needs a new version number.
+
+### Try a release out first
+
+A release with many changes goes out as a candidate, `1.0.0rc1`, and becomes `1.0.0` after some
+weeks without a serious problem. uv and pip install a candidate only for those who ask for this
+version, and GitHub marks it as a pre-release. The steps are those above, with these differences:
+
+- The section `## [1.0.0rc1]` of the changelog holds everything since the last full version.
+- If somebody finds a problem, correct it in a pull request to `main` and release `1.0.0rc2`. Its
+  section lists only what is different from `1.0.0rc1`. A number is never used twice: PyPI refuses
+  a second file for it, even if the first one was deleted.
+- Only corrections go into the next candidate. New features wait for `1.1.0`, because they would
+  have to be tried out as long again.
+- A name or an argument can still change between candidates. Edit the records by hand then.
+- If a candidate does harm, such as a wrong structure without a warning, yank it on PyPI as well.
+  It stays there for those who named this version, and nobody else gets it.
+- Between two candidates, `main` has the version `1.0.0rc2.dev0`.
+- `1.0.0` has the code of the last candidate. Its section of the changelog joins those of all
+  candidates, without the problems that only they had.
 
 The package contains neither `docs/` nor `.github/`. The wheel is about 2 MB.
 `Database` reads its files from the installed package, so a new kind of data file must

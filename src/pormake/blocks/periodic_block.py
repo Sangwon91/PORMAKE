@@ -139,8 +139,8 @@ class PeriodicBlock:
     @classmethod
     def from_atoms(
         cls,
-        name: str,
         atoms: ase.Atoms,
+        name: str,
         bonds: ArrayLike | None = None,
         bond_types: Sequence[str] | None = None,
         *,
@@ -151,10 +151,10 @@ class PeriodicBlock:
 
         Parameters
         ----------
-        name : str
-            Name of the block.
         atoms : ase.Atoms
             One period. ``atoms.pbc`` tells rods from sheets as in a file.
+        name : str
+            Name of the block.
         bonds : array_like of int, shape (n_bonds, 2), optional
             Bonded pairs. Found from the distances if omitted.
         bond_types : list of str, optional
@@ -835,7 +835,7 @@ def _unit(
     cell[list(pbc)] = lattice
     atoms.set_cell(cell)
     atoms.set_pbc(pbc)
-    block = PeriodicBlock.from_atoms(name, atoms)
+    block = PeriodicBlock.from_atoms(atoms, name)
     # Put the unit at the origin, where rotations about its axis are easy.
     block.atoms.positions -= np.mean(
         block.connection_points if points else block.atoms.positions, axis=0

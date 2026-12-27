@@ -9,6 +9,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changes that affect existing scripts
 
+From version 1.0 on, scripts keep running until version 2.0. The README tells
+[what this promise includes](./README.md#what-stays-the-same-in-new-versions).
+
 Apart from the eight nets below, slot numbers are the same as in 0.2.3, so
 `bbs[33] = block` still means the same slot. The names of the public classes and
 methods are the same as well, but for the older decomposer. Please check these points:
@@ -289,8 +292,8 @@ methods are the same as well, but for the older decomposer. Please check these p
   `N_octahedral_Fe`. Cyanide, carbonyl, alkynyl and carbene groups are known to bind there.
 - Warnings about bonds between blocks that are longer than 3.5 Å, nets that can fold up,
   and cells without room for their atoms.
-- `pormake.nets.subgroups`: `maximal_subgroups`, `lower_symmetry` and `to_p1` split node
-  and edge types by removing symmetry. They also work in a web browser (Pyodide), as does
+- `maximal_subgroups`, `lower_symmetry` and `to_p1` split node and edge types by removing
+  symmetry. They also work in a web browser (Pyodide), as does
   `info["settled_symmetry"]`, because PORMAKE finds the names of space groups without spglib.
 - Symmetry classes of edges (negative numbers) as keys of `edge_bbs`, so that
   different edges between the same node types can get different linkers. Keys like `(1, 0)`
@@ -337,8 +340,7 @@ methods are the same as well, but for the older decomposer. Please check these p
   chain, `PeriodicBuilder` takes ordinary blocks on some of the nodes, for example linkers with
   three or four connection points between rods. On a net that repeats in three directions, a rod
   takes a whole strand of nodes and edges, so MOF-74 can be built on `etb` and MIL-53 on `sra`.
-  `find_strands` in `pormake.rods_sheets.mixed_nets` lists the strands of a net, and `list_strands`
-  tells their nodes as well. Defects and repeated nets work there, too. Blocks that do not fit
+  `find_strands` lists the strands of a net. Defects and repeated nets work there, too. Blocks that do not fit
   are refused, and the error names the joint that is farthest from closing. The web page does all
   of this: it offers the strands of a net, and only blocks whose connection points can match.
 - 1,691 rods and 404 sheets from crystals of CoRE MOF 2019, called `R1`, `S1` and so on. Each is

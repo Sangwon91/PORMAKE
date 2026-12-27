@@ -51,7 +51,7 @@ def rod(side):
         cell=[0, 0, 2.5],
         pbc=[False, False, True],
     )
-    return PeriodicBlock.from_atoms("rod", atoms, [(0, 1), (0, 2), (0, 3)])
+    return PeriodicBlock.from_atoms(atoms, "rod", [(0, 1), (0, 2), (0, 3)])
 
 
 @pytest.mark.parametrize("side", [1, -1])

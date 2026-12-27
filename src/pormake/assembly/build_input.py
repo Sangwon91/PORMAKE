@@ -242,7 +242,7 @@ def check_permutations(
         logger.warning(
             "The permutations given for %d nodes of %s fit badly, with an "
             "RMSD of up to %.2f where %.2f is possible. The order of the "
-            "neighbors of a slot changed in version 0.3, so permutations "
+            "neighbors of a slot changed in version 1.0, so permutations "
             "saved with earlier versions cannot be used.",
             len(misfits),
             topology.name,

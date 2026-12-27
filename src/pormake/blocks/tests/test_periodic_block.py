@@ -49,7 +49,7 @@ def chain():
         cell=[0, 0, 4],
         pbc=[False, False, True],
     )
-    return PeriodicBlock.from_atoms("chain", atoms)
+    return PeriodicBlock.from_atoms(atoms, "chain")
 
 
 def test_bonds_reach_into_the_next_period(chain):
@@ -114,7 +114,7 @@ def test_every_bundled_block_loads_and_names_its_source(name):
     if isinstance(block, BuildingBlock):
         return
     assert "source" in block.atoms.info
-    found = PeriodicBlock.from_atoms(name, block.atoms)
+    found = PeriodicBlock.from_atoms(block.atoms, name)
     assert sorted(map(sorted, found.bonds.tolist())) == sorted(
         map(sorted, block.bonds.tolist())
     )
@@ -307,7 +307,7 @@ def test_only_centers_with_four_different_groups_are_stereocenters():
             pbc=[False, False, True],
         )
         rod = PeriodicBlock.from_atoms(
-            "rod", atoms, bonds=[(1, 0), (1, 2), (1, 3), (1, 4)]
+            atoms, "rod", bonds=[(1, 0), (1, 2), (1, 3), (1, 4)]
         )
         assert rod.stereocenters.tolist() == expected
 
@@ -339,5 +339,5 @@ def test_bonds_to_metal_atoms_make_no_stereocenter(symbols, bonds, expected):
     atoms = ase.Atoms(symbols, cell=[0, 0, 40], pbc=[False, False, True])
     atoms.positions[:, 2] = np.arange(len(atoms))
     bonds = [(0, 1), (0, 2), (0, 3), (0, 4), *bonds]
-    rod = PeriodicBlock.from_atoms("rod", atoms, bonds)
+    rod = PeriodicBlock.from_atoms(atoms, "rod", bonds)
     assert rod.stereocenters.tolist() == expected

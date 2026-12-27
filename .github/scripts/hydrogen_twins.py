@@ -139,7 +139,7 @@ def _without_hydrogen(block: PeriodicBlock) -> Shape:
     new = np.cumsum(keep) - 1
     bonds = [(new[i], new[j]) for i, j in block.bonds if keep[i] and keep[j]]
     return shape_of_block(
-        PeriodicBlock.from_atoms(block.name, block.atoms[keep], bonds)
+        PeriodicBlock.from_atoms(block.atoms[keep], block.name, bonds)
     )
 
 

@@ -99,7 +99,7 @@ if fits:
 
 The search tries up to three layers of RCSR with one node type, or a stack for a sheet. A sheet needs no download. Increase `n_built` to try more layers. Check the doubts even when the strain per junction is low. For mixed nodes, choose the net yourself.
 
-In MOF-74 and MIL-53 the metal atoms form chains without an end. No finite node can stand for one. `PeriodicBuilder` puts a rod on the node of the flat net that is seen along the rods, and a sheet on `pm.stack()`. Ordinary blocks can take the other nodes of such a net. On a net in three directions, such as `etb` for MOF-74, a rod takes the nodes and the edges that it runs along: `help(pormake.rods_sheets.mixed_nets.find_strands)`.
+In MOF-74 and MIL-53 the metal atoms form chains without an end. No finite node can stand for one. `PeriodicBuilder` puts a rod on the node of the flat net that is seen along the rods, and a sheet on `pm.stack()`. Ordinary blocks can take the other nodes of such a net. On a net in three directions, such as `etb` for MOF-74, a rod takes the nodes and the edges that it runs along: `help(pm.find_strands)`.
 
 ```python
 for entry in pm.find_periodic_blocks(kind="rod", metals="Fe", linker="E14"):
@@ -136,7 +136,7 @@ for slot in net.edge_indices[::4]:
 framework = builder.build(net, blocks)
 ```
 
-Linkers of different length strain the structure. For an ordered arrangement of two metals or linkers, `pormake.nets.subgroups.lower_symmetry` splits a node or edge type.
+Linkers of different length strain the structure. For an ordered arrangement of two metals or linkers, `pm.lower_symmetry` splits a node or edge type.
 
 ## Crystals
 
