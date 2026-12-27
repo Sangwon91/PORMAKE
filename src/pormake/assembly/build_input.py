@@ -144,6 +144,7 @@ def share_equal_blocks(bbs: Blocks) -> list[BuildingBlock | None]:
                     bb.atoms.positions,
                     bb.connection_point_indices,
                     bb.bonds,
+                    bb.has_several_bonds,
                 )
             )
             bb = known.setdefault((bb.name, *key), bb)
@@ -281,7 +282,9 @@ def report_unused_mirror_images(
         if other < own - MIN_MIRROR_GAIN:
             centers[bb.name] = [
                 f"{bb.atoms.symbols[k]}{k}"
-                for k in find_stereocenters(bb.atoms.numbers, bb.bonds)
+                for k in find_stereocenters(
+                    bb.atoms.numbers, bb.bonds, joint_bonds=bb.has_several_bonds
+                )
             ]
     for name, atoms in centers.items():
         logger.info(

@@ -22,6 +22,7 @@ from .fits import Fit, good_fits
 from .laying_linkers import stand_up
 from .open_ends import turn_to_open_ends
 from .orientation import NodeChoice, NodeOrientations
+from .several_bonds import IncompatibleJoint
 from .task import Task
 
 # A structure with less strain per edge than this needs no further attempts to
@@ -174,7 +175,12 @@ def _list_fits(
         )
         if key not in known:
             points = bb.local_structure().positions
-            known[key] = good_fits(target, points, gains[id(bb)], order)
+            widths = None
+            if bb.has_several_bonds:
+                widths = np.array(list(map(len, bb.holders)))
+            known[key] = good_fits(
+                target, points, gains[id(bb)], order, widths=widths
+            )
         fits[i] = known[key]
     return fits
 
@@ -194,6 +200,7 @@ class _Trials:
         """Start without any structure of this search."""
         self.task, self.built = task, built
         self.drafts: dict[tuple[int, ...], Draft] = {}
+        self.refusal: IncompatibleJoint | None = None
         self.mirror_images: dict[int, BuildingBlock] = {}
         self.enough = SMALL_STRAIN * len(task.edges)
 
@@ -213,8 +220,13 @@ class _Trials:
         """Build choices for several shapes of the net, and return the best so far."""
         for choices in groups:
             self._try(choices)
-            if self.drafts[find_best(self.drafts)].strain < self.enough:
+            if (
+                self.drafts
+                and self.drafts[find_best(self.drafts)].strain < self.enough
+            ):
                 break
+        if not self.drafts and self.refusal is not None:
+            raise self.refusal
         return find_best(self.drafts)
 
     def _try(self, choices: list[NodeChoice]) -> None:
@@ -223,7 +235,10 @@ class _Trials:
         for choice in choices:
             if choice.states in self.drafts:
                 continue
-            self.drafts[choice.states] = draft = self.build(choice)
+            draft = self.build(choice)
+            if draft is None:
+                continue
+            self.drafts[choice.states] = draft
             logger.debug(
                 "Arrangement %d: strain %.4g, RMSD %.3f, misfit %.3f. It "
                 "is %sproven that no other suits this net better.",
@@ -242,14 +257,19 @@ class _Trials:
                 return
             strains.append(draft.strain)
 
-    def build(self, choice: NodeChoice) -> Draft:
+    def build(self, choice: NodeChoice) -> Draft | None:
         """Return the structure for a choice of fits."""
         key = tuple(
             (fit.mirrored, tuple(fit.permutation))
             for fit in choice.fits.values()
         )
         if key not in self.built:
-            self.built[key] = self._assemble(choice)
+            try:
+                self.built[key] = self._assemble(choice)
+            except IncompatibleJoint as error:
+                # A different orientation can put like ends together.
+                self.refusal = error
+                return None
         return self.built[key]
 
     def _assemble(self, choice: NodeChoice) -> Draft:

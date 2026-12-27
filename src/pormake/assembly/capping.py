@@ -689,6 +689,13 @@ def _cap_towards_neighbors[Kind: Block](
     # a permutation says otherwise, it caps the other end.
     if topology.node_types[first] > topology.node_types[second]:
         first, second = second, first
+    for node in (first, second):
+        block = bbs[node]
+        if block is not None and block.has_several_bonds:
+            raise ValueError(
+                f"A connection of {block.name} stands for several bonds, and a "
+                "cap closes only one"
+            )
     beyond = [filled(bbs, i) for i in [first] * size + [second] * size]
     bbs[slot] = cap_ends(
         linker,

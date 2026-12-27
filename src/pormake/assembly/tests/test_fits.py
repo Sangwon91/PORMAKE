@@ -153,3 +153,13 @@ def test_mirror_images_can_be_allowed_and_forbidden(database, propeller):
         assert mirror_gain(block, mirror=False) == np.inf
     # An achiral block is its own mirror image.
     assert mirror_gain(database.get_bb("N16"), mirror=False) == 0
+
+
+def test_a_shared_point_can_face_each_neighbour_of_a_distorted_slot():
+    """An exact geometric fit can put the chelate on the wrong neighbour."""
+    points = TETRAHEDRON.copy()
+    points[0] += [0.08, 0.15, -0.12]
+    points /= np.linalg.norm(points, axis=1, keepdims=True)
+    widths = np.array([2, 1, 1, 1])
+    fits = good_fits(points, points, widths=widths)
+    assert {list(fit.permutation).index(0) for fit in fits} == set(range(4))

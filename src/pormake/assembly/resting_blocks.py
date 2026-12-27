@@ -33,7 +33,14 @@ from .moving_vectors import (
     lengths_of,
 )
 from .rigid_blocks import STRAINED, RigidBlocks
-from .twist import Groups, connection_groups, cross, cross_rows, unit
+from .twist import (
+    Groups,
+    connection_groups,
+    cross,
+    cross_rows,
+    outward_directions,
+    unit,
+)
 
 # Weight of the squared way (angstrom) of a net or layer from its place. It is small enough
 # not to push atoms together, and large enough for the search to notice.
@@ -55,11 +62,14 @@ class Newcomer:
     is_same : numpy.ndarray of bool, shape (n,)
         Whether even the atoms around are the same, so that they can be as close to
         those of the neighbor as in the crystal.
+    is_copy : bool
+        Whether the entire block fits the old one and lies in its place.
     """
 
     turn: NDArray[np.float64]
     lays: NDArray[np.float64]
     is_same: NDArray[np.bool_]
+    is_copy: bool = False
 
 
 def compare_ends(
@@ -67,6 +77,8 @@ def compare_ends(
     old: Block,
     points: NDArray[np.int64],
     turn: NDArray[np.float64],
+    *,
+    is_copy: bool = False,
 ) -> Newcomer:
     """Compare the ends of a block with those of the one whose place it takes.
 
@@ -78,7 +90,16 @@ def compare_ends(
         The connection point of the new block for every one of the old one.
     turn : numpy.ndarray of shape (3, 3)
         How the new block is turned at first, for row vectors.
+    is_copy : bool, optional
+        Whether the entire block already lies on a copy of itself.
     """
+    if is_copy:
+        return Newcomer(
+            turn,
+            np.tile(turn, (len(points), 1, 1)),
+            np.ones(len(points), bool),
+            True,
+        )
     ours, theirs = (_Ends.of(block) for block in (new, old))
     lays = np.zeros((len(points), 3, 3))
     is_same = np.zeros(len(points), dtype=bool)
@@ -114,7 +135,7 @@ class _Ends(NamedTuple):
         around = finite_around(block)
         groups = connection_groups(around)
         atoms = around.atoms[groups.attached]
-        ways = unit(around.connection_points - atoms.positions)
+        ways = outward_directions(around, groups.attached)
         return cls(groups, ways, atoms.numbers.tolist())
 
     def elements_at(self, point: int) -> tuple[int, list[int], list[int]]:
@@ -161,7 +182,8 @@ class RestingBlocks(RigidBlocks):
         self.at_rest = np.array([one is None for one in newcomers], dtype=bool)
         self._held: _Held | None = None
         super().__init__(blocks, joints, cell, periods)
-        self._pairs.accept(self.placed, self.at_rest)
+        same = np.array([one is None or one.is_copy for one in newcomers])
+        self._pairs.accept(self.placed, same)
 
     def hold(
         self,

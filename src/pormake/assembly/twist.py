@@ -38,6 +38,7 @@ from ase.data import vdw_radii
 from numpy.typing import ArrayLike, NDArray
 
 from ..blocks.building_block import BuildingBlock
+from ..blocks.periodic_block import Block, PeriodicBlock
 from ..nets.topology import Topology
 from ..platform.ase_values import cell_of
 from .choice import SAME_COST
@@ -96,6 +97,9 @@ REFERENCE = np.array([1.0, np.sqrt(2.0), np.pi])
 # Both sides of a linker are alike if its atoms are balanced within this
 # (angstrom).
 SAME_SIDE = 1e-3
+
+# Below this distance from the middle of the atoms a point tells no direction.
+_NO_DIRECTION = 0.1
 
 
 @dataclass(frozen=True, slots=True)
@@ -254,14 +258,25 @@ def connection_groups(bb: BuildingBlock) -> Groups:
     hidden = set(points)
 
     attached = bb.anchors.tolist()
+    # The atoms that hold a neighbor together are not next to each other through it.
+    beside = bb.holders if bb.has_several_bonds else [()] * len(attached)
     members = []
-    for atom in attached:
-        near = {} if atom < 0 else dict.fromkeys(bonded[atom], 1)
-        for k in bonded[atom]:
+    for atom, others in zip(attached, beside, strict=True):
+        first = (
+            bonded[atom]
+            if not others
+            else [k for i in others for k in bonded[i]]
+        )
+        near = {} if atom < 0 else dict.fromkeys(first, 1)
+        for k in first:
             for m in bonded[k]:
                 near.setdefault(m, 2)
         members.append(
-            [(k, n) for k, n in near.items() if k != atom and k not in hidden]
+            [
+                (k, n)
+                for k, n in near.items()
+                if k != atom and k not in hidden and k not in others
+            ]
         )
 
     size = max(map(len, members))
@@ -273,7 +288,7 @@ def connection_groups(bb: BuildingBlock) -> Groups:
     corners = _find_corners(bb.atoms.positions)
     straight = bb.is_edge and is_straight(bb)
     return Groups(
-        _normals(bb.atoms.positions, bonded, points, attached),
+        _normals(bb, bonded, points, attached),
         bb.atoms.positions[atoms] - bb.connection_points[:, np.newaxis],
         bonds,
         bb.atoms.numbers[atoms],
@@ -336,6 +351,9 @@ def connection_normals(bb: BuildingBlock) -> NDArray[np.float64]:
     neighbors of that atom. Straight chains such as an alkyne are followed
     to their end first, since they are conjugated with what comes after.
 
+    If the connection point stands for several bonds, the plane is that of their atoms
+    and the point. Where two such points meet, equal planes bring the partners together.
+
     Parameters
     ----------
     bb : BuildingBlock
@@ -350,7 +368,7 @@ def connection_normals(bb: BuildingBlock) -> NDArray[np.float64]:
         at open ends.
     """
     return _normals(
-        bb.atoms.positions,
+        bb,
         _bonded(bb),
         bb.connection_point_indices.tolist(),
         bb.anchors.tolist(),
@@ -358,13 +376,14 @@ def connection_normals(bb: BuildingBlock) -> NDArray[np.float64]:
 
 
 def _normals(
-    positions: NDArray[np.float64],
+    bb: BuildingBlock,
     bonded: list[list[int]],
     points: list[int],
     attached: list[int],
 ) -> NDArray[np.float64]:
     """Return the normals next to connection points and the atoms behind them."""
-    return np.array(
+    positions = bb.atoms.positions
+    normals = np.array(
         [
             np.zeros(3)
             if atom < 0
@@ -372,6 +391,35 @@ def _normals(
             for point, atom in zip(points, attached, strict=True)
         ]
     )
+    if bb.has_several_bonds:
+        for k, atoms in enumerate(bb.holders):
+            if len(atoms) > 1:
+                normals[k] = _normal_beside(
+                    positions[atoms], positions[points[k]]
+                )
+    return normals
+
+
+def _normal_beside(
+    holders: NDArray[np.float64], point: NDArray[np.float64]
+) -> NDArray[np.float64]:
+    """Return the unit normal of the plane of a point and the atoms that hold it.
+
+    It is zero if they are in no plane, or on a line.
+    """
+    middle = holders.mean(axis=0)
+    axis = point - middle
+    length = np.linalg.norm(axis)
+    if length < SAME_SIDE:
+        return np.zeros(3)
+    axis /= length
+    across = holders - middle
+    across -= np.outer(across @ axis, axis)
+    spread, directions = np.linalg.eigh(across.T @ across)
+    # The first one is that of the axis, along which nothing is left.
+    if spread[2] < SAME_SIDE or spread[1] > MAX_OUT_OF_PLANE_SPREAD * spread[2]:
+        return np.zeros(3)
+    return cross(axis, directions[:, 2])
 
 
 def _bonded(bb: BuildingBlock) -> list[list[int]]:
@@ -677,7 +725,38 @@ def hook(
     here = bb.connection_points[point]
     if groups.attached[point] < 0:
         return here, None
+    if bb.has_several_bonds:
+        return here, unit(_arm(bb, point, groups.attached[point]))
     return here, unit(here - bb.atoms.positions[groups.attached[point]])
+
+
+def _arm(block: BuildingBlock, point: int, anchor: int) -> NDArray[np.float64]:
+    """Return the vector from the mean of the holders to the point."""
+    here = block.connection_points[point]
+    atoms = block.holders[point]
+    if len(atoms) > 1:
+        arm = here - block.atoms.positions[atoms].mean(axis=0)
+        if np.linalg.norm(arm) > _NO_DIRECTION:
+            return arm
+    return here - block.atoms.positions[anchor]
+
+
+def outward_directions(
+    block: Block, anchors: Sequence[int]
+) -> NDArray[np.float64]:
+    """Return unit vectors towards the connection points, shape (n, 3).
+
+    Each starts at the middle of the atoms behind the point. At a rod or sheet
+    the anchor belongs to one period. Open ends have no direction.
+    """
+    match block:
+        case BuildingBlock() if block.has_several_bonds:
+            return unit([_arm(block, k, a) for k, a in enumerate(anchors)])
+        case BuildingBlock() | PeriodicBlock():
+            return unit(
+                block.connection_points
+                - block.atoms.positions[np.asarray(anchors, dtype=int)]
+            )
 
 
 def axis_frame(axis: ArrayLike) -> NDArray[np.float64]:

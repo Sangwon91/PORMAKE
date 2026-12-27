@@ -98,7 +98,11 @@ def mirror_gain(bb: BuildingBlock, mirror: bool | None = None) -> float:
     """
     if mirror or is_achiral(bb):
         return 0.0
-    if mirror is False or len(find_stereocenters(bb.atoms.numbers, bb.bonds)):
+    if mirror is False or len(
+        find_stereocenters(
+            bb.atoms.numbers, bb.bonds, joint_bonds=bb.has_several_bonds
+        )
+    ):
         return math.inf
     return MIN_MIRROR_GAIN
 
@@ -108,6 +112,8 @@ def good_fits(
     points: NDArray[np.float64],
     gain: float = math.inf,
     permutation: NDArray[np.int64] | None = None,
+    *,
+    widths: NDArray[np.int64] | None = None,
 ) -> list[Fit]:
     """Find every way to fit connection points that is as good as the best.
 
@@ -126,6 +132,9 @@ def good_fits(
         considered.
     permutation : numpy.ndarray of int, optional
         The only order of the points to consider.
+    widths : numpy.ndarray of int, optional
+        Bond counts of the points. Keep good fits for each way of
+        distributing these counts among the neighbours.
 
     Returns
     -------
@@ -153,12 +162,28 @@ def good_fits(
         del hands[other >= own - gain]
     fits = [fit for hand in hands.values() for fit in hand]
 
-    best = min(fit.rmsd for fit in fits)
-    limit = max(
-        best * (1 + RELATIVE_RMSD_TOLERANCE), best + ABSOLUTE_RMSD_TOLERANCE
-    )
+    return _good_orders(fits, widths)
+
+
+def _good_orders(
+    fits: list[Fit], widths: NDArray[np.int64] | None
+) -> list[Fit]:
+    """A good geometric fit may put two bonds where only one can go."""
+    groups: dict[tuple[int, ...], list[Fit]] = {}
+    for fit in fits:
+        order = (
+            () if widths is None else tuple(widths[fit.permutation].tolist())
+        )
+        groups.setdefault(order, []).append(fit)
+    kept = []
+    for group in groups.values():
+        best = min(fit.rmsd for fit in group)
+        limit = max(
+            best * (1 + RELATIVE_RMSD_TOLERANCE), best + ABSOLUTE_RMSD_TOLERANCE
+        )
+        kept.extend(fit for fit in group if fit.rmsd <= limit)
     return sorted(
-        (fit for fit in fits if fit.rmsd <= limit),
+        kept,
         key=lambda fit: (
             fit.mirrored,
             round(fit.rmsd, 6),
