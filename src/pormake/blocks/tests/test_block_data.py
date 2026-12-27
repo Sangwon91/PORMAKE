@@ -493,3 +493,30 @@ def test_chelating_linkers(
         radius = covalent_radii[atomic_numbers[donor]]
         expected = middle + (metal - middle) * radius / length
         np.testing.assert_allclose(point, expected, atol=1e-6)
+
+
+@pytest.mark.parametrize(
+    "name, formula, donor, length",
+    [
+        ("hexaiminotriphenylene", "C18H12N6", "N", 1.84),
+        ("hexaoxidotriphenylene", "C18H6O6", "O", 1.95),
+        ("hexathiolatotriphenylene", "C18H6S6", "S", 2.20),
+        ("hexaiminobenzene", "C6H6N6", "N", 1.84),
+        ("hexaoxidobenzene", "C6O6", "O", 1.95),
+    ],
+)
+def test_three_donor_pairs(database, name, formula, donor, length):
+    block = database.get_bb("N_" + name)
+    atoms = block.atoms
+    assert atoms[atoms.numbers != 0].get_chemical_formula() == formula
+    assert block.find_symmetry(1e-4).symbol == "D3h"
+    assert len(set(np.ravel(block.holders))) == 6
+    for point, (i, j) in zip(
+        block.connection_points, block.holders, strict=True
+    ):
+        assert atoms.symbols[i] == atoms.symbols[j] == donor
+        radius = covalent_radii[atomic_numbers[donor]]
+        middle = atoms.positions[[i, j]].mean(axis=0)
+        metal = middle + (point - middle) * length / radius
+        distances = np.linalg.norm(atoms.positions[[i, j]] - metal, axis=1)
+        np.testing.assert_allclose(distances, length, atol=5e-6)
