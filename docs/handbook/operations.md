@@ -116,6 +116,8 @@ one: `--part 2/3` takes every third test, beginning with the second. The option 
 read the results of one browser are a group (`in_one_browser` in
 `src/pormake/web/tests/browser.py`): they stay in one part and in one process, because every
 further process would open the browser again and wait 2 to 5 minutes for the same results.
+If a browser stops answering, the failed test names the check in which it stopped and
+shows what the browser wrote last.
 
 Pull requests do not wait for macOS, because GitHub often has no computer free for it. If
 a change depends on the system, start the tests with macOS by hand:
