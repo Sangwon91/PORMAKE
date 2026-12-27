@@ -116,7 +116,7 @@ function drawButton() {
   $("take-out").hidden = index === undefined || isEmpty;
   $("take-out").disabled = isGone;
   $("take-out").textContent = isOut ? "Put it back" : isGone ? "Is out" : "Take it out";
-  $("take-out").title = isGone ? "Chance or a node that is out took it along" : "";
+  $("take-out").title = isGone ? "Taken out at random or together with a node" : "";
 }
 
 function change(act) {

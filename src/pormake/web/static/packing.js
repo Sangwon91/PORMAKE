@@ -13,10 +13,10 @@ import { $, make, makeSvg, plural, readLines, reportTo, request } from "./common
 // the second and the third layer are.
 const STACKINGS = [
   { name: "", title: "Eclipsed", text: "right above each other", steps: [0, 0] },
-  { name: "inclined", title: "Inclined", text: "each a little further", steps: [4, 8] },
-  { name: "serrated", title: "Serrated", text: "a little back and forth", steps: [4, 0] },
+  { name: "inclined", title: "Inclined", text: "each shifted further", steps: [4, 8] },
+  { name: "serrated", title: "Serrated", text: "shifted back and forth", steps: [4, 0] },
   { name: "staggered", title: "Staggered", text: "nodes above pores, back and forth", steps: [10, 0] },
-  { name: "abc", title: "ABC", text: "nodes above pores, always further", steps: [20 / 3, 40 / 3] },
+  { name: "abc", title: "ABC", text: "nodes above pores, always in the same direction", steps: [20 / 3, 40 / 3] },
 ];
 const NUMBERS = { slip: [0, 100], direction: [-360, 360], spacing: [0.1, 1000] };
 
@@ -47,7 +47,7 @@ export function drawPacking() {
   const { packing } = state;
   const isPacked = packing.nets > 1 || packing.stacking !== "" || packing.spacing !== null;
   $("packing").hidden = !kind;
-  $("packing-title").textContent = kind === "layers" ? "Stack the layers" : "Put nets into each other";
+  $("packing-title").textContent = kind === "layers" ? "Stack the layers" : "Interpenetrating nets";
   $("packing").open ||= Boolean(kind) && isPacked;
   $("pack-layers").hidden = kind !== "layers";
   $("pack-nets").hidden = kind !== "nets";
@@ -95,7 +95,7 @@ async function countRoom() {
   counting = { key: roomKey(), request: new AbortController() };
   const { signal } = counting.request;
   $("room").disabled = true;
-  $("room-answer").textContent = "Looking for room…";
+  $("room-answer").textContent = "Looking for space…";
   await reportTo("packing-message", async () => {
     const { arrangement } = state;
     const response = await request("/api/builds/room", { body: { ...buildOrder(), arrangement }, signal });
@@ -114,14 +114,14 @@ async function countRoom() {
 const USUAL_ROOM = 0.95;
 
 function describeRoom({ room_for: n, inverted, room }) {
-  if (n === 1) return "There is no room for a second net, inverted or not.";
+  if (n === 1) return "A second net does not fit, inverted or not.";
   if (room < USUAL_ROOM) {
-    const which = inverted ? "A second net has room if it is inverted" : `${plural(n, "net")} have room`;
+    const which = inverted ? "A second net fits if it is inverted" : `${plural(n, "net")} fit`;
     return `${which}, but only just: their atoms come as close as ${Math.round(100 * room)}% of the van der Waals distance.`;
   }
-  if (inverted) return "A second net has room if it is inverted. Real materials often have one only.";
+  if (inverted) return "A second net fits if it is inverted. Real materials often have only one.";
   const most = n < MAX_NETS ? `Up to ${plural(n, "net")}` : `${n} nets or more`;
-  return `${most} have room. Real materials often have fewer.`;
+  return `${most} fit. Real materials often have fewer.`;
 }
 
 let offered = {}; // the nets that have room after a build without

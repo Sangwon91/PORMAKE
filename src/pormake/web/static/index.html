@@ -110,8 +110,7 @@
         <p id="slots-note" class="message" role="status"></p>
         <details id="symmetry">
           <summary>Lower the symmetry</summary>
-          <p class="hint">Gives nodes or edges of one type separate types, so that they can have different blocks. Take
-            more cells first if neighboring cells are to differ. Edges with separate types can also hold rods, as in pcu.</p>
+          <p class="hint">Splits nodes or edges of one type into separate types, so that they can take different blocks. Enlarge the cell first if neighboring cells are to differ. Edges with separate types can also hold rods, as in pcu.</p>
           <ol id="steps"></ol>
           <button id="undo-step" type="button" hidden>Undo the last step</button>
           <p id="subgroups-status" class="hint" role="status"></p>
@@ -130,8 +129,7 @@
 
         <details id="defects">
           <summary>Take out linkers or clusters</summary>
-          <p class="hint">As the defects of real crystals. For a single one, click it in the net and choose “Take it
-            out”. The rest gets caps where it was bonded.</p>
+          <p class="hint">Models the defects of real crystals. To remove a single linker or cluster, click it in the net and choose “Take it out”. The open ends that remain are capped.</p>
           <p id="draw-hint" class="hint">Without linkers on the edges, only nodes can be taken out.</p>
           <div id="draw-type-choice" class="choice-row">
             <label for="draw-type">At random, of</label>
@@ -147,7 +145,7 @@
           </div>
           <ul id="taken-out" class="taken-out"></ul>
           <div id="seed-choice" class="choice-row" hidden>
-            <label for="seed" title="The same number always takes out the same linkers and nodes">Random seed</label>
+            <label for="seed" title="The same seed always takes out the same linkers and nodes">Random seed</label>
             <span class="buttons">
               <input id="seed" type="number" min="0" max="999999" step="1" value="1">
               <button id="seed-next" type="button" aria-label="Next seed">&gt;</button>
@@ -172,11 +170,11 @@
             <div id="stackings" role="radiogroup" aria-label="How the layers lie on each other, seen from the side"></div>
             <div id="slip-choice">
               <div class="choice-row">
-                <label for="slip">Slip of a layer (Å)</label>
+                <label for="slip">Layer slip (Å)</label>
                 <input id="slip" type="number" min="0" max="100" step="0.1">
               </div>
               <div class="choice-row">
-                <label for="direction">Its direction (° from a)</label>
+                <label for="direction">Slip direction (° from a)</label>
                 <input id="direction" type="number" min="-360" max="360" step="any" placeholder="best">
               </div>
             </div>
@@ -187,13 +185,13 @@
             <p class="hint">For offsets of your own, use pm.stack_layers() in Python.</p>
           </div>
           <div id="pack-nets">
-            <p class="hint">Large pores often hold further nets of the same kind.</p>
+            <p class="hint">Large pores often hold further interpenetrating nets.</p>
             <div class="choice-row">
               <label for="nets">Number of nets</label>
               <input id="nets" type="number" min="1" max="20" step="1" value="1">
             </div>
             <label class="check"><input id="inverted" type="checkbox"> Every second one inverted</label>
-            <button id="room" type="button">How many have room?</button>
+            <button id="room" type="button">How many nets fit?</button>
             <p id="room-answer" class="hint" role="status"></p>
           </div>
           <p id="packing-message" class="message" role="alert"></p>
@@ -211,15 +209,14 @@
           </div>
           <div id="fit-options">
             <label class="check"><input id="optimize" type="checkbox" checked>
-              Turn blocks so that they suit each other</label>
+              Orient blocks to fit each other</label>
             <label class="check"><input id="settle" type="checkbox" checked aria-describedby="settle-hint">
               Let the blocks settle</label>
             <p id="settle-hint" class="hint">Moves and turns whole blocks, together with the cell, until the bonds
               between them are as good as they can be. Bent linkers need it.</p>
             <label class="check"><input id="symmetrize" type="checkbox" aria-describedby="symmetrize-hint">
               Make every block exactly symmetric</label>
-            <p id="symmetrize-hint" class="hint">Blocks from crystals are slightly irregular, which lowers the symmetry of
-              the structure. Exact ones let it have all of its net. No atom of a block moves by more than 0.1 Å.</p>
+            <p id="symmetrize-hint" class="hint">Blocks from crystals are slightly irregular, which lowers the symmetry of the structure. Exactly symmetric blocks let it have the full symmetry of its net. No atom of a block moves by more than 0.1 Å.</p>
             <div id="gap-choice" class="choice-row">
               <label for="gap">Gap between layers or chains (Å)</label>
               <input id="gap" type="number" min="0.1" max="100" step="0.1" value="3.4">
@@ -231,12 +228,11 @@
           </div>
           <div id="enlarge-choice">
             <div class="choice-row">
-              <label for="enlarge">Most atoms in a cell that is enlarged</label>
+              <label for="enlarge">Maximum number of atoms in an enlarged cell</label>
               <input id="enlarge" type="number" min="0" max="99999" step="100" value="5000"
                 aria-describedby="enlarge-hint">
             </div>
-            <p id="enlarge-hint" class="hint">Some blocks suit each other only if neighbors alternate, as in MOF-5.
-              Then the structure gets several cells of the net. 0 keeps the cells that you chose.</p>
+            <p id="enlarge-hint" class="hint">Some blocks suit each other only if neighbors alternate, as in MOF-5. The structure then gets a supercell of the net. 0 keeps the cells that you chose.</p>
           </div>
         </details>
 
@@ -318,10 +314,9 @@
       </div>
 
       <div id="apart">
-        <p id="apart-hint" class="hint">Finds the building blocks and the net of a crystal, and builds it again from
-          them as a proof.</p>
+        <p id="apart-hint" class="hint">Finds the building blocks and net of a crystal, and rebuilds it from them to verify the result.</p>
         <div id="doubts" hidden>
-          <h3>It is not certain which atoms the framework has</h3>
+          <h3>It is uncertain which atoms belong to the framework</h3>
           <ul class="warnings"></ul>
         </div>
         <p id="apart-facts"></p>
@@ -364,15 +359,12 @@
             <option value="all-node">At every branch point</option>
             <option value="ligand">At the metal atoms</option>
           </select>
-          <p id="convention-hint" class="hint">The first one gives blocks like those of PORMAKE. The same crystal can
-            have another net under each.</p>
-          <label class="check"><input id="solvent" type="checkbox"> Remove solvent molecules that end on a metal
-            atom</label>
+          <p id="convention-hint" class="hint">The first option gives blocks like the bundled ones. The same crystal can have a different net under each option.</p>
+          <label class="check"><input id="solvent" type="checkbox"> Remove terminal solvent molecules bound to a metal atom</label>
           <label class="check"><input id="hydrogen" type="checkbox"> Add missing hydrogen atoms to carbon</label>
           <label class="check"><input id="hydrogen-bonds" type="checkbox"> Join molecules through hydrogen bonds if
             there is no framework otherwise</label>
-          <label class="check"><input id="ambiguous" type="checkbox"> Take the most likely arrangement if the file
-            leaves it open</label>
+          <label class="check"><input id="ambiguous" type="checkbox"> Use the most likely arrangement if the file is ambiguous</label>
         </details>
       </div>
 
@@ -382,8 +374,7 @@
           <p id="crystal-facts"></p>
           <ul id="crystal-warnings" class="warnings"></ul>
           <h3>Bonds to cut</h3>
-          <p class="hint">Each atom is named with those bonded to it. A click on a bond in the 3D view cuts all of its
-            kind.</p>
+          <p class="hint">Each atom is labeled with its bonded neighbors. Clicking a bond in the 3D view cuts all bonds of that kind.</p>
           <label class="check"><input id="cut-single" type="checkbox"> Only the bond that I click</label>
           <ul id="bond-kinds" class="kinds"></ul>
         </div>
@@ -405,8 +396,7 @@
         <div id="go-on" class="bar" hidden>
           <details id="changes">
             <summary>Larger cell and defects</summary>
-            <p class="hint">Repeats the cell of the crystal and leaves units out, as real crystals lack them. The rest
-              stays where it is and gets caps where it was bonded.</p>
+            <p class="hint">Repeats the unit cell of the crystal and removes units, as a model of its defects. All other atoms stay in place, and the open ends are capped.</p>
             <fieldset id="more-cells">
               <legend>Unit cells along a, b, c</legend>
               <div class="row">
@@ -415,7 +405,7 @@
                 <input type="number" min="1" max="9" value="1" aria-label="Cells along c">
               </div>
             </fieldset>
-            <p class="hint">At random, or one by one: click a unit in the structure that was built.</p>
+            <p class="hint">Remove units at random, or one by one by clicking a unit in the built structure.</p>
             <div id="lack-row" class="row draw-row" role="group" aria-label="Take out units at random">
               <input id="lack-amount" type="number" min="0" step="any" value="10" aria-label="How many">
               <select id="lack-share" aria-label="Number or share">
@@ -431,7 +421,7 @@
             </div>
             <ul id="lacking" class="taken-out"></ul>
             <div id="lack-seed-choice" class="choice-row" hidden>
-              <label for="lack-seed" title="The same number always takes out the same units">Random seed</label>
+              <label for="lack-seed" title="The same seed always takes out the same units">Random seed</label>
               <span class="buttons">
                 <input id="lack-seed" type="number" min="0" max="999999" step="1" value="1">
                 <button id="lack-seed-next" type="button" aria-label="Next seed for the crystal">&gt;</button>
@@ -506,14 +496,14 @@
         <label class="check"><input id="net-edge-atoms" type="checkbox"> with edge centers</label>
         <label class="inline">Scale <input id="net-scale" type="number" min="0.001" max="1000" step="any" value="1"></label>
         <button id="net-cgd" type="button"
-                title="A file that can be opened here again. Every node is a type of its own in it.">Download
+                title="A file that can be opened here again. In it, every node has its own type.">Download
           net as CGD</button>
         <details id="net-slots">
           <summary>All slots</summary>
           <div class="scroll">
             <table>
               <thead><tr><th scope="col">Slot</th><th scope="col">Type</th><th scope="col">Class</th>
-                <th scope="col">Next to slots</th></tr></thead>
+                <th scope="col">Neighboring slots</th></tr></thead>
               <tbody id="net-slot-rows"></tbody>
             </table>
           </div>
@@ -558,12 +548,11 @@
         <div class="view-head">
           <h2 id="result-title"></h2>
           <div class="row">
-            <button id="adopt" type="button" hidden>Go on with this one</button>
+            <button id="adopt" type="button" hidden>Continue with this one</button>
             <a id="download" class="button primary">Download CIF</a>
           </div>
         </div>
-        <p id="outdated" class="message" role="status" hidden>You have changed the selection since. Build again to
-          see the new structure. The Python code below is already that of the new selection.</p>
+        <p id="outdated" class="message" role="status" hidden>You have changed the selection since the last build. Build again to see the new structure. The Python code below already reflects the new selection.</p>
         <ul id="warnings" class="warnings"></ul>
         <div id="arrangements" hidden>
           <p id="arrangements-hint" class="hint"></p>
@@ -579,17 +568,16 @@
           </div>
         </div>
         <dl id="facts" class="facts"></dl>
-        <p id="strain-hint" class="hint">The strain tells what is wrong with an average bond between two blocks. A gap
-          of 0.1&nbsp;Å or a bend of 15° counts 1. Above 4, the blocks do not suit the net.</p>
-        <p id="advice" hidden>Neighboring blocks may arrange better in a larger cell, which has more atoms than are
-          allowed. This is an estimate, so compare the structures. <button id="larger" type="button"></button></p>
+        <p id="strain-hint" class="hint">The strain is the average distortion of a bond between two blocks. A gap
+          of 0.1&nbsp;Å or a bend of 15° counts as 1. Above 4, the blocks do not suit the net.</p>
+        <p id="advice" hidden>Neighboring blocks may arrange better in a larger cell, which would have more atoms than the limit allows. This is an estimate, so compare the structures. <button id="larger" type="button"></button></p>
         <details id="numbers">
           <summary>All numbers</summary>
           <dl id="more-facts" class="facts"></dl>
           <div class="scroll">
             <table>
               <thead><tr><th scope="col">Slot</th><th scope="col">Type</th><th scope="col">Block</th>
-                <th scope="col">Turn</th><th scope="col">Off the best twist (°)</th></tr></thead>
+                <th scope="col">Turn</th><th scope="col">Twist deviation (°)</th></tr></thead>
               <tbody id="slot-rows"></tbody>
             </table>
           </div>
@@ -598,7 +586,7 @@
 
       <div id="code-panel" hidden>
         <div class="view-head">
-          <h2>The selection in Python</h2>
+          <h2>Python code for this selection</h2>
           <button id="copy" type="button">Copy</button>
         </div>
         <pre id="code" tabindex="0" aria-label="Python code"></pre>

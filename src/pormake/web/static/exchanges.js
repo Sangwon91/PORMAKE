@@ -18,7 +18,7 @@ const GROUPS = [
 // server has to know besides their names, and `chosen` is called with the block that is
 // taken, or "".
 export function addExchange(unit, title, { blocks, order, chosen }) {
-  const list = make("select", { ariaLabel: `Exchange ${title}` });
+  const list = make("select", { ariaLabel: `Replace ${title}` });
   const search = make("button", { type: "button" });
   const note = make("span", { className: "detail" });
   note.setAttribute("role", "status");
@@ -43,7 +43,7 @@ export function fillExchange(exchange) {
   const compared = new Set(known.map(({ name }) => name));
   const rest = [...blocks.values()].filter(({ name }) => !compared.has(name)).map((block) => makeOption(block));
   list.replaceChildren(
-    make("option", { value: "", textContent: blocks.size ? "Exchange for…" : "No other block fits here" }),
+    make("option", { value: "", textContent: blocks.size ? "Replace with…" : "No other block fits here" }),
     ...GROUPS.map(([label, belongs]) => makeGroup(label, known.filter(belongs).map((fit) => makeOption(blocks.get(fit.name), tell(fit))))),
     ...(compared.size ? [makeGroup("Not compared", rest)] : rest),
   );
@@ -70,7 +70,7 @@ const makeGroup = (label, options) => (options.length ? make("optgroup", { label
 function tell({ strain, bend, has_same_ends: hasSameEnds, refusal, is_built: wasBuilt }) {
   if (refusal) return "";
   const ends = hasSameEnds ? "" : ", ends in other elements";
-  if (wasBuilt) return (strain === null ? ", no room" : `, strain ${strain.toFixed(2)}`) + ends;
+  if (wasBuilt) return (strain === null ? ", does not fit" : `, strain ${strain.toFixed(2)}`) + ends;
   return `, bonds ${Math.round(bend)}° off${ends}`;
 }
 
@@ -80,7 +80,7 @@ function describeChosen({ list, note, fits, title }) {
   if (!fit) return;
   const { name, bend, size, doubts, refusal } = fit;
   const shape = bend === undefined ? []
-    : [`${name} is ${size.toFixed(2)} times as large as ${title}, and its bonds miss those by up to ${Math.round(bend)}°.`];
+    : [`${name} is ${size.toFixed(2)} times as large as ${title}, and its bonds deviate from those by up to ${Math.round(bend)}°.`];
   note.textContent = [...shape, ...doubts, refusal ? capitalize(refusal) : ""].filter(Boolean).join(" ");
 }
 
@@ -96,7 +96,7 @@ async function rank(exchange) {
   const candidates = exchange.blocks().map(({ name }) => name);
   exchange.note.textContent = `Comparing ${candidates.length} blocks…`;
   let fits = null;
-  let reason = "The server gave no answer.";
+  let reason = "The server did not answer.";
   try {
     const body = { ...exchange.order(candidates), unit: exchange.unit.name, candidates };
     for await (const line of readLines(await request("/api/decompositions/ranking", { body, signal: running.signal }))) {

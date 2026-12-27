@@ -62,15 +62,15 @@ def add_to(commands: Commands) -> None:
         "--supercell",
         metavar="N",
         default="1",
-        help="repeat the cell of the net first, such as 2 or 2x2x1",
+        help="build on a supercell of the net, such as 2 or 2x2x1",
     )
     build.add_argument(
         "--max-enlarged-atoms",
         metavar="N",
         type=seed,
         default=5000,
-        help="repeat the cell as often as the blocks need it to arrange "
-        "clearly better, unless it gets more atoms than this; 0 never does "
+        help="largest number of atoms for which the cell is enlarged if the "
+        "blocks arrange clearly better in a supercell; 0 never enlarges it "
         "(default: %(default)s)",
     )
     build.add_argument(
@@ -79,8 +79,8 @@ def add_to(commands: Commands) -> None:
         action="append",
         default=[],
         help="leave out the linkers or nodes with these numbers, such as "
-        "5,12, and close what they leave open; a node takes its linkers "
-        "along. 'pormake topology NET' lists the slots of one cell",
+        "5,12, and cap the open ends; a node is removed with its linkers. "
+        "'pormake topology NET' lists the slots of one cell",
     )
     build.add_argument(
         "--remove-linkers",
@@ -88,7 +88,7 @@ def add_to(commands: Commands) -> None:
         action="append",
         default=[],
         help="leave out linkers of an edge type at random, such as 0-1=10%% "
-        "or 0-1=5; types with the same share are rounded together",
+        "or 0-1=5; types with the same percentage are rounded together",
     )
     build.add_argument(
         "--remove-nodes",
@@ -96,15 +96,15 @@ def add_to(commands: Commands) -> None:
         action="append",
         default=[],
         help="leave out nodes of a type at random, such as 0=10%% or 0=5, with "
-        "their linkers; a rod or sheet counts as one",
+        "their linkers; a rod or sheet counts as one node",
     )
     build.add_argument(
         "--seed",
         metavar="N",
         type=seed,
         default=1,
-        help="another number draws other linkers and nodes, the same one draws "
-        "the same (default: %(default)s)",
+        help="random seed that selects the linkers and nodes; the same seed "
+        "always selects the same ones (default: %(default)s)",
     )
     build.add_argument(
         "--cap",
@@ -119,18 +119,18 @@ def add_to(commands: Commands) -> None:
         metavar="CAP",
         default="",
         help="what closes the ends at metal atoms instead of --cap, such as "
-        "C_water (default: the same)",
+        "C_water (default: the same as --cap)",
     )
     packing = build.add_argument_group(
         "packing",
-        "How the layers of the structure, or several nets of it, lie next to "
-        "each other. Which of them a material adopts is not predicted.",
+        "How the layers of the structure are stacked, or how several nets "
+        "interpenetrate. Which arrangement a material adopts is not predicted.",
     )
     packing.add_argument(
         "--stacking",
         choices=["eclipsed", "inclined", "serrated", "staggered", "abc"],
-        help="stack the layers in another way: inclined moves each a little "
-        "further, serrated a little back and forth, staggered and abc put "
+        help="change how the layers are stacked: inclined shifts each layer "
+        "further, serrated shifts them back and forth, staggered and abc put "
         "nodes above pores",
     )
     packing.add_argument(
@@ -159,13 +159,13 @@ def add_to(commands: Commands) -> None:
         metavar="N",
         type=position,
         default=1,
-        help="put N nets like this one into each other; if there is no room, "
-        "the message says how many have it",
+        help="build N interpenetrating copies of the net; if they do not fit, "
+        "the message says how many do",
     )
     packing.add_argument(
         "--inverted",
         action="store_true",
-        help="invert every second one of these nets",
+        help="invert every second one of the interpenetrating nets",
     )
     build.add_argument(
         "--mirror",
@@ -180,8 +180,8 @@ def add_to(commands: Commands) -> None:
         dest="settle",
         action="store_false",
         help="leave the blocks where the scaled net has them. By default they "
-        "move and turn in the end, together with the cell, until the bonds "
-        "between them are as good as they can be; rods and sheets never do",
+        "move and turn at the end, together with the cell, until the bonds "
+        "between them are as good as they can be; rods and sheets are not settled",
     )
     build.add_argument(
         "--symmetrize",
@@ -195,8 +195,8 @@ def add_to(commands: Commands) -> None:
         metavar="N",
         type=position,
         default=1,
-        help="which of the ways to join rods or sheets to write, counted "
-        "from the best (default: %(default)s)",
+        help="which arrangement of the rods or sheets to write, 1 is the "
+        "best (default: %(default)s)",
     )
     build.add_argument(
         "-o",
