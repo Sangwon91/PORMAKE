@@ -117,9 +117,10 @@ class Arrangement:
                 body
                 for body, origin in enumerate(self.origins)
                 if self.is_mirrored[body]
-                # Finite blocks are never mirrored.
-                and isinstance(origin.block, PeriodicBlock)
-                and origin.block.is_chiral
+                and (
+                    isinstance(origin.block, BuildingBlock)
+                    or origin.block.is_chiral
+                )
             ],
             wrap=wrap,
         )

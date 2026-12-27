@@ -25,7 +25,7 @@ from scipy.optimize import linear_sum_assignment
 from scipy.spatial.transform import Rotation
 
 from ..blocks.periodic_block import Block
-from .block_net import BlockNet, outward
+from .block_net import BlockNet, PeriodicBuildError, outward
 from .joint_lengths import extension, find_arms, strangeness
 from .overlays import BEND_LENGTH
 
@@ -34,6 +34,8 @@ BEAM_WIDTH = 100
 N_SOLVED = 24
 # The first bond of a block says little about its turn, so more are kept after it.
 FIRST_WIDTH = 400
+# Number of entries of the joint equations processed across a layer.
+MAX_ENTRIES = 1_500_000
 # Ways to share the connection points of a finite block among its neighbors that are
 # tried, the best ones for the directions in the net.
 MAX_DIVISIONS = 24
@@ -230,6 +232,26 @@ class _Side(NamedTuple):
     wanted: NDArray[np.float64]
 
 
+class WorkLimit(PeriodicBuildError):
+    """The next choice of partners would exceed the budget of the layer."""
+
+
+@dataclass
+class Work:
+    """Count the joint equations across all spreads in a layer."""
+
+    left: int = MAX_ENTRIES
+
+    def count(self, entries: int) -> None:
+        """Stop before allocating a large batch."""
+        self.left -= entries
+        if self.left < 0:
+            raise WorkLimit(
+                "too many ways to join the blocks along the rods: "
+                f"the search reached {MAX_ENTRIES} joint equation entries"
+            )
+
+
 @dataclass(eq=False)
 class Puzzle:
     """Blocks to be joined, and the choices that this takes.
@@ -306,7 +328,7 @@ class Puzzle:
 
     # --- The search --------------------------------------------------------
 
-    def solve(self) -> list[Wiring]:
+    def solve(self, work: Work | None = None) -> list[Wiring]:
         """Return the best ways to join all blocks.
 
         Returns
@@ -315,10 +337,20 @@ class Puzzle:
             At most ``N_SOLVED``, the best one first.
         """
         n = len(self.bodies)
+        # Even a rod awaiting its first bond contributes to the common
+        # period. Its first variant can name the axis the other way round.
+        initial = np.array([np.eye(3)] * n)
+        for stage in self.stages:
+            match stage:
+                case TurnStage(body, turns):
+                    if len(self.bodies[body].periods) == 1:
+                        initial[body] = turns[0].matrix
+                case BondStage():
+                    pass
         states = [
             _State(
                 variants=[0] * n,
-                turns=np.array([np.eye(3)] * n),
+                turns=initial,
                 centers=np.array([body.center for body in self.bodies], float),
                 cell=np.array(self.cell, dtype=float),
                 joints=[],
@@ -331,21 +363,32 @@ class Puzzle:
             match stage:
                 case TurnStage():
                     # Nothing tells the turns apart before the next bond.
+                    if work is not None:
+                        work.count(len(states) * len(stage.turns) * (n + 3))
                     states = [
                         self._turned(state, stage.body, turn)
                         for state in states
                         for turn in stage.turns
                     ]
                 case BondStage():
-                    grown = [
-                        new
-                        for state in states
-                        for new in self._bonded(state, stage)
-                    ]
+                    grown = self._grow(states, stage, work)
                     width = FIRST_WIDTH if stage.is_first else BEAM_WIDTH
                     states = self._best(self._relaxed(grown, _ROUNDS))[:width]
         states = self._best(self._relaxed(states, _LAST_ROUNDS))
         return [self._wiring(state) for state in _distinct(states)[:N_SOLVED]]
+
+    def _grow(
+        self, states: list[_State], stage: BondStage, work: Work | None
+    ) -> list[_State]:
+        """Count the rows of the next solve as the partners are chosen."""
+        size = (len(states[0].joints) + 1) * (len(self.bodies) + 3)
+        grown = []
+        for state in states:
+            more = self._bonded(state, stage)
+            if work is not None:
+                work.count(len(more) * size)
+            grown.extend(more)
+        return grown
 
     def _best(self, states: list[_State]) -> list[_State]:
         """Return the states by their misfits.

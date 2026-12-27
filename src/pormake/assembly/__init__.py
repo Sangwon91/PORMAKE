@@ -9,6 +9,7 @@ __all__ = [
     "block_periods",
     "builder",
     "capping",
+    "chirality",
     "contacts",
     "defects",
     "donors",
