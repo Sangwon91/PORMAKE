@@ -81,6 +81,18 @@ The first call tries inverted copies only if no shifted one has room. A `ValueEr
 
 ## Rods and sheets
 
+To find a net for one rod or sheet, use the same search as for finite blocks. Leave out the linker for direct bonds.
+
+```python
+fits = pm.rank_nets(database.get_bb("Zn-MOF-74"), database.get_bb("dobdc-ring"))
+if fits:
+    best = fits[0]
+    framework = pm.PeriodicBuilder().build_by_type(best.topology, best.nodes, best.edges)
+    print(best.name, best.strain, pm.find_doubts(framework))
+```
+
+The search tries up to three layers of RCSR with one node type, or a stack for a sheet. A sheet needs no download. Increase `n_built` to try more layers. Check the doubts even when the strain per junction is low. For mixed nodes, choose the net yourself.
+
 In MOF-74 and MIL-53 the metal atoms form chains without an end. No finite node can stand for one. `PeriodicBuilder` puts a rod on the node of the flat net that is seen along the rods, and a sheet on `pm.stack()`. Ordinary blocks can take the other nodes of such a net. On a net in three directions, such as `etb` for MOF-74, a rod takes the nodes and the edges that it runs along: `help(pormake.rods_sheets.mixed_nets.find_strands)`.
 
 ```python

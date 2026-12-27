@@ -176,12 +176,16 @@ pormake build pcu -n 0=N16 -e 0-0=E14 -o MOF-5.cif
 
 If the blocks arrange better on several cells of the net, as in MOF-5, they get them, and the command says so. `--max-enlarged-atoms 0` keeps the cell. `--no-settle` keeps all linkers on the straight lines of the net, see [example 13](#13-bent-linkers-zif-8). `--symmetrize` makes all blocks exactly symmetric, see [example 16](#16-blocks-with-exact-symmetry).
 
-[Rods and sheets](#11-rods-and-sheets) work in the same way. For layers such as `hcb`, `pormake topology` lists the rods that fit, and for the net `stack` the sheets:
+[Rods and sheets](#11-rods-and-sheets) work in the same way. Give one rod or sheet and its linker to find a net. The last line of the answer gives the command to build the first result.
 
 ```bash
+pormake nets Zn-MOF-74 --linker dobdc-ring
 pormake build hcb -n 0=Zn-MOF-74 -e 0-0=dobdc-ring -o MOF-74.cif
+pormake nets Zn2-bdc2 --linker dabco
 pormake build stack -n 0=Zn2-bdc2 -e 0-0=dabco -o pillared.cif
 ```
+
+If you know the net instead, `pormake topology hcb` lists rods that fit and `pormake topology stack` lists sheets.
 
 Real crystals have defects. `--remove-linkers` leaves out some linkers at random, `--remove-nodes` some clusters, rods or sheets, and `--remove` single linkers or nodes by the number of their slot. Hydrogen, or what you give with `--cap`, closes the ends that this leaves; `--metal-cap C_water` puts water on metal atoms instead. The same `--seed` always leaves out the same ones. A share that you give for several types of edges is rounded for all of them together. In Python, `pm.draw_linkers` and `pm.draw_nodes` choose the same ones:
 
@@ -986,6 +990,20 @@ print(MOF.atoms.cell.lengths().round(1))
 You can lower the result again. `to_p1(net)` goes to the end at once, where every slot has its own type.
 
 ### 11. Rods and sheets
+
+Give `rank_nets` one rod or sheet and, if needed, a linker. The same names work in **Find nets for your blocks** on the web page. Select a result to open it with the blocks in place.
+
+```python
+rod = database.get_bb("Zn-MOF-74")
+fits = pm.rank_nets(rod, database.get_bb("dobdc-ring"))
+if fits:
+    best = fits[0]
+    print(best.name)  # hcb
+    framework = pm.PeriodicBuilder().build_by_type(best.topology, best.nodes, best.edges)
+    print(pm.find_doubts(framework))
+```
+
+For rods the search needs the layers of [RCSR](#7-any-net-of-rcsr-by-name). It tries up to three layers with one type of node by default. Increase `n_built` to try more. A sheet needs no download. For instance, `pm.rank_nets(database.get_bb("Zn2-bdc2"), database.get_bb("dabco"))` tries a stack. An empty list means that none of the nets tried fit. For mixed nodes or rods in different directions, give the net yourself.
 
 The metal oxide chains of MOF-74 and MIL-53 have no end. `PeriodicBuilder` treats such a rod as a node of a *layer* net, because the rod fills the third direction itself: `hcb` for MOF-74 and `sql` for MIL-53. A sheet is a node of a simple chain, which `stack()` makes.
 
