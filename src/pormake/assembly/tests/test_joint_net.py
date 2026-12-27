@@ -54,6 +54,35 @@ class TestParts:
         np.testing.assert_allclose(shift[:2], [0.25, 0.5], atol=1e-9)
 
 
+@pytest.mark.parametrize("n", [1, 2])
+def test_two_blocks_at_one_place_are_not_told_apart(n):
+    """Two linkers side by side have the same mean of their neighbors.
+
+    Rounding errors depend on the numbers of the blocks. They must not
+    decide whether the blocks have places of their own.
+    """
+    kinds, joints = [0] * n, []
+
+    def link(i, j, image):
+        k = len(kinds)
+        kinds.append(1)
+        joints.append([i, 0, k, 0, 0, 0, 0])
+        joints.append([k, 1, j, 1, *image])
+
+    for i in range(n):
+        link(i, (i + 1) % n, (int(i == n - 1), 0, 0))
+        link(i, (i + 1) % n, (int(i == n - 1), 0, 0))
+        link(i, i, (0, 1, 0))
+        link(i, i, (0, 0, 1))
+    placed = np.zeros((len(kinds), 3))
+    for seed in range(20):
+        order = np.random.default_rng(seed).permutation(len(kinds))
+        renamed = np.array(joints)
+        renamed[:, [0, 2]] = np.argsort(order)[renamed[:, [0, 2]]]
+        net = JointNet(np.array(kinds)[order], renamed, placed)
+        assert net.permutation(np.eye(3, dtype=int), np.zeros(3)) is None
+
+
 class TestStandardFrame:
     def test_blocks_stay_where_they_are(self):
         blocks, joints, cell = joined_blocks(build(*QUARTZ))

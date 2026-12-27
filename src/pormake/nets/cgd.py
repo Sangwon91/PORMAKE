@@ -274,6 +274,8 @@ def format_cgd(net: NetDescription) -> str:
         f"  GROUP {net.space_group}",
         f"  CELL {numbers(net.cell)}",
     ]
+    if net.slot_types:
+        lines.append("  # PORMAKE_TYPES " + " ".join(map(str, net.slot_types)))
     if net.periodicity < 3:
         lines.append(f"  PERIODICITY {net.periodicity}")
     lines += [
@@ -291,7 +293,7 @@ def format_cgd(net: NetDescription) -> str:
     return "\n".join([*lines, "END", ""])
 
 
-def _records(text: str, source: str) -> Iterator[_Record]:  # noqa: C901
+def _records(text: str, source: str) -> Iterator[_Record]:
     """Split the text into records, resolving keywords and continuations."""
     record: _Record | None = None
     current = ""
@@ -299,6 +301,7 @@ def _records(text: str, source: str) -> Iterator[_Record]:  # noqa: C901
     complete = 0
     lines = io.StringIO(text, newline=None)  # breaks lines like an editor
     for number, raw in enumerate(lines, start=1):
+        _read_types(record, raw, source, number)
         tokens = _tokenize(raw)
         if not tokens:
             continue
@@ -318,15 +321,7 @@ def _records(text: str, source: str) -> Iterator[_Record]:  # noqa: C901
             record = None
             complete += 1
         elif raw.lstrip()[0].isalpha():
-            if word not in _KEYWORDS:
-                raise line.error(
-                    f"unknown keyword {tokens[0]!r} (the label of a node may "
-                    "only start a line if it is quoted)"
-                )
-            current = _KEYWORDS[word]
-            # A keyword alone on its line introduces a list.
-            if line.values:
-                record.add(current, line)
+            current = _keyword(record, tokens[0], line)
         elif current in _LIST_KEYWORDS:
             record.add(current, _Line(tuple(tokens), source, number))
         else:
@@ -337,6 +332,40 @@ def _records(text: str, source: str) -> Iterator[_Record]:  # noqa: C901
         if not complete:
             raise stray
         logger.warning("%s; ignored the text after the last record", stray)
+
+
+def _keyword(record: _Record, word: str, line: _Line) -> str:
+    """A keyword alone on its line introduces a list."""
+    if word.upper() not in _KEYWORDS:
+        raise line.error(
+            f"unknown keyword {word!r} (the label of a node may "
+            "only start a line if it is quoted)"
+        )
+    current = _KEYWORDS[word.upper()]
+    if line.values:
+        record.add(current, line)
+    return current
+
+
+def _read_types(
+    record: _Record | None, raw: str, source: str, number: int
+) -> None:
+    """Read only our own full-line comment, within its CRYSTAL record."""
+    if record is not None and raw.lstrip().startswith("# PORMAKE_TYPES "):
+        record.add(
+            "PORMAKE_TYPES", _Line(tuple(raw.split()[2:]), source, number)
+        )
+
+
+def _slot_types(record: _Record) -> tuple[int, ...]:
+    """Read signed slot numbers, leaving ordinary files unchanged."""
+    line = record.optional("PORMAKE_TYPES")
+    if line is None:
+        return ()
+    try:
+        return tuple(map(int, line.values))
+    except ValueError as error:
+        raise line.error("expected integer slot types") from error
 
 
 def _tokenize(line: str) -> list[str]:
@@ -378,6 +407,7 @@ def _net(record: _Record) -> NetDescription:
         ),
         nearest_neighbors=not edges,
         source=f"{record.start.source}:{record.start.number}",
+        slot_types=_slot_types(record),
     )
 
 

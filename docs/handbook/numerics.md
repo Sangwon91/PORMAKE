@@ -270,6 +270,7 @@ derivative.
 | `MAX_ATOM_SHIFT` | 0.6 | `src/pormake/assembly/block_images.py` | The same for its atoms |
 | `PART_TOLERANCES` | 0.2, 0.05, 0.01 | `src/pormake/assembly/joint_net.py` | Layers in one cell and nets that interpenetrate are not joined, so where they are is measured. They have a symmetry if every block is this close to the image of another one, in units of the distance between joined blocks. The first value that gives a group is used, and the parts are moved to where the symmetry is exact |
 | `SAME_LENGTH` | 1e-3 | `src/pormake/assembly/joint_net.py` | Lattice vectors of a net are equally short if they differ by less than this fraction. Of these, the net alone chooses the ones that all calculations use |
+| `SAME_PLACE` | 1e-6 | `src/pormake/assembly/joint_net.py` | Two linkers side by side between the same nodes have the same mean of their neighbours. Blocks closer than this fraction of the lattice vectors are at one place, and then the arrangement is found without the symmetry of the net, because a place does not tell which block is the image. Rounding errors are about 1e-15 |
 | `MAX_IMAGES` | 1,000,000 | `src/pormake/assembly/joint_symmetry.py` | Bound for the operations times the blocks of one net; limits memory |
 | `HINGE_WEIGHT` | `BEND_WEIGHT / 12` | `src/pormake/assembly/rigid_blocks.py` | How strongly a single atom between two blocks, such as the oxygen of a zeolite, keeps its angle. Five silica crystals have 139 to 160 degrees there. Their cells change by less than 1 % for weights between 0.4 and 3 |
 | `MIN_BEND` | 15 | `src/pormake/assembly/rigid_blocks.py` | A linker is bent if its two bonds deviate from a straight line by more than this (degrees). Then the side to which it points is searched |
@@ -587,6 +588,14 @@ and crystals that are built again.
 | `TURNS` | `((90, True), (120, False), (180, False))` | `src/pormake/rods_sheets/new_block_starts.py` | Turns of new linkers (degrees) with which the search begins again. `True` stands for turning each linker by another multiple of it. Of 746 exchanges with blocks of the library, 644 can be joined as the old linkers lay, 660 if every turn is tried where the new ones came to rest, and 672 with these as well. One more, 180 degrees for some of the linkers, adds only one |
 
 ## Taking crystals apart
+
+The projection along parallel rods or sheets drops the corresponding
+coordinates of lattice translations in an integer basis. To compare two
+finite copies held by periodic neighbours, subtract the first neighbour's
+image from every image in the ordered list. Compare the unit, the resulting
+neighbours, the linkers and bond counts exactly. Average the centres after
+putting them in the same image. No distance cutoff decides which copies
+are one vertex. The cycles must span the remaining directions.
 
 Values that are not listed either limit the time of a search or decide details of one
 module. They are at the top of the modules, each with its reason.

@@ -1,9 +1,9 @@
 # Crystals that PORMAKE could not take apart or build at first
 
-Eight crystals of the CoRE MOF 2019 database (all solvent removed, "ASR"), as they are
+Thirteen crystals of CoRE MOF 2019 (all solvent removed, "ASR"), as they are
 there. In the first four, rods or sheets meet units that do not repeat, or rods run in
 different directions. In the next two, single oxygen atoms join the metal atoms in all
-directions. The last two list two positions of a linker as if both were always there.
+directions. Another two list two positions of a linker as if both were always there.
 
 Source: Y. G. Chung et al., *J. Chem. Eng. Data* 2019, 64, 5985,
 [10.1021/acs.jced.9b00835](https://doi.org/10.1021/acs.jced.9b00835), licence CC BY 4.0.
@@ -20,3 +20,8 @@ the database has no DOI of the original papers for the first four.
 | `TIQFIJ.cif` | `TIQFIJ_clean` | A gallium phosphate with oxalate between its gallium atoms |
 | `KINMUR.cif` | `KINMUR_clean` | Copper and a ring with four nitrile groups and four fluorine atoms (TCNQF₄), turned in two ways |
 | `QUQQOJ.cif` | `QUQQOJ_clean` | Zinc, nitrile groups and pyridine rings, each ring in two positions |
+| `TAVQEN.cif` | `TAVQEN_clean` | Parallel links in an aluminophosphate with fluorine |
+| `QIXSOG.cif` | `QIXSOG_clean` | Consecutive linkers in a framework of manganese and copper |
+| `QEKLUP.cif` | `QEKLUP_clean` | Two finite units at different heights between rods |
+| `AMUFEV.cif` | `AMUFEV_clean` | Parallel cobalt rods joined directly and through linkers |
+| `WENSIS.cif` | `WENSIS_clean` | Two different rods joined by oxalate |

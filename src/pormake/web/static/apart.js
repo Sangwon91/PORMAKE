@@ -442,8 +442,10 @@ function openInOne() {
   const blockOf = (number) => {
     if (number === null) return ""; // no linker
     const unit = units[number];
-    // A bundled namesake has a separate X for each bond.
-    const block = exchanged.get(unit.name) ?? (unit.has_several_bonds ? null : unit.known_as);
+    // On the crystal's own net keep each shape, even for a known block.
+    // A bundled namesake may also have a separate X for each bond.
+    const keep = selection.net_text || unit.has_several_bonds;
+    const block = exchanged.get(unit.name) ?? (keep ? null : unit.known_as);
     if (known.has(block)) return block;
     files[filenameOf(unit)] = unit.text;
     return filenameOf(unit);

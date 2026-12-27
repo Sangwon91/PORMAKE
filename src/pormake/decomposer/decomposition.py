@@ -692,7 +692,9 @@ class Decomposition:
         -------
         list of pathlib.Path
             The files: one ``.xyz`` file per unit, one ``.cgd`` file per net,
-            ``decomposition.json`` and ``summary.txt``.
+            ``decomposition.json`` and ``summary.txt``. Each recipe in the JSON
+            names the files for a build by type. Chains of linkers need a
+            second net in which each linker has its own slot.
         """
         folder = Path(folder)
         folder.mkdir(parents=True, exist_ok=True)
@@ -700,6 +702,7 @@ class Decomposition:
         for unit in self.units:
             files.append(folder / f"{unit.name}.xyz")
             unit.block.write(files[-1])
+        data = self.as_dict()
         for k, framework in enumerate(self.frameworks):
             try:
                 topology = framework.topology
@@ -707,8 +710,24 @@ class Decomposition:
                 continue
             files.append(folder / f"net{k + 1}.cgd")
             topology.write_cgd(files[-1])
+            try:
+                choice = framework.blocks_on_crystal
+            except DecompositionError:
+                continue
+            if choice.topology is not topology:
+                files.append(folder / f"net{k + 1}-by-type.cgd")
+                choice.topology.write_cgd(files[-1])
+            data["nets"][k]["blocks_by_type"] = {
+                "topology": files[-1].name,
+                "nodes": [
+                    [t, f"{u.name}.xyz"] for t, u in choice.nodes.items()
+                ],
+                "edges": [
+                    [t, f"{u.name}.xyz"] for t, u in choice.edges.items()
+                ],
+            }
         files.append(folder / "decomposition.json")
-        text = json.dumps(self.as_dict(), indent=2, ensure_ascii=False)
+        text = json.dumps(data, indent=2, ensure_ascii=False)
         files[-1].write_text(text + "\n", encoding="utf-8", newline="\n")
         files.append(folder / "summary.txt")
         files[-1].write_text(

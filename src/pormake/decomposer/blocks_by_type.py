@@ -10,6 +10,7 @@ from collections import Counter, defaultdict
 from collections.abc import Iterator, Mapping, Sequence
 from dataclasses import dataclass
 
+from ..assembly.draws import LinkerType
 from ..blocks.building_block import BuildingBlock
 from ..blocks.periodic_block import PeriodicBlock
 from ..database.net_identity import Correspondence, SlotMap, identify_as
@@ -17,7 +18,7 @@ from ..nets.periodic_graph import PeriodicGraph
 from ..nets.topology import Topology
 from ..rods_sheets.periodic_builder import stack
 from .errors import DecompositionError
-from .network import NetEdge, Network
+from .network import NetEdge
 from .units import Unit, UnitCopy
 
 
@@ -28,14 +29,16 @@ class BlocksByType:
     Attributes
     ----------
     topology : Topology
-        The net, as the database or :func:`pormake.stack` has it.
+        The known net or the net in the geometry of the crystal.
     nodes : dict of int to Unit
         The unit for every type of node.
-    edges : dict of (int, int) to Unit
+    edges : dict of (int, int) or int to Unit
         The unit for every type of edge, without those that have no linker.
     replaced : tuple of Unit
         Units that are on the same types as others of the same atoms and bonds with
         another shape. The more frequent ones are in `nodes` and `edges`.
+    is_own : bool
+        Whether the net and its types come from the crystal itself.
 
     Examples
     --------
@@ -47,25 +50,26 @@ class BlocksByType:
 
     topology: Topology
     nodes: dict[int, Unit]
-    edges: dict[tuple[int, int], Unit]
+    edges: dict[LinkerType, Unit]
     replaced: tuple[Unit, ...] = ()
+    is_own: bool = False
 
     @property
     def node_bbs(self) -> dict[int, BuildingBlock | PeriodicBlock]:
-        """dict of int to BuildingBlock: The block for every type of node."""
+        """dict: The finite or periodic block for every type of node."""
         return {t: unit.block for t, unit in self.nodes.items()}
 
     @property
     def edge_bbs(
         self,
-    ) -> dict[tuple[int, int], BuildingBlock | PeriodicBlock | None]:
-        """dict of (int, int) to BuildingBlock: Those for the types of edges.
+    ) -> dict[LinkerType, BuildingBlock | PeriodicBlock | None]:
+        """dict: Linkers by pair of end types or negative edge class.
 
         ``None`` stands for nodes that are joined without a linker.
         """
         types = self.topology.unique_edge_types.tolist()
         kinds = [(a, b) for a, b in types]
-        blocks: dict[tuple[int, int], BuildingBlock | PeriodicBlock | None] = (
+        blocks: dict[LinkerType, BuildingBlock | PeriodicBlock | None] = (
             dict.fromkeys(kinds)
         )
         blocks.update({t: unit.block for t, unit in self.edges.items()})
@@ -73,20 +77,19 @@ class BlocksByType:
 
 
 def units_on_net(
-    network: Network,
+    fragments: Sequence[int],
     units: Sequence[UnitCopy],
     bundles: Sequence[Sequence[NetEdge]],
     ends: Sequence[tuple[int, int]],
     *,
     with_rods: bool,
-    has_parallel_edges: bool,
 ) -> tuple[list[Unit], list[Unit | None]]:
     """Find the unit on every vertex and every edge of the net of a crystal.
 
     Parameters
     ----------
-    network : Network
-        How the parts of the crystal are joined.
+    fragments : sequence of int
+        The fragment on each vertex.
     units : list of (Unit, Member)
         The unit of every fragment.
     bundles : list of list of Edge
@@ -96,8 +99,6 @@ def units_on_net(
     with_rods : bool
         Whether some units are rods or sheets, which may have several connection
         points for each neighbor.
-    has_parallel_edges : bool
-        Whether several edges join the same vertices.
 
     Returns
     -------
@@ -108,15 +109,10 @@ def units_on_net(
     Raises
     ------
     DecompositionError
-        If a vertex or an edge holds more than one unit, or if several edges join the
-        same vertices.
+        If a vertex or edge cannot take its units.
     """
-    vertices = [units[f][0] for f in network.vertices]
+    vertices = [units[f][0] for f in fragments]
     edges = [_linker_of(bundle, units) for bundle in bundles]
-    if has_parallel_edges:
-        raise DecompositionError(
-            "Several linkers join the same two units, and an edge of a net takes one."
-        )
     degrees = Counter(v for pair in ends for v in pair)
     for v, unit in enumerate(vertices):
         points = unit.n_connection_points
@@ -191,7 +187,7 @@ def choose_by_type(
         a, b = (int(t) for t in topology.edge_types[slot])
         linkers[a, b][edges[e]] += 1
     on_nodes = _choose(topology, "nodes", nodes)
-    on_edges = _choose(topology, "edges", linkers)
+    on_edges: dict[LinkerType, Unit] = {**_choose(topology, "edges", linkers)}
     kept = {id(unit) for unit in [*on_nodes.values(), *on_edges.values()]}
     replaced = {
         unit.name: unit
@@ -205,6 +201,43 @@ def choose_by_type(
         on_edges,
         tuple(replaced[k] for k in sorted(replaced)),
     )
+
+
+def choose_on_crystal(
+    topology: Topology,
+    vertices: Sequence[Unit],
+    edges: Sequence[Unit | None],
+) -> BlocksByType:
+    """Give a fresh crystal topology types without moving any slot.
+
+    The same block may have different numbers of neighbours after projection.
+    A node type must have a single coordination number. Edges of one pair of
+    types need separate classes only where the linker varies.
+    """
+    types: dict[tuple[Unit, int], int] = {}
+    tags = [
+        types.setdefault((unit, topology.cn[i]), len(types))
+        for i, unit in enumerate(vertices)
+    ]
+    nodes = {t: unit for (unit, _), t in types.items()}
+    classes: dict[tuple[tuple[int, int], Unit | None], int] = {}
+    counts: Counter[tuple[int, int]] = Counter()
+    for slot, unit in zip(topology.edge_indices, edges, strict=True):
+        i, j, _ = topology.get_edge_ends(slot)
+        a, b = sorted((tags[i], tags[j]))
+        pair = (a, b)
+        if (pair, unit) not in classes:
+            classes[pair, unit] = -1 - len(classes)
+            counts[pair] += 1
+        tags.append(classes[pair, unit])
+    topology.atoms.set_tags(tags)
+    topology.update_properties()
+    linkers: dict[LinkerType, Unit] = {
+        (pair if counts[pair] == 1 else tag): unit
+        for (pair, unit), tag in classes.items()
+        if unit is not None
+    }
+    return BlocksByType(topology, nodes, linkers, is_own=True)
 
 
 def choose_for_stack(

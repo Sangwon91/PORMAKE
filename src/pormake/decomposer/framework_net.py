@@ -20,11 +20,12 @@ from .blocks_by_type import (
     BlocksByType,
     choose_by_type,
     choose_for_stack,
+    choose_on_crystal,
     units_on_net,
 )
 from .crystal import Crystal
 from .errors import DecompositionError
-from .network import Network
+from .network import Network, find_network
 from .rebuild import (
     ideal_net,
     net_of_crystal,
@@ -155,7 +156,7 @@ class FrameworkNet(NamedNet):
     @cached_property
     def _shrunk(self) -> RodNet:
         """The net between rods or sheets."""
-        return shrink(self.network)
+        return shrink(self.network, self.units)
 
     @property
     def graph(self) -> PeriodicGraph | None:
@@ -219,15 +220,25 @@ class FrameworkNet(NamedNet):
         DecompositionError
             If there is none, with the reason.
         """
+        try:
+            return self._own_choice.topology
+        except DecompositionError:
+            # A net can still be drawn when an edge cannot take its units.
+            return self._geometry
+
+    @cached_property
+    def _own_choice(self) -> BlocksByType:
+        return choose_on_crystal(self._geometry, *self._placed_units)
+
+    @cached_property
+    def _geometry(self) -> Topology:
         if self.problem:
             raise DecompositionError(f"There is no net, {self.problem}.")
         name = self.crystal.name
         try:
             if self.has_rods:
                 return net_between_rods(self.crystal, self._shrunk, name)
-            return net_of_crystal(
-                self.crystal, with_single_edges(self.network), name
-            )
+            return net_of_crystal(self.crystal, self._single, name)
         except ValueError as error:
             raise DecompositionError(f"There is no net, {error}.") from error
 
@@ -269,20 +280,25 @@ class FrameworkNet(NamedNet):
             raise DecompositionError(str(error.args[0])) from error
 
     @cached_property
+    def _single(self) -> Network:
+        return with_single_edges(self.network)
+
+    @cached_property
     def _placed_units(self) -> tuple[list[Unit], list[Unit | None]]:
         """The units on the vertices and on the edges, in order."""
         if self.has_rods:
+            vertices = self._shrunk.vertices
             bundles, ends = self._shrunk.bundles, self._shrunk.ends
         else:
-            bundles = [[edge] for edge in self.network.edges]
-            ends = [edge.ends for edge in self.network.edges]
+            vertices = self._single.vertices
+            bundles = [[edge] for edge in self._single.edges]
+            ends = [edge.ends for edge in self._single.edges]
         return units_on_net(
-            self.network,
+            vertices,
             self.units,
             bundles,
             ends,
             with_rods=self.has_rods,
-            has_parallel_edges=self.has_parallel_edges,
         )
 
     @property
@@ -302,7 +318,7 @@ class FrameworkNet(NamedNet):
 
     @cached_property
     def blocks_by_type(self) -> BlocksByType:
-        """BlocksByType: The net called :attr:`name` and the units for its types.
+        """BlocksByType: A net and the units for its types.
 
         With them, :meth:`Builder.build_by_type` builds a framework of the same
         kind. Its blocks may be turned otherwise than in the crystal, because the
@@ -312,9 +328,59 @@ class FrameworkNet(NamedNet):
         Raises
         ------
         DecompositionError
-            If the net has no known name, an edge holds more than one linker, or
-            slots of one type hold different units, with the reason.
+            If the units cannot be placed on a net, with the reason.
         """
+        if not self.network.edges:
+            raise DecompositionError("There is no net, it has no edges.")
+        if not self.has_rods and self._single is not self.network:
+            return self.blocks_on_crystal
+        try:
+            return self._known_choice()
+        except DecompositionError:
+            return self.blocks_on_crystal
+
+    @cached_property
+    def blocks_on_crystal(self) -> BlocksByType:
+        """BlocksByType: The units in the geometry of the crystal.
+
+        This choice keeps each shape even when a known net fits. It uses
+        only the blocks and topology that :meth:`Decomposition.write` saves.
+        """
+        if not self.has_rods and any(
+            len(edge.steps) > 1 for edge in self._single.edges
+        ):
+            return self._with_chains()
+        return self._own_choice
+
+    def _with_chains(self) -> BlocksByType:
+        """Give consecutive linkers two neighbours each on a separate net.
+
+        Keep the slots of the original topology, where the whole chain is
+        one rigid block for the proof and for rebuilding the crystal.
+        """
+        part = self.network.part
+        vertices = set(self._single.vertices)
+        for edge in self._single.edges:
+            if len(edge.steps) > 1:
+                vertices.update(step.fragment for step in edge.steps)
+        network = find_network(
+            part, [f in vertices for f in range(len(part.fragments))]
+        )
+        placed = units_on_net(
+            network.vertices,
+            self.units,
+            [[e] for e in network.edges],
+            [e.ends for e in network.edges],
+            with_rods=False,
+        )
+        try:
+            topology = net_of_crystal(self.crystal, network, self.crystal.name)
+        except ValueError as error:
+            raise DecompositionError(str(error)) from error
+        return choose_on_crystal(topology, *placed)
+
+    def _known_choice(self) -> BlocksByType:
+        """Use the regular net when one unit suffices for each type."""
         vertices, edges = self._placed_units
         if self.graph is not None and self.is_stack:
             return choose_for_stack(self.graph, vertices, edges)
@@ -361,12 +427,13 @@ class FrameworkNet(NamedNet):
     def coordination(self) -> dict[tuple[str, int], int]:
         """dict: Number of vertices per cell, by unit and by neighbors."""
         ends = [edge.ends for edge in self.network.edges]
+        vertices = self.network.vertices
         if self.has_rods and not self.problem:
             ends = self._shrunk.ends
+            vertices = self._shrunk.vertices
         degrees = Counter(v for pair in ends for v in pair)
         found = Counter(
-            (self.units[f][0].name, degrees[v])
-            for v, f in enumerate(self.network.vertices)
+            (self.units[f][0].name, degrees[v]) for v, f in enumerate(vertices)
         )
         return dict(sorted(found.items()))
 

@@ -337,8 +337,8 @@ class Topology(NetSlots):
         """Write the net to a ``.cgd`` file, which ``Topology`` reads.
 
         All nodes and edges are listed, without symmetry. Reading the file
-        gives the same nodes and edges in the same order, but every node is a
-        type of its own. The slots of a supercell get other numbers, because
+        restores the types and classes from a PORMAKE_TYPES comment.
+        The slots of a supercell get other numbers, because
         all nodes come before all edges.
 
         Parameters
@@ -360,6 +360,10 @@ class Topology(NetSlots):
             np.array([[numbers[i], numbers[j]] for i, j, _ in edges]),
             np.array([image for *_, image in edges]),
             self.periodicity,
+        )
+        order = np.concatenate((self.node_indices, self.edge_indices))
+        net = dataclasses.replace(
+            net, slot_types=tuple(self.node_types[order].tolist())
         )
         path = Path(filename)
         if path.suffix.lower() != ".cgd":
@@ -602,6 +606,8 @@ def _slots_of(net: NetDescription) -> tuple[ase.Atoms, NeighborList]:
         },
     )
 
+    if net.slot_types:
+        _restore_types(net, atoms, ends)
     _lift_from_faces(atoms)
 
     half = 0.5 * vectors @ expanded.cell
@@ -615,6 +621,30 @@ def _slots_of(net: NetDescription) -> tuple[ase.Atoms, NeighborList]:
         records[i].append((e, d))
         records[j].append((e, -d))
     return atoms, NeighborList(records)
+
+
+def _restore_types(
+    net: NetDescription, atoms: ase.Atoms, ends: NDArray[np.int64]
+) -> None:
+    """A type has one degree, and a class has one pair of end types."""
+    tags = net.slot_types
+    n = len(atoms) - len(ends)
+    if (
+        len(tags) != len(atoms)
+        or any(not 0 <= t < n for t in tags[:n])
+        or any(not -len(ends) <= t < 0 for t in tags[n:])
+    ):
+        raise NetFormatError(f"net {net.name}: invalid PORMAKE_TYPES")
+    degrees: dict[int, int] = {}
+    for t, degree in zip(tags[:n], atoms.info["cn"][:n], strict=True):
+        if degrees.setdefault(t, degree) != degree:
+            raise NetFormatError(f"node type {t} has different degrees")
+    pairs: dict[int, list[int]] = {}
+    for t, (i, j) in zip(tags[n:], ends.tolist(), strict=True):
+        pair = sorted([tags[i], tags[j]])
+        if pairs.setdefault(t, pair) != pair:
+            raise NetFormatError(f"edge class {t} has different end types")
+    atoms.set_tags(tags)
 
 
 def _with_copies(net: NetDescription, copies: int | None) -> NetDescription:

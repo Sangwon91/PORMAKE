@@ -158,6 +158,16 @@ check cannot see.
 
 ## Systre files
 
+`Topology.write_cgd` lists a full cell. Inside the record a comment starting
+with `# PORMAKE_TYPES` holds the integer types of all nodes followed by the
+negative classes of all edges, in file order. PORMAKE checks the count, range,
+degree of each node type and end types of each class. Other readers can ignore
+the comment. Without it the source and its symmetry determine the types.
+For a saved decomposition each entry of `nets` in `decomposition.json` can
+have a `blocks_by_type` recipe. It names a topology file and lists the
+`[type, filename]` pairs for nodes and linkers. Convert a pair of end types
+from a JSON array to a tuple before using it as a dictionary key.
+
 `src/pormake/nets/cgd.py` reads the `CRYSTAL` records that Systre reads: all synonyms of the
 keywords (`VERTEX` for `NODE`, `BOND` for `EDGE`), fractions such as `5/8`, layers in plane
 groups and rods in the line groups `op1` and `opm`, and space group symbols in short or

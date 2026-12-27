@@ -520,14 +520,16 @@ def test_a_real_crystal_tells_what_was_in_its_pores(ask):
     assert len(parts["structure"]["owners"]) == parts["n_atoms"]
 
 
-def test_linkers_of_one_type_are_placed_one_by_one(ask):
+def test_linkers_of_one_type_are_placed_by_class(ask):
     """The net has two linkers between the same nodes, and none is left out."""
     parts = ask("/api/decompositions", real("Zn2-bdc2-dabco") | {"seconds": 0})
     chosen = parts[0]["selection"]
     linkers = [
         k for k, u in enumerate(parts[0]["units"]) if u["kind"] == "linker"
     ]
-    assert sorted(set(chosen["slots"].values())) == linkers
+    assert sorted(chosen["edges"].values()) == linkers
+    assert all(int(key) < 0 for key in chosen["edges"])
+    assert "# PORMAKE_TYPES " in chosen["net_text"]
     assert "note" not in chosen
 
 
@@ -618,3 +620,27 @@ def test_a_downloaded_linker_keeps_three_bonds_at_each_end(ask):
     }
     [result] = ask("/api/decompositions/builds", body)
     assert best_of(result)["cif"]
+
+
+@pytest.mark.parametrize("name", ["IYOQAQ", "DUDZOT"])
+def test_the_page_opens_the_projected_layer(ask, name):
+    path = DATA / "core_mof_2019" / f"{name}.cif"
+    body = {"filename": path.name, "text": path.read_text(), "seconds": 0}
+    parts = ask("/api/decompositions", body)[0]
+    choice = parts["selection"]
+    files = {choice["topology"]: choice["net_text"]}
+    nodes = {}
+    for t, i in choice["nodes"].items():
+        unit = parts["units"][i]
+        nodes[t] = unit["name"] + ".xyz"
+        files[nodes[t]] = unit["text"]
+    [built] = ask(
+        "/api/builds",
+        {
+            "topology": choice["topology"],
+            "nodes": nodes,
+            "edges": {},
+            "uploads": files,
+        },
+    )
+    assert built["arrangements"][0]["cif"]

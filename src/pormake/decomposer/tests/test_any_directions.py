@@ -1,5 +1,6 @@
 """Crystals whose units repeat in different ways are built again."""
 
+from dataclasses import replace
 from pathlib import Path
 
 import numpy as np
@@ -231,3 +232,90 @@ def test_the_crystal_follows_from_blocks_and_net(name):
         original.cell.volume, rel=0.03
     )
     assert built.info["min_contact"] > 0.75
+
+
+@pytest.mark.parametrize("name, symbol", [("IYOQAQ", None), ("DUDZOT", "sql")])
+def test_the_layer_follows_from_the_crystal(name, symbol, tmp_path, layers):
+    parts = pm.decompose(CRYSTALS / f"{name}.cif")
+    net = parts.net
+    # The offline catalogue has sql but no kgd.
+    assert net.name == symbol
+    assert net.topology.periodicity == 2
+    choice = net.blocks_by_type
+    assert len(choice.nodes) == 2
+    path = tmp_path / "layer.cgd"
+    choice.topology.write_cgd(path)
+    layer = pm.Topology(path)
+    np.testing.assert_array_equal(layer.node_types, choice.topology.node_types)
+    built = pm.PeriodicBuilder().build_by_type(
+        layer, choice.node_bbs, choice.edge_bbs
+    )
+    assert same_bonds(built.atoms, net.crystal.atoms)
+
+
+def test_copies_at_two_heights_make_one_node():
+    parts = pm.decompose(CRYSTALS / "QEKLUP.cif")
+    assert len(parts.net.network.vertices) == 3
+    choice = parts.net.blocks_by_type
+    assert choice.topology.n_nodes == 2
+    assert choice.topology.n_edges == 4
+    assert len(parts.net.units_by_slot) == 6
+
+
+@pytest.mark.parametrize("name", ["AMUFEV", "WENSIS"])
+def test_periodic_units_can_share_a_type_on_sql(name, layers, tmp_path):
+    parts = pm.decompose(CRYSTALS / f"{name}.cif")
+    assert parts.net.name == "sql"
+    choice = parts.net.blocks_by_type
+    assert choice.is_own and not choice.replaced
+    if name == "AMUFEV":
+        assert choice.edge_bbs[0, 0] is None
+        assert next(iter(choice.edges)) < 0
+    else:
+        assert len(choice.nodes) == 2
+    parts.write(tmp_path)
+    layer = pm.Topology(tmp_path / "net1.cgd")
+    np.testing.assert_array_equal(layer.node_types, choice.topology.node_types)
+    built = pm.PeriodicBuilder().build_by_type(
+        layer, choice.node_bbs, choice.edge_bbs
+    )
+    assert bond_counts(built.atoms.numbers, built.bonds) == bond_counts(
+        parts.net.crystal.atoms.numbers, parts.net.crystal.bonds
+    )
+
+
+def test_a_sheet_and_a_ring_at_its_own_height():
+    parts = pm.decompose(CRYSTALS / "HADYAP.cif")
+    with pytest.raises(DecompositionError, match="same place"):
+        _ = parts.net.blocks_by_type
+
+
+def test_a_joint_along_a_rod_cannot_be_projected():
+    parts = pm.decompose(CRYSTALS / "DUDZOT.cif")
+    network = parts.net.network
+    v = next(
+        i
+        for i, f in enumerate(network.vertices)
+        if not network.part.fragments[f].rank
+    )
+    rod = next(f for f in network.part.fragments if f.rank)
+    edge = replace(network.edges[0], ends=(v, v), cell=rod.lattice[0])
+    changed = replace(network, edges=[*network.edges, edge])
+    with pytest.raises(DecompositionError, match="own copy"):
+        _ = replace(parts.net, network=changed).blocks_by_type
+
+
+def test_a_layer_of_rods_has_no_room_for_a_layer_between_them():
+    parts = pm.decompose(CRYSTALS / "DUDZOT.cif")
+    network = parts.net.network
+    # Keep only two of the four neighbours, a single row.
+    changed = replace(network, edges=network.edges[:2])
+    with pytest.raises(DecompositionError, match="too few directions"):
+        _ = replace(parts.net, network=changed).blocks_by_type
+
+
+def test_a_projection_needs_edges():
+    net = pm.decompose(CRYSTALS / "DUDZOT.cif").net
+    isolated = replace(net, network=replace(net.network, edges=[]))
+    with pytest.raises(DecompositionError, match="no edges"):
+        _ = isolated.blocks_by_type

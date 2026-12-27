@@ -1347,6 +1347,27 @@ const CHECKS = {
     equal($("found-units").childElementCount, 0, "number of units of the last crystal");
   },
 
+  async own_net_keeps_the_shape_and_the_linker_class() {
+    area("crystal").click();
+    held = /decompositions$/;
+    upload("ring.cif", "crystal-file");
+    const { begin, line, end } = await requested(/decompositions$/);
+    begin();
+    const selection = {
+      topology: "ring.cgd", net_text: "CRYSTAL",
+      nodes: { 0: 0 }, edges: { "-2": 1 },
+    };
+    line({ ...describeParts({ filename: "ring.cif" }), selection });
+    line({ proof: PROOF });
+    line(REST);
+    end();
+    await until(() => !$("save-parts").disabled, "the parts");
+    $("to-one").click();
+    await until(() => location.search.includes("net=ring.cgd"), "the net");
+    equal(lastCode().nodes[0], "ring-node1.xyz", "the actual node");
+    equal(lastCode().edges["-2"], "ring-linker1.xyz", "the linker class");
+  },
+
   async sheets_of_a_crystal_keep_their_number() {
     area("crystal").click();
     held = /decompositions$/;

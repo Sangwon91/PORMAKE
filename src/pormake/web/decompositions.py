@@ -9,7 +9,6 @@ import base64
 import io
 import tempfile
 import zipfile
-from collections import Counter, defaultdict
 from collections.abc import Collection, Iterable, Iterator
 from dataclasses import asdict, dataclass
 from pathlib import Path
@@ -52,8 +51,6 @@ SECONDS = 20
 MAX_SECONDS = 200
 #: Different units that are described.
 MAX_UNITS = 60
-#: A net with more nodes would fill the page with types of nodes.
-_MAX_OWN_NODES = 60
 
 
 @dataclass(frozen=True)
@@ -143,7 +140,6 @@ def rebuild(
     caps : tuple
         What ends get in place of a missing block, and those of metal atoms.
     """
-    from ..decomposer import DecompositionError
 
     try:
         parts = read_parts(filename, text, options, max_atoms)
@@ -443,29 +439,18 @@ def _find_selection(parts: "Decomposition") -> Facts:
     Blocks are given by their place in the list of units. If there is no such
     choice, ``problem`` says why.
     """
-    from ..decomposer import DecompositionError
 
     if len(parts.units) > MAX_UNITS:
         return {"problem": "There are too many different units."}
     numbers = {id(unit): k for k, unit in enumerate(parts.units)}
     try:
-        return _choose_known_net(parts, numbers)
-    except (DecompositionError, SelectionError):
-        # Without a name, or with different units on slots of one type.
-        pass
-    try:
-        return _choose_own_net(parts, numbers)
-    except (DecompositionError, SelectionError) as error:
+        choice = parts.net.blocks_by_type
+        if parts.net.is_stack and choice.topology.n_nodes > MAX_SHEETS:
+            choice = parts.net.blocks_on_crystal
+    except DecompositionError as error:
         return {"problem": _sentence(str(error))}
-
-
-def _choose_known_net(parts: "Decomposition", numbers: dict[int, int]) -> Facts:
-    """Return the blocks by the types of a known net."""
-    choice = parts.net.blocks_by_type
     n_sheets = choice.topology.n_nodes if parts.net.is_stack else 1
-    if n_sheets > MAX_SHEETS:
-        raise SelectionError(f"The stack has {n_sheets} different sheets.")
-    return {
+    chosen: Facts = {
         "topology": parts.net.name,
         "sheets": n_sheets,
         "nodes": {
@@ -475,67 +460,15 @@ def _choose_known_net(parts: "Decomposition", numbers: dict[int, int]) -> Facts:
             format_edge_type(t): numbers[id(unit)]
             for t, unit in choice.edges.items()
         },
-    } | _name_replaced({unit.name for unit in choice.replaced})
-
-
-def _choose_own_net(parts: "Decomposition", numbers: dict[int, int]) -> Facts:
-    """Return the blocks on the net as it is in the crystal."""
-    units, topology = parts.net.units_by_slot, parts.net.topology
-    n = topology.n_nodes
-    if n > _MAX_OWN_NODES:
-        raise SelectionError(
-            f"The net has no known name and {n} nodes per cell, which are too "
-            "many to choose blocks one by one."
+    }
+    if choice.is_own:
+        name = "".join(c if c.isalnum() else "-" for c in choice.topology.name)
+        chosen.update(
+            topology=f"{name[:60]}.cgd",
+            net_text=net_cgd(choice.topology),
+            sheets=1,
         )
-    # Reading the file gives every node a type of its own.
-    types = []
-    for e in topology.edge_indices.tolist():
-        first, second = sorted(topology.get_edge_ends(e)[:2])
-        types.append(format_edge_type((first, second)))
-    # By their place in the list of units, or None without a linker.
-    linkers = [
-        None if unit is None else numbers[id(unit)] for unit in units[n:]
-    ]
-    found: defaultdict[str, Counter[int | None]] = defaultdict(Counter)
-    for name, linker in zip(types, linkers, strict=True):
-        found[name][linker] += 1
-    edges = {
-        name: min(
-            (k for k in each if k is not None),
-            key=lambda k: (-each[k], parts.units[k].name),
-        )
-        for name, each in found.items()
-        if set(each) != {None}
-    }
-    # Edges between the same two nodes may hold linkers that differ by more.
-    mixed = {
-        name
-        for name, each in found.items()
-        if len({None if k is None else parts.units[k].family for k in each}) > 1
-    }
-    slots = {
-        str(n + k): linker
-        for k, (name, linker) in enumerate(zip(types, linkers, strict=True))
-        if name in mixed
-    }
-    name = "".join(c if c.isalnum() else "-" for c in topology.name)
-    return {
-        "topology": f"{name[:60]}.cgd",
-        "net_text": net_cgd(topology),
-        "slots": slots,
-        "nodes": {
-            str(v): numbers[id(unit)] for v, unit in enumerate(units[:n])
-        },
-        "edges": edges,
-    } | _name_replaced(
-        {
-            parts.units[linker].name
-            for name, linker in zip(types, linkers, strict=True)
-            if linker is not None
-            and name not in mixed
-            and linker != edges[name]
-        }
-    )
+    return chosen | _name_replaced({unit.name for unit in choice.replaced})
 
 
 def _name_replaced(names: Collection[str]) -> Facts:
