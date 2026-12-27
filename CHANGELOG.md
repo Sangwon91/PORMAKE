@@ -369,9 +369,10 @@ methods are the same as well. Please check these points:
   layers are there, each unit that stays keeps its shape and its turn, and nothing moves that a new
   block does not push or pull. A new block is turned like the one that was there, and mirrored
   where that one was. With the linker of UiO-67 in UiO-66, the cell is 26.84 Å long,
-  and 26.83 Å in the published crystal. `framework=0` builds one of several nets alone,
-  `net="ideal"` uses the regular geometry of the net, and `info["units"]` names the unit
-  for every slot. Linkers with several bonds at a time to a node can be exchanged as well, and so
+  and 26.83 Å in the published crystal. Where a new linker does not fit like the old one, other
+  turns of it are tried. Rounding errors, which differ between computers, do not choose the result.
+  `framework=0` builds one of several nets alone, `net="ideal"` uses the regular geometry of the
+  net, and `info["units"]` names the unit for every slot. Linkers with several bonds at a time to a node can be exchanged as well, and so
   can those in chains and in layers of rods.
 - `Decomposition.rank_blocks("linker1")` finds the blocks that suit the place of a unit of a crystal. It
   tells how far their bonds miss the directions of those of the unit, builds the best 20 in the crystal

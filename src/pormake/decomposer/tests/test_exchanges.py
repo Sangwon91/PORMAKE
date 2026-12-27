@@ -38,7 +38,8 @@ def test_the_block_of_the_crystal_is_among_the_best():
     best = [fit for fit in fits if fit.is_sound and fit.strain < 0.05]
     assert "E14" in {fit.name for fit in best}
     assert fits[: len(best)] == best
-    assert sum(fit.strain is not None for fit in fits) == 5
+    tried = [fit for fit in fits if fit.strain is not None or fit.refusal]
+    assert len(tried) == 5
 
 
 def test_bent_linkers_do_not_suit_a_rod_that_wants_straight_ones(blocks):
@@ -51,9 +52,9 @@ def test_bent_linkers_do_not_suit_a_rod_that_wants_straight_ones(blocks):
     fits = parts.rank_blocks("linker1", candidates)
     assert [fit.name for fit in fits] == ["E14", "E57", "E98", "E120"]
     assert [fit.is_sound for fit in fits] == [True, True, False, False]
-    assert any("bent by up to" in doubt for doubt in fits[2].doubts)
-    assert "do not fit together" in fits[3].refusal
-    assert fits[3].strain is None
+    for fit in fits[2:]:
+        assert any("bent by up to" in doubt for doubt in fit.doubts)
+    assert fits[3].strain > fits[2].strain > 10 * fits[1].strain
 
 
 def test_the_bend_of_a_linker_is_half_of_the_difference_of_the_angles(blocks):

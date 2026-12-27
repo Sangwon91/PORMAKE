@@ -542,6 +542,22 @@ and crystals that are built again.
 | `SAME_ARRANGEMENT` | 1e-3 | `src/pormake/rods_sheets/arranger.py` | Two arrangements are the same if strain, contact and volume agree this well |
 | `SAME_STRAIN`, `SAME_CONTACT` | 1e-2, 0.01 | `src/pormake/rods_sheets/arranger.py` | Strains within this are equally good; then the one with more room comes first, if the contacts differ by more than the second value |
 
+### New blocks in a crystal
+
+| Constant | Value | Place | Meaning and reason |
+| --- | --- | --- | --- |
+| `_STEPS` | 3, 0.3, 0.03, 0.003 | `src/pormake/decomposer/taking_places.py` | Steps (degrees) in which a new linker is turned about the line between its ends until it lies like the old one |
+| `_MARGIN` | 0.05 | `src/pormake/decomposer/taking_places.py` | Turns that cost less than this more than the best one after the first steps are followed to the end |
+| `_ATOM_WEIGHT` | 0.1 | `src/pormake/decomposer/taking_places.py` | What it costs if no atom is where one of its element was. It decides between ways that suit the neighbours equally well |
+| `_FAR` | 1.0 | `src/pormake/decomposer/taking_places.py` | Atoms farther apart than this (ångström) are not at the same place at all |
+| `_HAND_GAIN` | 1e-3 | `src/pormake/decomposer/taking_places.py` | The hand that was asked for is kept unless the other one costs less by this much |
+| `_SAME_COST` | 1e-6 | `src/pormake/decomposer/taking_places.py` | Ways whose costs differ by less are equally good, and a rule chooses among them, not rounding. With 1e-4, the cluster of Zn₂(bdc)₂(dabco) would be laid as its own mirror image, which costs 1e-5 more |
+| `SMALL_PUSH`, `PUSH` | 1e-3, 0.05 | `src/pormake/rods_sheets/new_block_starts.py` | How far new blocks are pushed (ångström and radians) to see whether they are on a ridge, and together with a turn. Without the first one, `E_benzimidazolate` in ZIF-8 begins on a ridge, and errors of 1e-13 ångström lead to strains between 18 and 36 |
+| `SAME_PLACE` | 0.02 | `src/pormake/rods_sheets/new_block_starts.py` | If no block is farther away than this (ångström and radians) after a small push, there is no ridge |
+| `SAME_VALLEY`, `NO_STRAIN` | 1e-3, 1e-6 | `src/pormake/rods_sheets/new_block_starts.py` | Two starts have led to equally good arrangements, such as mirror images, if their strains differ by less than this fraction, or if both are below the second value. The first one is taken |
+| `WORTH_A_TURN` | 0.5 | `src/pormake/rods_sheets/new_block_starts.py` | If new linkers can be joined as the old ones lay, they are turned another way only if the root of the strain per joint falls by more than this. The crystal has told how its linkers lie, and the shapes of blocks from another crystal leave a root of up to 0.43 in three of four exchanges that reach the right volume. Of 184 exchanges between measured crystals with the same nodes and net, 12 gain 0.1 or more by another turn. It takes the volume farther from the measured one in 4 of them and closer in 2 (by more than 3 %). With 0.4 or more, it is not farther in any |
+| `TURNS` | `((90, True), (120, False), (180, False))` | `src/pormake/rods_sheets/new_block_starts.py` | Turns of new linkers (degrees) with which the search begins again. `True` stands for turning each linker by another multiple of it. Of 746 exchanges with blocks of the library, 644 can be joined as the old linkers lay, 660 if every turn is tried where the new ones came to rest, and 672 with these as well. One more, 180 degrees for some of the linkers, adds only one |
+
 ## Taking crystals apart
 
 Values that are not listed either limit the time of a search or decide details of one

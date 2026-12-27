@@ -5,6 +5,10 @@ choice: an octahedral cluster can be turned in 24 ways, a linker with two ends f
 about the line between them, and a propeller has two hands. The unit has answered this, too.
 Its bonds left in certain directions, its planar groups lay in certain planes, and its atoms
 were at certain places, so the new block is turned like it as far as it can.
+
+Sometimes even that leaves a choice. Ethylene can take the place of a benzene ring in two
+ways, which are mirror images of each other. Rounding errors must not decide then, because
+they are different on every computer, see :func:`_first_of_equals`.
 """
 
 import itertools
@@ -44,6 +48,11 @@ _FAR = 1.0
 
 # The hand that was asked for is kept unless the other one costs less by this much.
 _HAND_GAIN = 1e-3
+
+# Ways whose costs differ by less than this are equally good. Rounding changes them by far
+# less, and a cluster that nearly is its own mirror image, as that of Zn2(bdc)2(dabco) is,
+# costs 1e-5 more in the wrong way.
+_SAME_COST = 1e-6
 
 
 class TakenPlace(NamedTuple):
@@ -116,24 +125,32 @@ class _Hand:
 
     def best(self) -> tuple[float, TakenPlace]:
         """Return what the best way to turn it costs, and this way."""
-        least, best = np.inf, None
+        orders, costs, turns = [], [], []
         for points in self.orders:
             ends = self.block.connection_points[points]
-            rotation = fit(ends, self.targets)[0]
             if len(points) == 2:
-                costs, turns = self._turned_about(points, rotation)
-            else:
-                turns = rotation[np.newaxis]
-                costs = self._costs(points, turns)
-            k = int(np.argmin(costs.round(6)))
-            # Of equally good ones, the first is taken.
-            if costs[k] < least - 1e-6:
-                least = float(costs[k])
-                best = TakenPlace(
-                    self.block, self.is_mirrored, points, turns[k]
+                # A fit would leave the turn about the line to rounding errors.
+                own, wanted = (
+                    axis_frame(two[1] - two[0]) for two in (ends, self.targets)
                 )
-        assert best is not None
-        return least, best
+                found, turned = self._turned_about(points, own.T @ wanted)
+            else:
+                turned = fit(ends, self.targets)[0][np.newaxis]
+                found = self._costs(points, turned)
+            orders += [points] * len(found)
+            costs.append(found)
+            turns.append(turned)
+        all_costs, all_turns = np.concatenate(costs), np.concatenate(turns)
+        middle = self.block.connection_points.mean(axis=0)
+        k = _first_of_equals(
+            all_costs,
+            (self.block.atoms.positions - middle) @ all_turns,
+            self.old.atoms.positions - self.old.connection_points.mean(axis=0),
+        )
+        place = TakenPlace(
+            self.block, self.is_mirrored, orders[k], all_turns[k]
+        )
+        return float(all_costs[k]), place
 
     def _turned_about(
         self, points: NDArray[np.int64], rotation: NDArray[np.float64]
@@ -149,6 +166,9 @@ class _Hand:
         axis = self.targets[1] - self.targets[0]
         angles = np.arange(0, 360, _STEPS[0])
         costs = self._costs(points, rotation @ _about(axis, angles))
+        # Of turns that cost the same, the first one counts, not what rounding prefers. That
+        # is every turn if the unit is straight.
+        costs += _SAME_COST * angles / 360
         is_valley = (costs <= np.roll(costs, 1)) & (costs <= np.roll(costs, -1))
         found = np.flatnonzero(is_valley & (costs < costs.min() + _MARGIN))
         best, least = angles[found], costs[found]
@@ -158,7 +178,9 @@ class _Hand:
             costs = self._costs(
                 points, rotation @ _about(axis, trials.ravel())
             ).reshape(trials.shape)
-            columns = np.argmin(costs, axis=1)[:, np.newaxis]
+            # Here it is one close to the middle.
+            far = _SAME_COST * np.abs(nearby + 0.25) / len(nearby)
+            columns = np.argmin(costs + far, axis=1)[:, np.newaxis]
             best = np.take_along_axis(trials, columns, axis=1)[:, 0]
             least = np.take_along_axis(costs, columns, axis=1)[:, 0]
         return least, rotation @ _about(axis, best)
@@ -213,7 +235,7 @@ def take_rod_place(new: PeriodicBlock, old: PeriodicBlock) -> Pose:
         )
     ]
     # What is between the connection points decides among those that suit them.
-    costs = []
+    costs, places = [], []
     for pose in poses:
         block = pose.block
         rest = block.atoms.positions - block.connection_points.mean(axis=0)
@@ -233,7 +255,49 @@ def take_rod_place(new: PeriodicBlock, old: PeriodicBlock) -> Pose:
             + _ATOM_WEIGHT * float(away[0])
             + _HAND_GAIN * pose.is_mirrored
         )
-    return poses[int(np.argmin(np.round(costs, 6)))]
+        places.append(here - pose.center)
+    middle = old.connection_points.mean(axis=0)
+    return poses[
+        _first_of_equals(
+            np.array(costs), np.array(places), old.atoms.positions - middle
+        )
+    ]
+
+
+def _first_of_equals(
+    costs: NDArray[np.float64],
+    here: NDArray[np.float64],
+    there: NDArray[np.float64],
+) -> int:
+    """Return the way that costs least, and the same of equally good ones everywhere.
+
+    Of these, the one is taken whose atoms are farthest to one side. The side is given by
+    the atoms of the unit, because its copies in the crystal have theirs in the same order.
+    So the new blocks take their places in the same way, and what was symmetric can stay so.
+
+    Parameters
+    ----------
+    costs : numpy.ndarray of shape (k,)
+        What every way costs.
+    here : numpy.ndarray of shape (k, m, 3)
+        Where the atoms of the new block are then, as seen from the middle.
+    there : numpy.ndarray of shape (n, 3)
+        Where those of the unit are.
+    """
+    good = np.flatnonzero(costs <= costs.min() + _SAME_COST)
+    if len(good) == 1:
+        return int(good[0])
+    first, second = (_lopsided(len(there), k) @ there for k in (1, 2))
+    # The normal decides if all atoms are in one plane.
+    side = first + 0.1 * np.cross(first, second)
+    sides = _lopsided(here.shape[1], 1) @ (here[good] @ side).T
+    return int(good[np.argmax(sides)])
+
+
+def _lopsided(n: int, k: int) -> NDArray[np.float64]:
+    """Return a weight for each of some atoms, so that no two sides are equal."""
+    steps = np.arange(1, n + 1, dtype=np.float64) * (k * math.sqrt(2.0))
+    return 1.0 + np.mod(steps, 1.0)
 
 
 def turned_closest(pose: Pose, old: PeriodicBlock) -> Pose:

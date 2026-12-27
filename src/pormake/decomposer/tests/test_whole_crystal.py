@@ -221,6 +221,62 @@ def test_the_order_of_the_atoms_changes_nothing(name, linker, donor, database):
     np.testing.assert_allclose(volumes, volumes[0], rtol=1e-3)
 
 
+@pytest.mark.parametrize(
+    ("name", "linker"),
+    [
+        # Ethylene lies equally well in two ways.
+        ("MOF-5", "E19"),
+        # Any turn suits a place where all atoms were on a line, as those of cyanide.
+        ("Cd-CN2", "E201"),
+        # These have a twist that nothing gives, or begin on a ridge.
+        ("Co-BDP", "E119"),
+        ("MIL-88B-4CH3", "E119"),
+        ("ZIF-8", "E101"),
+        ("ZIF-8", "E_benzimidazolate"),
+    ],
+)
+def test_rounding_errors_decide_nothing(name, linker, database):
+    """Two computers, or Python in a browser, have other errors, but the same crystals."""
+    frameworks = [with_linker(name, database.get_bb(linker)).build()]
+    for seed in (1, 2, 3):
+        block = database.get_bb(linker).copy()
+        noise = np.random.default_rng(seed).normal(size=(block.n_atoms, 3))
+        block.atoms.set_positions(block.atoms.positions + 1e-13 * noise)
+        frameworks.append(with_linker(name, block).build())
+    first, *others = (
+        np.vstack([f.atoms.cell, f.atoms.positions]) for f in frameworks
+    )
+    for other in others:
+        np.testing.assert_allclose(other, first, atol=0.01)
+    strains = [framework.info["strain"] for framework in frameworks]
+    np.testing.assert_allclose(strains, strains[0], rtol=1e-3)
+
+
+@pytest.mark.parametrize(
+    ("name", "linker", "strain"),
+    [
+        ("MIL-53-Cr", "E149", 0.6),
+        ("MIL-68-In", "E180", 1.0),
+        # Not joined at all otherwise.
+        ("qtz-Zn-mIm2", "E_pyrimidine", 0.9),
+        ("COF-320", "E_pyrimidine", 2.5),
+    ],
+)
+def test_linkers_are_turned_if_they_do_not_fit_as_the_old_ones(
+    name, linker, strain, database
+):
+    """Each needs another start and would have more strain without it."""
+    framework = with_linker(name, database.get_bb(linker)).build()
+    assert framework.info["strain"] < strain
+
+
+def test_blocks_that_can_be_joined_go_before_less_strain(database):
+    """The other turns have less strain, but a bond of theirs is bent too much."""
+    parts = taken_apart("bio-MOF-1")
+    design = parts.replace({"linker1a": database.get_bb("E189")})
+    assert design.build().info["strain"] > 4
+
+
 @pytest.mark.parametrize("linker", ["E1", "E32"])
 def test_nets_keep_their_places_in_each_other(linker, database):
     """Seven diamond nets are shifted by a seventh of the axis they share."""
