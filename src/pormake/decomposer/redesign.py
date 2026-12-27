@@ -218,7 +218,8 @@ class Design:
         ----------
         net : {"crystal", "ideal"}, optional
             Whether to change the crystal, or to build on the regular geometry of
-            the net that it is named after. In the crystal every unit that is not
+            the net that it is named after. A net without a known name is drawn from
+            its connections alone. In the crystal every unit that is not
             exchanged keeps its shape and its turn, and moves only as far as the
             new ones ask for. Without any exchange, the result is the crystal
             without what was in its pores.

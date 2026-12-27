@@ -21,6 +21,7 @@ from ..assembly.framework import Framework
 from ..assembly.scaler import Scaler
 from ..blocks.building_block import BuildingBlock
 from ..blocks.periodic_block import Block
+from ..database.graph_placement import place
 from ..database.net_identity import Correspondence, topology_from_graph
 from ..nets.topology import Topology
 from ..platform.ase_values import cell_of
@@ -426,6 +427,37 @@ def ideal_net(
     return topology_from_graph(network.graph, cell, fractional, name)
 
 
+def drawn_net(network: Network, name: str) -> Topology:
+    """Return the net of a framework, drawn from its connections alone.
+
+    Nothing but the bonds between the units is taken from the crystal: every
+    vertex is at the center of its neighbors, and the edges point in all
+    directions evenly.
+
+    Parameters
+    ----------
+    network : Network
+        The net of one framework, without parallel edges.
+    name : str
+        Name for messages.
+
+    Returns
+    -------
+    Topology
+        Its slots are the vertices and then the edges of the network. It has
+        the cell vectors of the network and the hand of the crystal.
+
+    Raises
+    ------
+    ValueError
+        If some vertices cannot be kept apart.
+    """
+    basis, cell, positions = place(network.graph)
+    # Back to the lattice vectors of the framework.
+    cell = np.linalg.inv(basis) @ cell
+    return topology_from_graph(network.graph, cell, positions @ basis, name)
+
+
 class _Rebuilder(Builder):
     """Builds with blocks whose hand is known.
 
@@ -448,7 +480,7 @@ def build_from_slots(
     Parameters
     ----------
     topology : Topology
-        From :func:`net_of_crystal` or :func:`ideal_net`.
+        From :func:`net_of_crystal`, :func:`ideal_net` or :func:`drawn_net`.
     slots : list of Slot
         The block for each of its slots.
     originals : list of Slot, optional

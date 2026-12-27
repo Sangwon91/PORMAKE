@@ -35,8 +35,13 @@ from ..nets.topology import Topology
 from ..platform.log import logger
 from .net_search import NetFiles, NetSummary, search
 
-# What other folders and scripts may use: names of this module, and a module.
-__all__ = ["BuildingBlockNotFoundError", "Database", "net_identity"]
+# What other folders and scripts may use: names of this module, and modules.
+__all__ = [
+    "BuildingBlockNotFoundError",
+    "Database",
+    "graph_placement",
+    "net_identity",
+]
 
 # Not part of the database, which could not be pickled with a lock.
 _CREATING_CLIENT = threading.Lock()

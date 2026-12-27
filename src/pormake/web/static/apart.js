@@ -383,9 +383,9 @@ function drawGoingOn() {
     );
   }
   if (wantsAll) $("rebuild-framework").value = "";
-  // Rods take only the connections from a net, and no name means no regular shape.
+  // Rods take only the connections from a net, and chains are built as they are.
   const [, regular] = $("rebuild-net").options;
-  regular.disabled = !needsNet().names.length || parts.units.some(isRepeating);
+  regular.disabled = needsNet().periodicity < 2 || parts.units.some(isRepeating);
   if (regular.disabled) $("rebuild-net").value = "crystal";
   // How they lie in each other does not follow from a regular net.
   const isRegular = $("rebuild-net").value === "ideal";

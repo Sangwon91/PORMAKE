@@ -244,7 +244,8 @@ bond between two blocks. Only the other rows say how well PORMAKE builds the cry
 | Built on the ideal net, with settling, within 0.5 Å | 74 (68) | 73 (66) | 45 (39) | 48 (46) |
 | At least one of these three builds within 0.5 Å | 176 (165) | 185 (174) | 49 (47) | 56 (55) |
 
-All were measured on 2026-12-26 with the same version. Of the 76 that were refused, 49 are
+All were measured on 2026-12-26 with the same version. It had no ideal net for a crystal whose
+net has no known name, or in which several linkers join the same two nodes. Of the 76 that were refused, 49 are
 disordered in a way that the file does not resolve, 19 are oxides whose metal atoms are joined
 in all directions without a linker, 5 consist of molecules, and 3 have no branch point. In one
 of the others, bonds are missing or counted twice, and `verify` says so.
