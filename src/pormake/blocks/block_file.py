@@ -9,6 +9,9 @@ from numpy.typing import NDArray
 
 from ..platform.log import logger
 
+# Older blocks may list all close atoms, even when just one is wanted.
+JOINT_BONDS = "pormake=joint-bonds"
+
 
 def read_building_block_xyz(bb_file: str | Path) -> ase.Atoms:
     """Parse a building-block ``.xyz`` file into an :class:`ase.Atoms`.
@@ -80,6 +83,10 @@ def read_building_block_xyz(bb_file: str | Path) -> ase.Atoms:
         bond_types = types or None
 
     info: dict[str, object] = {}
+    if JOINT_BONDS in lines[1].split():
+        if bonds is None:
+            raise ValueError(f"{JOINT_BONDS} needs an explicit list of bonds")
+        info["joint_bonds"] = True
     info["cpi"] = connection_point_indices
     info["name"] = name
     info["bonds"] = bonds

@@ -112,6 +112,8 @@ class PeriodicBlock:
 
     replaces: "PeriodicBlock | None" = None
     caps: Caps | None = None
+    #: Each connection point of a rod or sheet stands for one bond.
+    has_several_bonds = False
 
     def __init__(self, bb_file: str | Path) -> None:
         """Read a block from an extended XYZ file."""
