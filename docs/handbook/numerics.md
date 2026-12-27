@@ -265,6 +265,7 @@ derivative.
 | --- | --- | --- | --- |
 | `SAME_STRAIN` | 0.01 | `src/pormake/assembly/settling.py` | What errors in the shapes of the blocks can add to the strain of a joint without any: that of a gap of 0.01 ångström or a bend of 1.5 degrees. [Below](#which-of-two-arrangements-is-taken) is what follows from it. The given arrangement is kept if less than this is gained, so MOF-5 stays as it is |
 | `SAME_CELL` | 1e-3 | `src/pormake/assembly/settling.py` | A cell whose vectors are within this fraction of a symmetric one has the symmetry already |
+| `JOINT_PRECISION` | 1e-3 | `src/pormake/assembly/settling.py` | Largest norm of all weighted gaps and bends together for an exact fit. This allows a single gap of 0.0001 Å or a bend of 0.015 degrees, below the accuracy of the blocks and above the stopping error of the solver. A singular value this small can hide a motion of a whole angstrom or radian in that error. |
 | `TURN_LIMITS` | 20, 5, 1 | `src/pormake/assembly/candidates.py` | Largest turn (degrees) of a block when an arrangement is made symmetric. The first value that gives a symmetry is used, and the others as alternatives |
 | `MAX_ASYMMETRY` | 0.2 | `src/pormake/assembly/block_images.py` | A block has a symmetry if its connection points deviate by less than this (ångström). Paddle wheels from crystals are no exact squares, and the cell of HKUST-1 with such a one is cubic nevertheless |
 | `MAX_ATOM_SHIFT` | 0.6 | `src/pormake/assembly/block_images.py` | The same for its atoms |
@@ -297,6 +298,25 @@ derivative.
 | `SAME_PLACE` | 0.01 | `src/pormake/assembly/settling.py` | Two such places are the same for the blocks if the roots of their strains differ by less than this fraction of the root of `SAME_STRAIN`. For most blocks all are, and nothing more is calculated |
 | `WAY_STEPS` | 32 | `src/pormake/assembly/strands.py` | In how many steps the way of the blocks is looked at, to see whether two nets passed through each other |
 | `SAME_PLANE` | 1e-6 | `src/pormake/assembly/strands.py` | Two bonds that are this close (ångström) to one plane are on neither side of each other. Symmetry puts many there |
+
+### When the bonds fix the turns
+
+A cut through the middle of a bond leaves two equal lengths. If they
+agree within `EXACT` at every joint, try closing the gaps and continuing
+the bonds without pulling neighbouring planes together. Keep the result
+only if the fit is rigid to first order. One joint fixes at most five
+coordinates. For *n* blocks the cell and the blocks have 6*n* + 6
+motions, of which three translate the structure. Fix the first centre
+and check that all remaining columns of the Jacobian are independent.
+This tests local rigidity. There could still be a separate solution.
+
+This check uses at most `MAX_STEPS` and the dense solver limit
+`MAX_DENSE`. It leaves out fixed cells, hinges and joints with several
+bonds, where one direction need not describe what was cut. There must
+be room for every atom and the volume must meet its usual lower bound.
+The full strain must fall by more than `SAME_STRAIN` per joint from
+the initial placement. It still includes contacts and twist, so it can
+exceed that of a structure with bent bonds. No symmetry is imposed.
 
 ### What the search leaves out
 

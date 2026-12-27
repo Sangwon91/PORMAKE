@@ -175,6 +175,16 @@ except for the fit of the nodes to the net. A custom scaler or locator, or
 `optimize_orientation=False`, switches this stage off, for the same reason as above.
 `settle=False` does so on request.
 
+When the two halves of every bond have the same length, the directions
+of the bonds can fix even the turn of a ring. Before searching over
+symmetries, `settling.py` tries to join the halves with no gap or bend.
+It uses only the blocks, their joints and the scaled net. A fit has to
+lower the full strain of the initial placement, leave room for the atoms
+and keep the strands linked as before. The derivatives of the gaps and
+bends must leave only a common translation free. Otherwise the ordinary
+search decides. Two collinear bonds leave a ring free to turn, as checked
+in `src/pormake/assembly/tests/test_matching_halves.py`.
+
 Stage 5 exists because methyl groups that turn one by one follow no symmetry. In stage 3 they
 do so, to tell which arrangements have room. In the end, `atom_symmetry.py` finds the operations
 that map all other atoms onto each other, whatever net and blocks they came from, and

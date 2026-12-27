@@ -99,6 +99,12 @@ methods are the same as well. Please check these points:
   `info["strain"]` fell from 12.7 to 2.3, and atoms overlapped in 46 instead of 79. In none
   did an overlap appear or grow. Of 94 structures whose symmetry was measured, 6 gained
   some and 1 lost some. The blocks of that one do not suit its net.
+
+  When the two halves of every bond have equal lengths, the builder
+  also checks whether joining them exactly fixes the whole structure.
+  In that case it can keep a ring tilted even when neighbouring groups
+  would prefer it flat. A ring free to turn on two collinear bonds still
+  takes its angle from the surrounding atoms.
 - **`Builder` raises `ValueError` for blocks that cannot belong to the net:** a block with
   the wrong number of connection points, a missing node block, a linker for a type of edge
   that the net does not have, or a permutation that is not an order of the connection

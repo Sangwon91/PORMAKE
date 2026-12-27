@@ -8,7 +8,12 @@ moves and turns rigid blocks, and strains the cell, until the joints are as
 good as they can be (:mod:`pormake.assembly.rigid_blocks`). Joints, bonds and their
 lattice translations stay as they are, and so does the hand of every block.
 
-Four things make the result more than the nearest minimum.
+When every bond was cut at its midpoint, both halves give the same length.
+First try to join all those halves exactly. If that leaves no freedom to
+turn a block or change the cell, the directions of the bonds say more than
+the preferred angles of the planes beside them.
+
+Otherwise four things make the result more than the nearest minimum.
 
 Symmetry
     The joints alone tell which operations could map the structure onto
@@ -75,14 +80,14 @@ taken for a framework any more.
 import itertools
 from collections.abc import Sequence
 from dataclasses import dataclass
-from typing import NamedTuple
+from typing import NamedTuple, override
 
 import numpy as np
 import scipy.sparse
 from numpy.typing import ArrayLike, NDArray
 
 from ..blocks.building_block import BuildingBlock
-from .block_images import Action, Comparison
+from .block_images import EXACT, Action, Comparison
 from .candidates import (
     LAST_STEPS,
     TURN_LIMITS,
@@ -105,8 +110,8 @@ from .joint_symmetry import (
     symmetrized,
 )
 from .leaning_linkers import FIRST_STEPS, MAX_GROUPS, settle_bends
-from .moving_vectors import Arrangement
-from .relaxation import MAX_STEPS
+from .moving_vectors import Arrangement, Residuals
+from .relaxation import MAX_DENSE, MAX_STEPS
 from .rigid_blocks import RigidBlocks
 from .strands import is_relinked
 
@@ -117,6 +122,10 @@ SAME_STRAIN = 0.01
 # A cell is symmetric if its lattice vectors deviate from it by less than this
 # fraction, which corresponds to 0.06 degrees.
 SAME_CELL = 1e-3
+
+# Norm of all weighted gaps and bends at a closed fit. A motion of one
+# angstrom or radian must change them by more than this to count as fixed.
+JOINT_PRECISION = 1e-3
 
 # Atoms that overlap are kept apart by these factors more than necessary, one
 # after the other, until the balance of forces leaves them clear.
@@ -294,6 +303,12 @@ def settle(
         if keep_volume
         else given.symmetry.min_volume(model.placed.cell)
     )
+    if not keep_cell and not any(b.has_several_bonds for b in blocks):
+        exact = _join_halves(model, before - same)
+        if exact is not None:
+            return _result(
+                frame, model, exact, before, model.strain(exact), "P1"
+            )
     leaning = (model.bent | model.stepped).any()
     candidates = settle_bends(given, same) if leaning else []
     if not any(c.strain <= same for c in candidates):
@@ -310,6 +325,19 @@ def settle(
         arrangement, strain = _in_fixed_cell(model, arrangement)
         if strain > before or is_relinked(model, arrangement):
             return unchanged
+    symbol = "" if keep_cell else best.space_group
+    return _result(frame, model, arrangement, before, strain, symbol)
+
+
+def _result(
+    frame: Frame,
+    model: RigidBlocks,
+    arrangement: Arrangement,
+    before: float,
+    strain: float,
+    symbol: str,
+) -> Settled:
+    """Return the blocks and lattice in their original order and axes."""
     arrangement = model.lay_hinges(arrangement)
     placed = model.placed_blocks(arrangement)
     for block in placed:
@@ -320,9 +348,70 @@ def settle(
         True,
         before,
         strain,
-        "" if keep_cell else best.space_group,
+        symbol,
         bool(abs(np.linalg.det(arrangement.cell)) < model.min_volume),
     )
+
+
+class _Halves(RigidBlocks):
+    """Close each gap and make the two halves of each bond collinear."""
+
+    @override
+    def _rows(self, arrangement: Arrangement) -> Residuals:
+        rows = Residuals(self.n_motions)
+        self._add_joints(rows, arrangement, self._turning.turned(arrangement))
+        return rows
+
+
+def _same_lengths(model: RigidBlocks) -> bool:
+    """Do the two ends of every joint agree on the length of the bond?"""
+    lengths = [
+        np.linalg.norm(
+            b.connection_points - b.atoms.positions[g.attached], axis=1
+        )
+        for b, g in zip(model.blocks, model.groups, strict=True)
+    ]
+    return all(
+        abs(lengths[a][i] - lengths[b][j]) <= EXACT
+        for (a, i), (b, j) in zip(model.first, model.second, strict=True)
+    )
+
+
+def _join_halves(model: RigidBlocks, limit: float) -> Arrangement | None:
+    """Keep a rigid fit of matching half bonds if it also lowers strain.
+
+    A joint fixes three coordinates and two angles. Three common translations
+    are free. The cell moves by symmetric strains, so a common rotation is
+    already excluded. Check the rank only for small dense systems.
+    """
+    free = model.n_motions - 3
+    if (
+        model.n_motions > MAX_DENSE
+        or 5 * len(model.first) < free
+        or model.hinges.any()
+        or not _same_lengths(model)
+    ):
+        return None
+    joints = np.column_stack([model.first, model.second, model.images])
+    halves = _Halves(model.blocks, joints, model.placed.cell)
+    halves.clearance = 0.0
+    fit, cost = halves.relax(halves.placed)
+    if (
+        cost > JOINT_PRECISION**2
+        or abs(np.linalg.det(fit.cell)) < model.min_volume
+    ):
+        return None
+    # Fix the first centre. Any remaining freedom, including a free twist
+    # about two collinear bonds, leaves the choice to the ordinary search.
+    _, jacobian = halves.residuals(fit)
+    fixed = np.linalg.matrix_rank(
+        jacobian[:, 3:].toarray(), tol=JOINT_PRECISION
+    )
+    if fixed < free:
+        return None
+    if model.closest(fit) < 1.0 or model.strain(fit) >= limit:
+        return None
+    return None if is_relinked(model, fit) else fit
 
 
 def _in_fixed_cell(
