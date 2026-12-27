@@ -64,3 +64,21 @@ Isomers have the same formula. The span that `find_blocks.py` prints and the bon
 `E_imidazolate`, `E_2-methylimidazolate`, `E_2-nitroimidazolate`, `E_benzimidazolate`, `E_dichloroimidazolate`, `E_oxide`.
 They belong on metal atoms. The pyridines, from `E_pyrazine` to `E_dipyridylbenzene` and without `E_pyrimidine`, also stand between sheets such as `Zn2-bdc2`. `E_carboxylic_acid_pair` and `E_primary_amide_pair` are two groups that hold each other by
 hydrogen bonds, and end in carbon.
+
+## Two bonds to each metal
+
+`E_oxalate`, `E_dioxidobenzoquinone` (DHBQ), `E_fluoranilate`, `E_chloranilate`
+and `E_bromanilate` hold each metal with two oxygen atoms. `E_bipyrimidine`
+uses two nitrogen atoms. Use exposed metal atoms. A carboxylate cluster
+such as `N16` already has oxygen atoms around its metal.
+
+For a crystal with a chelating oxalate, try
+`parts.replace({"E_oxalate": database.get_bb("E_chloranilate")}).build()`.
+Check `pm.find_doubts` and the charge balance. Bipyrimidine is neutral.
+
+For a conducting layer on `hcb`, put `N_hexaiminotriphenylene` (HITP) or
+`N_hexaiminobenzene` (HIB) on the nodes and `N_bischelate_Ni` on the edges.
+Other nodes are `N_hexaoxidotriphenylene` (HHTP), `N_hexaoxidobenzene` (HHB)
+and `N_hexathiolatotriphenylene` (HTTP). Change the element in
+`N_bischelate_Cu` to choose another metal. It has two points and four bonds.
+`N_square_Cu` has four points for four different neighbours.

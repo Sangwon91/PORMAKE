@@ -103,7 +103,9 @@ connection point is a dummy atom `X` that marks where the next block is attached
 Usually it is bonded to one real atom, its **anchor**. When two blocks are joined,
 both `X` atoms disappear and the anchors are bonded.
 
-A point may stand for several bonds. It lies at the mean of their midpoints.
+A point may stand for several bonds to the same neighbour. In a crystal it lies
+at the mean of their midpoints. In a [bundled chelate](data-sources.md#two-donors-at-one-point)
+the bonds are divided at the covalent radii of the donors before averaging.
 `BuildingBlock.holders` lists the atoms on this side of each point, once per bond.
 One atom facing several takes them all. With several on both sides, the counts must
 agree. The builder pairs the entries to minimise the sum of squared bond lengths.

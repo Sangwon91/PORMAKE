@@ -234,6 +234,13 @@ methods are the same as well. Please check these points:
   nodes (`N_tetrahedral_Zn`, and the same with Al, B, Cd, Co, Ge, P and Si, whose distances
   come from crystals), and the bent linkers `E_oxide`, `E_imidazolate`, `E_2-methylimidazolate`, `E_2-nitroimidazolate` and
   `E_benzimidazolate`.
+- Six linkers hold each metal with two atoms. A crystal with `E_oxalate`
+  can take `E_dioxidobenzoquinone`, `E_fluoranilate`, `E_chloranilate`,
+  `E_bromanilate` or `E_bipyrimidine` in its place. A warning explains
+  when a chelate was put on carboxylate carbon.
+- Five nodes with three donor pairs build layers on `hcb`. For example,
+  use `N_hexaiminotriphenylene` with `N_bischelate_Ni` on the edges for
+  Ni₃(HITP)₂. The web page offers single atoms on edges too.
 - Linkers that bind a metal atom with nitrogen, for the nodes of one atom: `E_pyrazine`,
   `E_pyrimidine`, `E_bipyridine`, `E_dipyridylethylene`, `E_dipyridylethane`,
   `E_dipyridylacetylene`, `E_dipyridylbenzene` and `E_dichloroimidazolate`, the linker of
