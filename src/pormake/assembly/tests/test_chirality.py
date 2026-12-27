@@ -37,3 +37,19 @@ def star(center, *others):
 )
 def test_stereocenters(numbers, bonds, expected):
     assert find_stereocenters(numbers, bonds).tolist() == expected
+
+
+def test_which_oxygens_share_a_metal_does_not_fix_a_phosphorus_atom():
+    numbers = [P, C, OX, OX, OX, 0, 0, 0, 0]
+    bonds = [
+        (0, 1),
+        (0, 2),
+        (0, 3),
+        (0, 4),
+        (2, 5),
+        (2, 6),
+        (3, 6),
+        (4, 7),
+        (4, 8),
+    ]
+    assert not len(find_stereocenters(numbers, bonds, joint_bonds=True))

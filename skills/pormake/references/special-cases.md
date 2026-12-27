@@ -33,6 +33,12 @@ Two `X` make a linker, three or more a node. Then count: the formula of the bloc
 
 A node whose rings are all tilted in one direction, like the blades of a propeller, is chiral. PORMAKE uses its mirror image as well where that fits better, and `info["mirrored"]` lists the slots. It keeps the hand of a block with a stereocenter. A hand that a hindered axis fixes, as in binaphthyl, it does not see: pass `mirror=False` for one enantiomer.
 
+For several bonds to one neighbour, use one `X` at the mean of their midpoints.
+List every bond to that `X`, with `joint_bonds=True` in `from_atoms` or
+`pormake=joint-bonds` in the XYZ comment. Check `block.holders` for the atoms at
+each point. A single atom takes all partners. Otherwise both counts must agree.
+Rods and sheets need separate points.
+
 ## Gaps
 
 `remove_linkers` and `remove_nodes` leave blocks out and close open ends with hydrogen. That suits blocks that end in carbon. Where a metal atom is left open, hydrogen makes a metal hydride (Zn-H in ZIF-8 or at a missing pillar): `metal_cap=database.get_bb("C_water")` puts water there and leaves the other ends to `cap`. Any block with one `X` will do, also as `cap`: an acetate instead of a formate is a methyl group there. Repeat the net first, so that there are enough places for a share. It is rounded to whole blocks.
@@ -140,6 +146,10 @@ print(parts.summary(), parts.warnings)
 print(parts.verify().is_reproduced)  # built again from its parts and compared
 new = parts.replace({"E14": database.get_bb("E34")}).build()
 ```
+
+Choose `convention` for the cuts. For finite units count neighbours, even when
+two carboxylates hold the same cluster. Use `unit.block` for exchanges. A bundled
+block named by `unit.known_as` may have separate points for those bonds.
 
 `parts.rank_blocks("linker1")` finds the blocks that suit the place of a unit, the best first: `fits[0].block` goes into `replace`. It builds 20 of them, which takes seconds. Look at `fit.is_sound`, `fit.doubts` and `fit.refusal`, and at `fit.has_same_ends`: it is false if the block binds with other elements. Charges are not compared.
 

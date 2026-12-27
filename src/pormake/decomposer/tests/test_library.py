@@ -7,6 +7,7 @@ from pathlib import Path
 import numpy as np
 import pytest
 from ase import Atoms
+from net_tools import DATA
 
 import pormake as pm
 from pormake.decomposer import Library
@@ -345,3 +346,11 @@ def test_an_interruption_leaves_no_half_of_a_block(
     library = Library(tmp_path)
     assert not library.entries
     assert len(library.add(new_blocks, verify=False)) == 2
+
+
+def test_a_library_keeps_all_bonds_at_a_connection_point(tmp_path):
+    library = Library(tmp_path / "library")
+    library.add(DATA / "crystals" / "MFU-4-Co.cif")
+    blocks = [entry.block for entry in Library(library.folder).blocks]
+    assert sorted(block.n_connection_points for block in blocks) == [2, 6]
+    assert all(len(g) == 3 for block in blocks for g in block.holders)

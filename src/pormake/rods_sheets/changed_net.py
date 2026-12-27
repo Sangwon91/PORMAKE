@@ -28,6 +28,7 @@ from .block_net import (
     finish,
     with_moved_points,
 )
+from .joint_lengths import SAME_ARM
 from .new_block_starts import settle_new_blocks
 
 # The vectors of the cell along which layers and chains do not repeat.
@@ -378,6 +379,13 @@ def change(
     )
     if all(at_rest):
         return finish(net, moves, model, model.placed, 0.0)
+    if all(new is None or new.is_copy for new in newcomers):
+        # Averages over several bonds leave the turn about a joint free.
+        # Keep the turn given by all atoms if the rigid copies already meet.
+        here = model.placed
+        placed = finish(net, moves, model, here, model.strain(here))
+        if placed.is_joined and np.all(placed.gaps <= SAME_ARM):
+            return placed
     start = _FollowingStart(
         reaching,
         places,

@@ -108,9 +108,9 @@ class Builder:
 
     A locator of any class but :class:`~pormake.assembly.locator.Locator` itself has
     the last word on every orientation, as if :meth:`build` were called with
-    ``optimize_orientation=False``. In the same way a scaler of any class but
-    :class:`~pormake.assembly.scaler.Scaler` has the last word on the cell, as if
-    ``settle`` were ``False``.
+    ``optimize_orientation=False``. A custom scaler also has the last word,
+    as if ``settle`` were ``False``, unless it allows the blocks to settle in
+    its fixed cell.
 
     Parameters
     ----------
@@ -492,6 +492,9 @@ class Builder:
 
         # Reorienting blocks would overrule a locator with ideas of its own.
         optimize = optimize_orientation and type(self.locator) is Locator
+        can_settle = type(self.scaler) is Scaler or getattr(
+            self.scaler, "fixed_cell", False
+        )
         options = Options(
             locator=self.locator,
             scaler=self.scaler,
@@ -499,7 +502,7 @@ class Builder:
             accuracy=accuracy,
             optimize=optimize,
             # Objects with ideas of their own have the last word.
-            may_settle=settle and optimize and type(self.scaler) is Scaler,
+            may_settle=settle and optimize and can_settle,
             keeps_given_hands=self.keeps_given_hands,
         )
         task = make_task(topology, blocks, given, gains, options)

@@ -35,6 +35,8 @@ class CrystalScaler(Scaler):
         For every slot whether its block is still that of the crystal.
     """
 
+    fixed_cell = True
+
     def __init__(
         self,
         blocks: Sequence[BuildingBlock | None],

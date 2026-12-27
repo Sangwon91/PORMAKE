@@ -25,5 +25,6 @@ __all__ = [
     "resting_blocks",
     "rigid_blocks",
     "scaler",
+    "several_bonds",
     "twist",
 ]

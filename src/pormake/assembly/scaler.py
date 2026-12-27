@@ -176,6 +176,9 @@ class Scaler:
         The stored length-versus-angle weighting used by :meth:`scale`.
     """
 
+    # A scaler with a measured cell can let the blocks settle inside it.
+    fixed_cell = False
+
     def __init__(self, length_weight: float = 1.0) -> None:
         """Store the length-versus-angle weighting for the objective."""
         self.length_weight = length_weight

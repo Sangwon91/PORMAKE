@@ -146,7 +146,7 @@ def find_movements(
         steps = np.rint((cells - home) @ inverse).astype(int)
         steps = steps[:, : network.rank]
         numbers = [index[i] for i in atoms]
-        shape = shape_of(crystal, fragment)
+        shape = shape_of(crystal, fragment, per_bond=True)
         before, ends = np.split(shape.positions, [len(atoms)])
         after = before + result.offsets_at(numbers, steps)
         # A methyl group that turned does not mean that its unit did.

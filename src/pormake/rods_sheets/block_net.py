@@ -38,7 +38,7 @@ from numpy.typing import ArrayLike, NDArray
 from ..assembly.contacts import CLASH_FRACTION
 from ..assembly.moving_vectors import Arrangement
 from ..assembly.rigid_blocks import RigidBlocks
-from ..assembly.twist import unit
+from ..assembly.twist import outward_directions, unit
 from ..blocks.building_block import BuildingBlock
 from ..blocks.periodic_block import Block, PeriodicBlock
 from .joint_lengths import extension, find_arms, strangeness
@@ -442,6 +442,15 @@ def relax(
     return model.lay_hinges(arrangement), strain
 
 
+def _shared(block: Block, point: int) -> bool:
+    """Tell whether one point stands for several bonds."""
+    match block:
+        case BuildingBlock():
+            return block.has_several_bonds and len(block.holders[point]) > 1
+        case PeriodicBlock():
+            return False
+
+
 def find_moves(
     net: BlockNet, cut: Collection[int] = ()
 ) -> list[NDArray[np.float64]]:
@@ -468,6 +477,9 @@ def find_moves(
     for k in cut:
         arms[k] = [arm._replace(is_cut=True) for arm in arms[k]]
     for a, p, b, q, *_ in np.asarray(net.joints).tolist():
+        # The distance to one holder is not half a bond for a shared point.
+        if _shared(net.blocks[a], p) or _shared(net.blocks[b], q):
+            continue
         step = extension(arms[a][p], arms[b][q])
         both = arms[a][p].is_cut and arms[b][q].is_cut
         for body, point in ((a, p), (b, q)):
@@ -676,9 +688,7 @@ def outward(block: Block) -> NDArray[np.float64]:
     """Return the unit vectors along the bonds to all connection points."""
     match block:
         case BuildingBlock():
-            held = block.atoms.positions[block.anchors]
-            bonds: NDArray[np.float64] = unit(block.connection_points - held)
-            return bonds
+            return outward_directions(block, block.anchors.tolist())
         case PeriodicBlock():
             points = block.connection_point_indices.tolist()
             directions = np.zeros((len(points), 3))

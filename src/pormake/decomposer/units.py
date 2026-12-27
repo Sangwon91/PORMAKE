@@ -2,13 +2,13 @@
 
 Every connected part of a crystal between the cuts is a :class:`Fragment`. Equal
 fragments make up a :class:`Unit`, which has one building block: the copy that is
-closest to the mean of all, with a connection point at the middle of every bond that
-was cut. How far the other copies are from it is part of the result.
+closest to the mean of all, with a connection point at the mean of the cut bonds to
+each neighbor. How far the other copies are from it is part of the result.
 """
 
 from collections import Counter, defaultdict
 from collections.abc import Iterable, Iterator, Mapping, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from functools import cached_property
 from typing import Literal, override
 
@@ -72,7 +72,7 @@ class Fragment:
     lattice : tuple of (int, int, int)
         Translations that map the fragment onto itself.
     ends : tuple of End
-        The cut bonds, one per connection point.
+        One end per cut bond, in the order used by the network.
     ties : tuple of (int, int)
         Atoms that belong together although no bonds connect them.
     """
@@ -82,6 +82,13 @@ class Fragment:
     lattice: tuple[Cell, ...]
     ends: tuple[End, ...]
     ties: tuple[tuple[int, int], ...] = ()
+    # Ends with the same point lead to one neighbor. Empty for one per bond.
+    grouped: tuple[int, ...] = ()
+
+    @cached_property
+    def point_of(self) -> tuple[int, ...]:
+        """tuple of int: Connection point of each end."""
+        return self.grouped or tuple(range(len(self.ends)))
 
     @cached_property
     def cell_of(self) -> dict[int, Cell]:
@@ -106,7 +113,7 @@ class Joint:
         Cell of the second fragment relative to the first, in unit cells of
         the crystal.
     bonds : tuple of (int, int)
-        For every bond the connection point at the first and at the second
+        For every bond the end at the first and at the second
         fragment.
     """
 
@@ -200,8 +207,31 @@ def take_apart(crystal: Crystal, cuts: Cuts) -> list[Part]:
                     tuple((i, j) for i, j, _ in ties if i in unit.cells),
                 )
             )
-        parts.append(Part(piece, fragments, _joints(graph, fragments, owner)))
+        joints = _joints(graph, fragments, owner)
+        if not any(fragment.rank for fragment in fragments):
+            fragments = _group_ends(fragments, joints)
+        parts.append(Part(piece, fragments, joints))
     return parts
+
+
+def _group_ends(
+    fragments: list[Fragment], joints: list[Joint]
+) -> list[Fragment]:
+    """Give each neighbor one point, in order of the first bond to it."""
+    labels = [list(range(len(f.ends))) for f in fragments]
+    for joint in joints:
+        if len(joint.bonds) > 1:
+            for side, f in enumerate(joint.fragments):
+                ends = [pair[side] for pair in joint.bonds]
+                for end in ends:
+                    labels[f][end] = min(ends)
+    result = []
+    for fragment, row in zip(fragments, labels, strict=True):
+        order = {p: k for k, p in enumerate(dict.fromkeys(row))}
+        if len(order) < len(row):
+            fragment = replace(fragment, grouped=tuple(order[p] for p in row))
+        result.append(fragment)
+    return result
 
 
 def _joints(
@@ -244,7 +274,7 @@ class Member:
     atoms : numpy.ndarray of int
         Atoms of the crystal in the order of the atoms of the block.
     points : numpy.ndarray of int
-        For every connection point of the block, the end of the fragment.
+        For every connection point of the block, its point on the fragment.
     is_mirrored : bool
         Whether this copy is the mirror image of the block.
     distances : numpy.ndarray
@@ -318,7 +348,7 @@ class Unit:
 
     @property
     def n_connection_points(self) -> int:
-        """int: Number of bonds to other units, per period."""
+        """int: Number of neighbors, or bonds per period next to rods and sheets."""
         return self.block.n_connection_points
 
     @property
@@ -368,7 +398,9 @@ def periodic(block: Block) -> PeriodicBlock:
             raise TypeError(f"{block.name} is no rod or sheet")
 
 
-def shape_of(crystal: Crystal, fragment: Fragment) -> Shape:
+def shape_of(
+    crystal: Crystal, fragment: Fragment, *, per_bond: bool = False
+) -> Shape:
     """Return the atoms and connection points of a fragment in space.
 
     Parameters
@@ -377,12 +409,14 @@ def shape_of(crystal: Crystal, fragment: Fragment) -> Shape:
         Atoms and bonds.
     fragment : Fragment
         One unit.
+    per_bond : bool, optional
+        Keep one point per cut bond to compare with older blocks.
 
     Returns
     -------
     Shape
         The atoms in the order of the fragment, then one connection point at
-        the middle of every cut bond.
+        the mean of the bond midpoints at each joint.
     """
     cell = crystal.atoms.cell.array
     atoms = np.array(fragment.atoms)
@@ -407,6 +441,13 @@ def shape_of(crystal: Crystal, fragment: Fragment) -> Shape:
         half = 0.5 * crystal.bond_vectors[end.bond]
         points.append(positions[atom] + (-half if end.side else half))
         bonds.append((atom, len(atoms) + len(points) - 1))
+    if fragment.grouped and not per_bond:
+        n = len(atoms)
+        groups = fragment.grouped
+        bonds = [(i, j if j < n else n + groups[j - n]) for i, j in bonds]
+        midpoints = np.zeros((max(groups) + 1, 3))
+        np.add.at(midpoints, list(groups), points)
+        points = list(midpoints / np.bincount(groups)[:, None])
     return Shape(
         np.append(crystal.atoms.numbers[atoms], [0] * len(points)),
         np.vstack([positions, *points]),
@@ -444,7 +485,10 @@ def block_of(
     )
     bonds = np.array(shape.bonds, dtype=int)
     if not len(shape.lattice):
-        return BuildingBlock.from_atoms(atoms, name, bonds)
+        several = any(
+            len(shape.neighbors[i]) > 1 for i in np.flatnonzero(is_point)
+        )
+        return BuildingBlock.from_atoms(atoms, name, bonds, joint_bonds=several)
     cell = np.zeros((3, 3))
     pbc = np.array(
         [False, False, True] if len(shape.lattice) == 1 else [True, True, False]

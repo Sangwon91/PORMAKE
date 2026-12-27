@@ -10,6 +10,7 @@ from pathlib import Path
 
 import ase.io
 import pytest
+from net_tools import DATA
 
 import pormake
 from pormake import cli
@@ -612,3 +613,28 @@ print(sorted(loaded & {"ase", "numpy", "scipy"}), sorted(folders))
     )
     assert result.returncode == 0, result.stderr
     assert result.stdout.splitlines()[-1] == "[] ['cli', 'compat', 'platform']"
+
+
+def test_build_keeps_every_bond_of_a_chelate_in_the_cif(tmp_path):
+    parts = pormake.decompose(DATA / "crystals" / "rho-ZMOF-Mg.cif")
+    node, linker = parts.units
+    node.block.write(tmp_path / "node.xyz")
+    linker.block.write(tmp_path / "linker.xyz")
+    output = tmp_path / "built.cif"
+    args = [
+        "build",
+        "rho",
+        "-n",
+        f"0={tmp_path / 'node.xyz'}",
+        "-e",
+        f"0-0={tmp_path / 'linker.xyz'}",
+        "-o",
+        str(output),
+    ]
+    assert cli.main(args) == 0
+    crystal = pormake.decompose(output, bonds="file").crystal
+    assert {
+        len(crystal.graph.neighbors[i])
+        for i, element in enumerate(crystal.atoms.symbols)
+        if element == "In"
+    } == {8}

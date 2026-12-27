@@ -19,7 +19,7 @@ from .graph import HOME, Cell, add, subtract
 from .units import Part
 
 # A joint seen from one of its fragments: its number, the other fragment, the cell of
-# that, and the bonds as pairs of connection points.
+# that, and the bonds as pairs of cut ends.
 type _Way = tuple[int, int, Cell, tuple[tuple[int, int], ...]]
 
 
@@ -52,7 +52,7 @@ class NetEdge:
     steps : tuple of Step
         The linkers in between, none if the nodes are bonded directly.
     bonds : tuple of tuple of (int, int)
-        For every joint on the way its bonds, as pairs of connection points
+        For every joint on the way its bonds, as pairs of cut ends
         of the fragments before and after it.
     """
 

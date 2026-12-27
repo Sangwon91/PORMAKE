@@ -24,7 +24,11 @@ from numpy.typing import ArrayLike, NDArray
 from ..platform.cif import write_molecule_cif
 from ..platform.local_structure import LocalStructure, Normalization
 from ..platform.log import logger
-from .block_file import read_building_block_xyz, write_building_block_xyz
+from .block_file import (
+    JOINT_BONDS,
+    read_building_block_xyz,
+    write_building_block_xyz,
+)
 from .block_symmetry import MAX_SHIFT, PointGroup, find_point_group
 from .metals import METAL_LIKE
 
@@ -91,6 +95,9 @@ class BuildingBlock:
         The normalization function forwarded to ``LocalStructure``.
     """
 
+    # Atoms of each connection point, if one of them stands for several bonds.
+    _holders: list[list[int]] | None = None
+
     def __init__(
         self,
         bb_file: str | Path,
@@ -106,6 +113,8 @@ class BuildingBlock:
         name: str,
         bonds: ArrayLike | None = None,
         bond_types: Sequence[str] | None = None,
+        *,
+        joint_bonds: bool = False,
     ) -> Self:
         """Make a building block without a file.
 
@@ -121,6 +130,8 @@ class BuildingBlock:
             distances.
         bond_types : sequence of str, optional
             One label per bond, by default ``"S"``.
+        joint_bonds : bool, optional
+            Use every listed bond to an X atom, see :attr:`holders`.
 
         Returns
         -------
@@ -128,6 +139,8 @@ class BuildingBlock:
             The block. It holds copies of everything that was given.
         """
         atoms = atoms.copy()
+        if joint_bonds and bonds is None:
+            raise ValueError("joint_bonds needs an explicit list of bonds")
         if bonds is not None:
             bonds = np.array(bonds, dtype=int).reshape(-1, 2)
             bond_types = list(bond_types or ["S"] * len(bonds))
@@ -140,6 +153,7 @@ class BuildingBlock:
             "cpi": np.flatnonzero(atoms.symbols == "X"),
             "bonds": bonds,
             "bond_types": bond_types,
+            **({"joint_bonds": True} if joint_bonds else {}),
         }
         block = cls.__new__(cls)
         block._set_up(atoms, None)
@@ -162,6 +176,8 @@ class BuildingBlock:
         self.caps: Caps | None = None
 
         self.check_bonds()
+        if atoms.info.get("joint_bonds"):
+            self._holders = self._listed_holders()
 
     def copy(self) -> Self:
         """Return an independent deep copy of this building block.
@@ -420,6 +436,74 @@ class BuildingBlock:
             if len(near):
                 anchors[k] = near[0]
         return anchors
+
+    @property
+    def holders(self) -> Sequence[Sequence[int]]:
+        """Atoms that are bonded to the neighbor at every connection point.
+
+        This is one atom each, that of :attr:`anchors`, unless something else was
+        assigned. A connection point that is listed as bonded to several atoms
+        says nothing by itself, because blocks whose bonds follow from distances
+        have such points by accident.
+
+        Assign a list of atoms for every connection point to say that its neighbor
+        is bonded to all of them, as a metal atom to both oxygen atoms of a
+        catecholate. The point then lies in the middle of these bonds. If both
+        blocks at a joint have several atoms, each entry gets one partner.
+        An atom with two different partners appears twice.
+
+        Returns
+        -------
+        list of list of int
+            Indices into ``atoms``, in the order of ``connection_point_indices``.
+            Empty at an open end.
+        """
+        if self._holders is None:
+            return [
+                [atom] if atom >= 0 else [] for atom in self.anchors.tolist()
+            ]
+        return [list(atoms) for atoms in self._holders]
+
+    @holders.setter
+    def holders(self, holders: Sequence[Sequence[int]]) -> None:
+        """Set the atoms, to which the connection points must have bonds."""
+        given = [[int(atom) for atom in atoms] for atoms in holders]
+        if len(given) != self.n_connection_points:
+            raise ValueError(
+                f"{self.name} has {self.n_connection_points} connection points, "
+                f"but atoms were given for {len(given)}"
+            )
+        listed = self._listed_holders()
+        for point, atoms, actual in zip(
+            self.connection_point_indices, given, listed, strict=True
+        ):
+            if sorted(atoms) != actual:
+                raise ValueError(
+                    f"X atom {point} of {self.name} must use all its listed "
+                    f"bonds to {actual}, got {atoms}"
+                )
+        self._holders = listed
+
+    def _listed_holders(self) -> list[list[int]]:
+        """Collect the atoms of each point, once per bond."""
+        ends: dict[int, list[int]] = {
+            p: [] for p in self.connection_point_indices.tolist()
+        }
+        for i, j in self.bonds.tolist():
+            if j in ends:
+                i, j = j, i
+            if i in ends:
+                if j in ends or not 0 <= j < self.n_atoms:
+                    raise ValueError(f"X atom {i} needs a real atom, got {j}")
+                ends[i].append(j)
+        return [sorted(atoms) for atoms in ends.values()]
+
+    @property
+    def has_several_bonds(self) -> bool:
+        """bool: Whether a connection point stands for more than one bond."""
+        return self._holders is not None and any(
+            len(atoms) > 1 for atoms in self._holders
+        )
 
     @property
     def open_ends(self) -> NDArray[np.int64]:
@@ -743,9 +827,17 @@ class BuildingBlock:
         ----------
         filename : str or pathlib.Path
             Output path, by convention ending in ``.xyz``.
+
+        Notes
+        -----
+        The marker ``pormake=joint-bonds`` on the second line means that all
+        bonds to each X count, even when several lead to the same point.
         """
+        comment = self.name
+        if self.has_several_bonds:
+            comment += " " + JOINT_BONDS
         write_building_block_xyz(
-            filename, self.atoms, self.bonds, self.bond_types, self.name
+            filename, self.atoms, self.bonds, self.bond_types, comment
         )
 
     def write_cif(self, filename: str | Path) -> None:

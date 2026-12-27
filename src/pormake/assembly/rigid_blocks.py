@@ -60,6 +60,7 @@ from .moving_vectors import (
     spinning,
 )
 from .relaxation import Relaxable
+from .several_bonds import bonds_at_joints
 from .twist import (
     BEND_WEIGHT,
     CLASH_WEIGHT,
@@ -69,6 +70,7 @@ from .twist import (
     connection_groups,
     cross,
     is_straight,
+    outward_directions,
     unit,
 )
 
@@ -274,7 +276,7 @@ class RigidBlocks(Relaxable):
         # Blocks of a type are copies of each other, but turned.
         self.groups = [connection_groups(finite_around(b)) for b in blocks]
         self.directions = [
-            unit(b.connection_points - b.atoms.positions[g.attached])
+            outward_directions(b, g.attached)
             for b, g in zip(blocks, self.groups, strict=True)
         ]
         self._first_points = np.cumsum([0, *map(len, self.directions)])[:-1]
@@ -463,13 +465,12 @@ class RigidBlocks(Relaxable):
         )
         kept = (bonds >= 0).all(axis=1)
         bonds, ahead = bonds[kept], ahead[kept]
-        between = [
-            [index[b][self.groups[b].attached[p]] for b, p in (first, second)]
-            for first, second in zip(self.first, self.second, strict=True)
-        ]
+        anchors = [group.attached for group in self.groups]
+        found = bonds_at_joints(self.blocks, anchors, self.first, self.second)
+        between = [[index[b][k] for b, k in ends] for _, *ends in found]
         near = pairs_within_two_bonds(
             np.vstack([bonds, np.reshape(between, (-1, 2))]).astype(int),
-            np.vstack([ahead, self.images]),
+            np.vstack([ahead, self.images[[joint for joint, *_ in found]]]),
         )
         self._pairs = AtomPairs(self.atoms, numbers, near, self.periods)
 

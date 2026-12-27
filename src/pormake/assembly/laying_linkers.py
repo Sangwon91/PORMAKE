@@ -16,6 +16,7 @@ from ..blocks.building_block import BuildingBlock
 from .choice import SAME_COST, nearly
 from .contacts import clash_radii, has_room
 from .edge_ends import Blocks, EdgeEnds, Image, Permutations, filled
+from .several_bonds import atoms_behind
 from .twist import (
     BEND_WEIGHT,
     CLASH_WEIGHT,
@@ -368,9 +369,11 @@ def _mount(
         _, out = hook(filled(bbs, node), there, point)
         if out is not None and back is not None:
             bonds.append((frame @ out, back))
-        near = (atom, *there.bonded[atom])
-        adjacent += [(own_atom, node, image, k) for k in near]
-        adjacent += [(k, node, image, atom) for k in own.bonded[own_atom]]
+        for a in atoms_behind(filled(bbs, node), point, atom):
+            for b in atoms_behind(filled(bbs, edge.slot), own_point, own_atom):
+                near = (a, *there.bonded[a])
+                adjacent += [(b, node, image, k) for k in near]
+                adjacent += [(k, node, image, a) for k in own.bonded[b]]
 
     return Rod(
         slot=edge.slot,

@@ -155,6 +155,7 @@ def build_in_crystal(
         mirrored=[k for k, is_it in enumerate(placed.is_mirrored) if is_it],
         # Atoms that the crystal has too close to each other count here.
         measures_contact=True,
+        known=_kept_bonds(frameworks, replacements),
     )
     framework.info["units"] = slots.holding(placed.names)
     if not has_rods:
@@ -171,6 +172,47 @@ def build_in_crystal(
         for doubt in find_doubts(framework):
             logger.warning("%s", doubt)
     return framework
+
+
+def _kept_bonds(
+    frameworks: Sequence[FrameworkNet], replacements: Mapping[str, Block]
+) -> dict[tuple[int, int], list[tuple[int, int]]]:
+    """Keep the exact partners at joints where neither block changed."""
+    known = {}
+    offset = 0
+    for framework in frameworks:
+        part = framework.network.part
+        for joint in part.joints:
+            if len(joint.bonds) == 1 or framework.has_rods:
+                continue
+            if any(
+                framework.units[f][0].name in replacements
+                for f in joint.fragments
+            ):
+                continue
+            for side, f in enumerate(joint.fragments):
+                other = joint.fragments[1 - side]
+                _, member = framework.units[f]
+                fragment = part.fragments[f]
+                point = fragment.point_of[joint.bonds[0][side]]
+                p = int(np.argsort(member.points)[point])
+                here = {a: i for i, a in enumerate(member.atoms.tolist())}
+                there = {
+                    a: i
+                    for i, a in enumerate(
+                        framework.units[other][1].atoms.tolist()
+                    )
+                }
+                pairs = []
+                for bond in joint.bonds:
+                    end = fragment.ends[bond[side]]
+                    atoms = framework.crystal.graph.bonds[end.bond]
+                    pairs.append(
+                        (here[atoms[end.side]], there[atoms[1 - end.side]])
+                    )
+                known[offset + f, p] = pairs
+        offset += len(part.fragments)
+    return known
 
 
 def _place_blocks(
@@ -190,13 +232,15 @@ def _place_blocks(
             if new is not None:
                 old, own = block.block, block.ends
                 take = _new_rod if unit.is_periodic else _new_block
-                block, turn = take(new, block)
+                block, turn, is_copy = take(new, block)
                 points = np.empty(len(own), dtype=int)
                 for (before, _), (after, _) in zip(
                     own, block.ends, strict=True
                 ):
                     points[before] = after
-                newcomer = compare_ends(block.block, old, points, turn)
+                newcomer = compare_ends(
+                    block.block, old, points, turn, is_copy=is_copy
+                )
             placed.blocks.append(block)
             placed.newcomers.append(newcomer)
             placed.names.append(unit.name)
@@ -272,24 +316,34 @@ def _moved_rod(
     return moved
 
 
-def _new_block(new: Block, old: AtPlace) -> tuple[AtPlace, NDArray[np.float64]]:
+def _new_block(
+    new: Block, old: AtPlace
+) -> tuple[AtPlace, NDArray[np.float64], bool]:
     """Return a block that takes the place of a finite unit, and how it is turned."""
     placed = take_place(finite(new), finite(old.block))
     ends = [(int(placed.points[p]), step) for p, step in old.ends]
+    block, turn = placed.block, placed.turn
+    if placed.is_copy:
+        # Put the rigid copy where its contacts in the crystal can be measured.
+        block = block.transformed(turn, old.center - block.centroid @ turn)
+        turn = np.eye(3)
     return (
         AtPlace(
-            placed.block,
+            block,
             old.periods,
             old.center,
             ends,
             None,
             placed.is_mirrored,
         ),
-        placed.turn,
+        turn,
+        placed.is_copy,
     )
 
 
-def _new_rod(new: Block, old: AtPlace) -> tuple[AtPlace, NDArray[np.float64]]:
+def _new_rod(
+    new: Block, old: AtPlace
+) -> tuple[AtPlace, NDArray[np.float64], bool]:
     """Do so for a rod or sheet."""
     try:
         pose = take_rod_place(periodic(new), periodic(old.block))
@@ -304,6 +358,7 @@ def _new_rod(new: Block, old: AtPlace) -> tuple[AtPlace, NDArray[np.float64]]:
             pose.block, old.periods, pose.center, ends, None, pose.is_mirrored
         ),
         pose.turn,
+        False,
     )
 
 

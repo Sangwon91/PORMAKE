@@ -22,7 +22,7 @@ from .alike import turn_alike
 from .arranging import SMALL_STRAIN, list_arrangements
 from .contacts import CLASH_FRACTION
 from .draft import SAME_STRAIN, Draft
-from .edge_ends import Image
+from .edge_ends import Image, list_joints
 from .fits import GOOD_FIT
 from .layers import gather
 from .mirroring import Found, choose_hands, use_both_hands
@@ -31,7 +31,7 @@ from .rigid_blocks import MIN_BEND
 from .scaler import Scaler
 from .settled_draft import settle_draft
 from .task import Task, make_task
-from .twist import unit
+from .twist import outward_directions
 
 # A larger cell is worth trying when it promises to save at least this much
 # strain per edge, and at least this fraction of all strain. It is worth its
@@ -71,8 +71,15 @@ class Structure:
 
     @property
     def n_joints(self) -> int:
-        """Number of bonds between blocks. Only open ends may leave none."""
-        return max(len(self.draft.joint_lengths), 1)
+        """Number of places where blocks meet. Only open ends may leave none."""
+        draft = self.draft
+        n = len(draft.joint_lengths)
+        if _has_several_bonds(draft):
+            joints = list_joints(
+                self.task.edges, draft.located_bbs, draft.permutations
+            )
+            n = len(joints) - len(draft.lonely)
+        return max(n, 1)
 
     @property
     def strain(self) -> float:
@@ -258,6 +265,11 @@ def _try_both_hands(
     return result, _suggest_supercell(both.draft, both.orientations)
 
 
+def _has_several_bonds(draft: Draft) -> bool:
+    """Return whether a connection point stands for more than one bond."""
+    return any(bb and bb.has_several_bonds for bb in draft.located_bbs)
+
+
 def _suggest_supercell(
     draft: Draft, orientations: NodeOrientations | None
 ) -> Image | None:
@@ -265,7 +277,12 @@ def _suggest_supercell(
     # Blocks that do not suit their slots at all need no advice on how to
     # arrange them, and without strain there is nothing to gain.
     n_edges = len(draft.net.edge_indices)
-    min_gain = MIN_GAIN * max(n_edges, draft.strain)
+    strain = draft.strain
+    if _has_several_bonds(draft):
+        # Where such joints are twisted, atoms that should be partners overlap with
+        # others. That says how bad this cell is, and not what another one has to gain.
+        strain = 0.0
+    min_gain = MIN_GAIN * max(n_edges, strain)
     if (
         orientations is None
         or draft.rmsds.max() > GOOD_FIT
@@ -297,6 +314,5 @@ def _tell_images_apart(task: Task) -> Image | None:
 
 def _is_bent(linker: BuildingBlock) -> bool:
     """Tell whether the two bonds of a linker point in different directions."""
-    ends = linker.connection_points
-    first, second = unit(ends - linker.atoms.positions[linker.attached_atoms])
+    first, second = outward_directions(linker, linker.attached_atoms.tolist())
     return bool(first @ second > -np.cos(np.radians(MIN_BEND)))

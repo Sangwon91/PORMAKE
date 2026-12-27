@@ -34,7 +34,7 @@ from ..rods_sheets.block_net import outward
 from ..rods_sheets.poses import find_poses
 from .matching import fit
 from .taking_places import turned_closest
-from .units import Unit
+from .units import Unit, finite
 
 # Steps (degrees) in which bends are compared. In a crystal the bonds of a block often are
 # some degrees away from where they are in the same block elsewhere, so of two that are
@@ -143,10 +143,15 @@ def rank_in_steps(
 
 def can_replace(unit: Unit, block: Block) -> bool:
     """Tell whether a block repeats and is connected like a unit."""
-    return (
-        _periodicity(block) == len(unit.shape.lattice)
-        and block.n_connection_points == unit.n_connection_points
-    )
+    if _periodicity(block) != len(unit.shape.lattice):
+        return False
+    if block.n_connection_points != unit.n_connection_points:
+        return False
+    if not block.has_several_bonds:
+        return True
+    # A single atom can take all partners at any remaining point.
+    needed = Counter(len(g) for g in finite(block).holders if len(g) > 1)
+    return needed <= Counter(map(len, finite(unit.block).holders))
 
 
 def known_blocks(
@@ -251,7 +256,11 @@ def _size(block: Block) -> float:
 def _ends(block: Block) -> Counter[str]:
     """Count the elements of the atoms that hold the connection points."""
     symbols = block.atoms.get_chemical_symbols()
-    return Counter(symbols[i] for i in block.anchors)
+    match block:
+        case BuildingBlock() if block.has_several_bonds:
+            return Counter(symbols[i] for group in block.holders for i in group)
+        case BuildingBlock() | PeriodicBlock():
+            return Counter(symbols[i] for i in block.anchors)
 
 
 def _try(fit: BlockFit, build: Callable[[Block], Framework]) -> BlockFit:

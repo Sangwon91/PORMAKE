@@ -442,7 +442,8 @@ function openInOne() {
   const blockOf = (number) => {
     if (number === null) return ""; // no linker
     const unit = units[number];
-    const block = exchanged.get(unit.name) ?? unit.known_as;
+    // A bundled namesake has a separate X for each bond.
+    const block = exchanged.get(unit.name) ?? (unit.has_several_bonds ? null : unit.known_as);
     if (known.has(block)) return block;
     files[filenameOf(unit)] = unit.text;
     return filenameOf(unit);

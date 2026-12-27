@@ -344,6 +344,11 @@ methods are the same as well. Please check these points:
 - `info["min_contact"]`, the closest contact relative to the van der Waals radii. Atoms in
   the same block do not count, but those in its periodic images do, and so do two caps that
   replace one block. Below about 0.75, atoms overlap, and a warning says so.
+- A connection point of a finite building block can hold all bonds to one neighbour.
+  `BuildingBlock.holders` lists the atoms at each point. XYZ files with
+  `pormake=joint-bonds` list every bond to that point. `Builder` pairs the atoms,
+  settles the blocks and writes all bonds to the CIF file. A chelating oxalate with
+  two neighbours is a linker, as is a triazolate linker in MFU-4.
 - `pormake.decompose` takes the CIF file of a crystal apart into building blocks and their
   net, and accounts for every other atom in it: guests, ions, disorder, missing hydrogen.
   `verify` lays the blocks back into the crystal, follows the edges of the net from bond to
@@ -374,8 +379,8 @@ methods are the same as well. Please check these points:
   and 26.83 Å in the published crystal. Where a new linker does not fit like the old one, other
   turns of it are tried. Rounding errors, which differ between computers, do not choose the result.
   `framework=0` builds one of several nets alone, `net="ideal"` uses the regular geometry of the
-  net, and `info["units"]` names the unit for every slot. Linkers with several bonds at a time to a node can be exchanged as well, and so
-  can those in chains and in layers of rods.
+  net, and `info["units"]` names the unit for every slot. Linkers in chains and in layers
+  of rods can be exchanged as well.
 - `Decomposition.rank_blocks("linker1")` finds the blocks that suit the place of a unit of a crystal. It
   tells how far their bonds miss the directions of those of the unit, builds the best 20 in the crystal
   and sorts them by the strain; blocks of your own can be compared in the same way.

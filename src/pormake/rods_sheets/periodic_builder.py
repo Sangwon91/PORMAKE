@@ -346,6 +346,12 @@ class PeriodicBuilder:
     ) -> list[Framework]:
         """Return the frameworks for :meth:`build` and :meth:`build_all`."""
         refuse_defects(bb for bb in bbs if isinstance(bb, BuildingBlock))
+        for block in bbs:
+            if block is not None and block.has_several_bonds:
+                raise PeriodicBuildError(
+                    f"{block.name} has several bonds at a connection point. "
+                    "PeriodicBuilder needs one point per bond."
+                )
         frameworks: list[Framework]
         if is_mixed(topology, find_stand_ins(bbs)[0]):
             frameworks = build_on_net(

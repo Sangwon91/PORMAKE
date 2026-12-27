@@ -6,11 +6,14 @@ the cluster. Names of atoms make the expected cuts readable.
 
 import numpy as np
 import pytest
+from ase import Atoms
 from ase.data import atomic_numbers
 
+from pormake.decomposer.crystal import Crystal
 from pormake.decomposer.cutting import find_cuts
 from pormake.decomposer.errors import DecompositionError
 from pormake.decomposer.graph import BondGraph
+from pormake.decomposer.units import block_of, shape_of, take_apart
 
 
 class Sketch:
@@ -93,7 +96,8 @@ def test_units_that_are_fused_are_cut_through_the_rings_between_them():
             f"{linker[3]} O{k}3, {linker[4]} O{k}4",
             f"O{k}3 C1{n}{cell}, O{k}4 C1{n + 1}{cell}",
         ]
-    pairs, warnings = Sketch(f"{ring}, {other}, {', '.join(bridges)}").cut()
+    layer = Sketch(f"{ring}, {other}, {', '.join(bridges)}")
+    pairs, warnings = layer.cut()
 
     assert len(pairs) == 12
     # The oxygen atoms go with the unit that is no branch point.
@@ -101,6 +105,22 @@ def test_units_that_are_fused_are_cut_through_the_rings_between_them():
     assert all(set(pair) & nodes for pair in pairs)
     (warning,) = warnings
     assert "opened at their C-O bonds" in warning
+
+    # Each pair of C-O bonds leads to one neighbour. The images of the
+    # same ring in the a and b directions are different neighbours.
+    bonds = layer.graph.bonds
+    crystal = Crystal(
+        "dioxin",
+        Atoms(numbers=layer.numbers, cell=np.eye(3)),
+        np.array([(i, j) for i, j, _ in bonds]),
+        np.array([image for _, _, image in bonds]),
+    )
+    [part] = take_apart(
+        crystal, find_cuts(layer.graph, layer.numbers, "blocks")
+    )
+    blocks = [block_of("ring", shape_of(crystal, f)) for f in part.fragments]
+    assert sorted(b.n_connection_points for b in blocks) == [2, 2, 2, 3, 3]
+    assert all(len(g) == 2 for b in blocks for g in b.holders)
 
 
 def test_a_whole_ligand_is_cut_from_the_metal_atoms():

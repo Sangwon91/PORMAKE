@@ -640,10 +640,6 @@ def _check_net(
                 topology = framework.ideal_topology
         slots = fill_slots(crystal, with_single_edges(network), framework.units)
         settles = kind == SETTLED
-        if settles and any(slot.holders for slot in slots):
-            raise DecompositionError(
-                "blocks that are joined by several bonds at a time do not settle"
-            )
         check_time()
         whole, atoms = build_again(
             topology,

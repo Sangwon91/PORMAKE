@@ -24,7 +24,10 @@ METALS = [
 
 
 def find_stereocenters(
-    numbers: NDArray[np.int64], bonds: NDArray[np.int64]
+    numbers: NDArray[np.int64],
+    bonds: NDArray[np.int64],
+    *,
+    joint_bonds: bool = False,
 ) -> NDArray[np.int64]:
     """Find the atoms that fix the hand of a molecule.
 
@@ -40,6 +43,9 @@ def find_stereocenters(
         Atomic numbers, 0 for connection points.
     bonds : numpy.ndarray of int, shape (n_bonds, 2)
         Bonded pairs of atoms.
+    joint_bonds : bool, optional
+        A shared point marks an end to each bond. Its other bonds belong to
+        the neighbour and cannot make the block chiral.
 
     Returns
     -------
@@ -53,8 +59,11 @@ def find_stereocenters(
     for i, j in np.asarray(bonds).tolist():
         neighbors[i].append(j)
         neighbors[j].append(i)
-        if not is_metal[[i, j]].any():
+        if is_metal[[i, j]].any():
+            continue
+        if not joint_bonds or numbers[i] != 0:
             bonded[i].append(j)
+        if not joint_bonds or numbers[j] != 0:
             bonded[j].append(i)
     # Atoms that differ in their surroundings, looking further each time.
     kinds = np.asarray(numbers).tolist()

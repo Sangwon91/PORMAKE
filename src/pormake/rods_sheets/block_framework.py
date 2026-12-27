@@ -20,6 +20,7 @@ from ..assembly.block_periods import bond_steps
 from ..assembly.contacts import closest_contact, number_parts
 from ..assembly.edge_ends import Image
 from ..assembly.framework import Framework
+from ..assembly.several_bonds import join
 from ..blocks.periodic_block import Block
 from ..nets.net import plain_net
 from ..nets.periodic_graph import lattice_basis
@@ -402,10 +403,11 @@ def framework_of(
     mirrored: Iterable[int] = (),
     wrap: bool = True,
     measures_contact: bool = False,
+    known: Mapping[tuple[int, int], list[tuple[int, int]]] | None = None,
 ) -> Framework:
     """Merge placed blocks into a framework of one unit cell.
 
-    Every pair of connection points becomes a bond between the atoms that hold them.
+    The atoms behind the connection points are joined.
 
     Parameters
     ----------
@@ -419,6 +421,8 @@ def framework_of(
         The blocks that are the mirror images of those that were given.
     wrap : bool, optional
         Whether to move all atoms into the unit cell.
+    known : dict, optional
+        Pairs of atoms known from a crystal, by block and point.
     measures_contact : bool, optional
         Whether to measure the closest contact again. By default it is that of the
         solution.
@@ -456,6 +460,7 @@ def framework_of(
         topology,
         mirrored=mirrored,
         wrap=wrap,
+        known=known,
         contact=None if measures_contact else solution.min_contact,
     )
 
@@ -470,10 +475,11 @@ def merge(
     mirrored: Iterable[int] = (),
     wrap: bool = True,
     contact: float | None = None,
+    known: Mapping[tuple[int, int], list[tuple[int, int]]] | None = None,
 ) -> Framework:
     """Merge the blocks of one or many cells of a solution into a framework.
 
-    Every pair of connection points becomes a bond between the atoms that hold them.
+    The atoms behind the connection points are joined.
     Where one of them has none, because a block is missing, there is no bond.
 
     Parameters
@@ -493,6 +499,8 @@ def merge(
         The blocks of the solution that are the mirror images of those given.
     wrap : bool, optional
         Whether to move all atoms into the unit cell.
+    known : dict, optional
+        Pairs of atoms known from a crystal, by block and point.
     contact : float, optional
         The closest contact. By default it is measured.
 
@@ -562,32 +570,41 @@ def merge(
     for k, piece in enumerate(pieces):
         of_body[piece.body].append(k)
     anchors = [piece.block.anchors for piece in pieces]
+    partners = known or {}
     met = []
     for joint, (a, p, b, q, *step) in enumerate(
         np.asarray(net.joints).tolist()
     ):
         for one in of_body[a]:
             two, cell = partner(pieces[one], b, step)
-            ends = anchors[one][p], anchors[two][q]
-            if min(ends) < 0:
-                continue
-            i, j = int(numbers[one][ends[0]]), int(numbers[two][ends[1]])
-            bonds.append((i, j))
-            images.append(cell)
-            types.append("S")
-            reach = atoms.positions[j] - atoms.positions[i]
-            met.append(
-                _Met(
-                    joint,
-                    edge_slots[joint, pieces[one].step],
-                    one,
-                    p,
-                    two,
-                    q,
-                    (atoms[i].symbol, atoms[j].symbol),
-                    float(np.linalg.norm(reach + cell @ atoms.cell.array)),
-                )
+            ends = int(anchors[one][p]), int(anchors[two][q])
+            pairs_here = _bonds_between(
+                pieces[one].block,
+                p,
+                pieces[two].block,
+                q,
+                ends,
+                cell @ atoms.cell.array,
+                partners.get((a, p)),
             )
+            for left, right in pairs_here:
+                i, j = int(numbers[one][left]), int(numbers[two][right])
+                bonds.append((i, j))
+                images.append(cell)
+                types.append("S")
+                reach = atoms.positions[j] - atoms.positions[i]
+                met.append(
+                    _Met(
+                        joint,
+                        edge_slots[joint, pieces[one].step],
+                        one,
+                        p,
+                        two,
+                        q,
+                        (atoms[i].symbol, atoms[j].symbol),
+                        float(np.linalg.norm(reach + cell @ atoms.cell.array)),
+                    )
+                )
     pairs = np.array(bonds, dtype=int).reshape(-1, 2)
     crossed = np.array(images, dtype=int).reshape(-1, 3)
     if contact is None:
@@ -598,6 +615,25 @@ def merge(
         solution, pieces, topology, met, joined, contact, set(mirrored)
     )
     return Framework(atoms, pairs, types, dict(info), wrap, crossed)
+
+
+def _bonds_between(
+    first: Block,
+    p: int,
+    second: Block,
+    q: int,
+    ends: tuple[int, int],
+    shift: NDArray[np.float64],
+    known: list[tuple[int, int]] | None,
+) -> list[tuple[int, int]]:
+    """Return the pairs of atoms at one joint."""
+    if min(ends) < 0:
+        return []
+    if known is not None:
+        return known
+    if first.has_several_bonds or second.has_several_bonds:
+        return join(first, p, second, q, shift)
+    return [ends]
 
 
 def _parts(

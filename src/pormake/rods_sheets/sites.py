@@ -7,7 +7,13 @@ from dataclasses import dataclass, replace
 import numpy as np
 from numpy.typing import NDArray
 
-from ..assembly.twist import MAX_CHAIN_BEND, MAX_OUT_OF_PLANE_SPREAD, unit
+from ..assembly.twist import (
+    MAX_CHAIN_BEND,
+    MAX_OUT_OF_PLANE_SPREAD,
+    connection_normals,
+    outward_directions,
+    unit,
+)
 from ..blocks.building_block import BuildingBlock
 from ..blocks.periodic_block import Block, PeriodicBlock
 from .joint_lengths import Arm, arms_of
@@ -92,6 +98,23 @@ def block_sites(block: Block) -> Sites:
     """
     positions = block.atoms.positions
     match block:
+        case BuildingBlock() if block.has_several_bonds:
+            held = block.attached_atoms
+            lengths = np.linalg.norm(
+                block.connection_points
+                - np.array(
+                    [positions[group].mean(axis=0) for group in block.holders]
+                ),
+                axis=1,
+            )
+            return Sites(
+                block.connection_points,
+                outward_directions(block, held.tolist()),
+                connection_normals(block),
+                held,
+                lengths,
+                tuple(arms_of(block.atoms.numbers[held], lengths, False)),
+            )
         case BuildingBlock():
             is_cut, (bonds, _) = False, distinct_bonds(block)
             vectors = positions[bonds[:, 1]] - positions[bonds[:, 0]]

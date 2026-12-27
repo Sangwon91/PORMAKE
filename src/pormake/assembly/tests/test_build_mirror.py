@@ -198,7 +198,7 @@ class TestOverlap:
     ):
         monkeypatch.setattr(
             "pormake.assembly.fits.find_stereocenters",
-            lambda numbers, bonds: [0],
+            lambda numbers, bonds, *, joint_bonds: [0],
         )
         info = build_bcu()
         assert info["mirrored"] == ()

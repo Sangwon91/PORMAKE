@@ -23,6 +23,7 @@ from .contacts import closest_contact, has_room, number_parts, total_overlap
 from .edge_ends import Blocks, EdgeEnds, Permutations, filled, list_joints
 from .orientation import LONELY_WEIGHT
 from .scaler import LooseCell
+from .several_bonds import join
 from .twist import (
     CLASH_WEIGHT,
     Groups,
@@ -64,7 +65,8 @@ class Draft:
     owners : numpy.ndarray of int
         A number for the block that each atom belongs to. Every cap has its own.
     joint_lengths : numpy.ndarray
-        Lengths of the bonds between blocks.
+        Lengths of the bonds between blocks. Where a connection point stands for
+        several bonds, each of them counts.
     lonely : list of tuple of int
         Where an atom has no partner, because the block on the other side has
         an open end: the slot of its block and that of the other one.
@@ -195,7 +197,7 @@ def connect(
     Connected
         The attributes of :class:`Draft` that follow from these.
     """
-    joined = _join_blocks(located_bbs, edges, permutations)
+    joined = _join_blocks(located_bbs, edges, permutations, cell_of(net.atoms))
     atoms, bonds, bond_images = joined.atoms, joined.bonds, joined.bond_images
     atoms.set_pbc(True)
     atoms.set_cell(net.atoms.cell)
@@ -237,7 +239,7 @@ class _Joined(NamedTuple):
         Lattice translation of the copy of the second atom that is bonded to
         the first one.
     n_joints : int
-        Number of joints that are bonds.
+        Number of bonds between blocks.
     lonely : list of tuple of int
         See :class:`Draft`.
     """
@@ -252,13 +254,17 @@ class _Joined(NamedTuple):
 
 
 def _join_blocks(
-    bbs: Blocks, edges: Sequence[EdgeEnds], permutations: Permutations
+    bbs: Blocks,
+    edges: Sequence[EdgeEnds],
+    permutations: Permutations,
+    cell: NDArray[np.float64],
 ) -> _Joined:
     """Merge placed blocks into one structure without connection points.
 
     Two blocks meet at a pair of "X" atoms. Both are removed, and the atoms
     they were attached to are bonded instead. At an open end there is no such
-    atom, and nothing is bonded.
+    atom, and nothing is bonded. Where an "X" atom stands for several bonds,
+    :func:`~pormake.assembly.several_bonds.pair_atoms` says which.
     """
     offsets = np.cumsum([0] + [0 if bb is None else bb.n_atoms for bb in bbs])
 
@@ -285,8 +291,15 @@ def _join_blocks(
             filled(anchors, other)[other_point],
         )
         if atom >= 0 and partner >= 0:
-            joined.append((atom + offsets[slot], partner + offsets[other]))
-            joint_images.append(image)
+            pairs_of_joint = [(atom, partner)]
+            block, neighbor = filled(bbs, slot), filled(bbs, other)
+            if block.has_several_bonds or neighbor.has_several_bonds:
+                pairs_of_joint = join(
+                    block, point, neighbor, other_point, image @ cell
+                )
+            for i, j in pairs_of_joint:
+                joined.append((i + offsets[slot], j + offsets[other]))
+                joint_images.append(image)
         elif atom >= 0:
             lonely.append((slot, other))
         elif partner >= 0:

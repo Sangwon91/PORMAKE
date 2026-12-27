@@ -96,8 +96,15 @@ for i in pcu.edge_indices:
 
 A **building block** is a rigid group of atoms with **connection points**. A
 connection point is a dummy atom `X` that marks where the next block is attached.
-It is bonded to one real atom of the block, its **anchor**. When two blocks are joined,
-both `X` atoms disappear and the two anchors are bonded.
+Usually it is bonded to one real atom, its **anchor**. When two blocks are joined,
+both `X` atoms disappear and the anchors are bonded.
+
+A point may stand for several bonds. It lies at the mean of their midpoints.
+`BuildingBlock.holders` lists the atoms on this side of each point, once per bond.
+One atom facing several takes them all. With several on both sides, the counts must
+agree. The builder pairs the entries to minimise the sum of squared bond lengths.
+Each pair can occur only once. The [file format](data-sources.md#building-block-files)
+records every entry.
 
 An `X` without an anchor is an **open end**. The block touches its neighbour there, and no
 bond is made. An atom whose neighbour has an open end loses its partner, and a warning says
@@ -262,6 +269,20 @@ so a result always names its convention:
 | `ligand` | Metal atoms or clusters without organic atoms, and whole ligands |
 | `points-of-extension` | The places where ligands leave the clusters and rods, and the branch points of the ligands |
 
+The convention decides where to cut before the bonds are counted. Under `blocks`,
+a carboxylate, phosphonate or azolate stays with the cluster it holds. The bond
+behind the group is cut. If a group holds several clusters, the cuts in its
+chelate rings are tried first, as in MOF-74. If that cannot separate the clusters,
+the ligand stays whole and the cuts are at the metal atoms, as for a chelating
+oxalate or an imidazolate.
+
+All cut bonds between the same two copies of units form one joint. Another copy
+in another cell is another neighbour. Two neighbours make a linker and three or
+more make a node. With finite blocks each joint has one connection point, whether
+the bonds end at a metal atom or at carbon atoms. A framework with rods or sheets
+keeps a separate point for each bond because these points also identify periods.
+Choose another `convention` to move the cuts.
+
 In some crystals, single atoms join the metal atoms in as many directions as the framework
 repeats in, as in dense oxides and many phosphates. The clusters of `blocks` would never end
 there. Then the ligands are cut off whole, and if that is not enough, every metal atom is a
@@ -289,7 +310,9 @@ The other three build the framework again and tell the largest distance between 
 its place in the crystal: on the own net, on the ideal net, and there with the blocks
 settled, which is what `Decomposition.build(net="ideal")` returns. The first of them adds the
 angles of the joints to the differences between copies, and the second shows what the net
-alone predicts. A chiral crystal is not reproduced by its mirror image.
+alone predicts. Where a point stands for several bonds, its position alone cannot
+tell how a linker leans. On the own net the blocks then settle in the measured
+cell. A chiral crystal is not reproduced by its mirror image.
 
 ## Framework
 

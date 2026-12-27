@@ -47,7 +47,7 @@ from .periods import with_shortest_periods
 from .proof import Proof, prove
 from .recognition import recognize, recognize_without_hydrogen
 from .redesign import BuildOptions, Design
-from .units import Part, Unit, UnitCopy, find_units, take_apart
+from .units import Part, Unit, UnitCopy, find_units, shape_of, take_apart
 
 # Copies of a unit that differ by more than this (angstrom) are mentioned.
 _WORTH_MENTIONING = 0.1
@@ -190,9 +190,21 @@ def _judge_conflicts(
     return warnings
 
 
-def _find_name(unit: Unit, colors: Colors, with_rods: bool) -> None:
+def _find_name(
+    unit: Unit,
+    colors: Colors,
+    with_rods: bool,
+    crystal: Crystal,
+    parts: Sequence[Part],
+) -> None:
     """Look for a unit among the bundled blocks and note the result."""
-    known = recognize(unit.shape, colors, with_rods=with_rods)
+    # The bundled blocks have a separate X at each original bond midpoint.
+    member = unit.members[0]
+    fragment = parts[member.part].fragments[member.fragment]
+    shape = unit.shape
+    if fragment.grouped:
+        shape = colors.paint(shape_of(crystal, fragment, per_bond=True))
+    known = recognize(shape, colors, with_rods=with_rods)
     if known:
         best = known[0]
         # The unit stands for its mirror image, too, if the crystal contains both.
@@ -207,7 +219,7 @@ def _find_name(unit: Unit, colors: Colors, with_rods: bool) -> None:
                 )
             case None:
                 unit.remark = f"same bonds as {best.name} in another form"
-    elif near := recognize_without_hydrogen(unit.shape, colors):
+    elif near := recognize_without_hydrogen(shape, colors):
         name, more = near[0]
         unit.remark = (
             f"{name} with {abs(more)} hydrogen atoms "
@@ -235,7 +247,7 @@ def _take_apart(
     with_rods = any(unit.is_periodic for unit in units)
     for unit in units:
         unit.count *= n_cells
-        _find_name(unit, colors, with_rods)
+        _find_name(unit, colors, with_rods, crystal, parts)
     owners: list[dict[int, UnitCopy]] = [{} for _ in parts]
     for unit in units:
         for member in unit.members:

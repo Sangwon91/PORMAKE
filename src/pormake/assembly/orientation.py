@@ -410,14 +410,20 @@ class _View:
     ) -> None:
         """Sort the fits by their looks and drop those that look alike."""
         self._bb = bb
+        self._widths = (
+            np.array([len(atoms) for atoms in bb.holders])
+            if bb.has_several_bonds
+            else None
+        )
         self.groups = connection_groups(bb)
         self._points = bb.local_structure().positions
         self._select(fits)
         rotations = self.rotations(slot)
         arms = (bb.connection_points - bb.centroid)[self._orders] @ rotations
-        looks = np.concatenate(
-            [arms, *self._describe_groups(rotations)], axis=2
-        ).reshape(len(fits), -1)
+        details = [arms, *self._describe_groups(rotations)]
+        if self._widths is not None:
+            details.append(self._widths[self._orders, np.newaxis])
+        looks = np.concatenate(details, axis=2).reshape(len(fits), -1)
 
         # The order must not depend on how the block was drawn.
         numbers = np.column_stack(
@@ -498,8 +504,14 @@ class _View:
             atom = self.groups.attached[point]
             if atom < 0:
                 continue
-            row[self.groups.bonded[atom]] = 1
-            row[atom] = 0
+            holders = (
+                self._bb.holders[point]
+                if self._bb.has_several_bonds
+                else [atom]
+            )
+            for k in holders:
+                row[self.groups.bonded[k]] = 1
+            row[list(holders)] = 0
         return (
             (atoms - origins) @ rotations,
             clash_radii(self._bb.atoms.numbers[real]),
@@ -511,6 +523,12 @@ class _View:
         attached = np.array(self.groups.attached)
         is_open: NDArray[np.bool_] = attached[self._orders[:, connection]] < 0
         return is_open
+
+    def widths(self, connection: int) -> NDArray[np.int64] | None:
+        """Return the bond counts at a connection in all orientations."""
+        if self._widths is None:
+            return None
+        return self._widths[self._orders[:, connection]]
 
     def tips(
         self,
@@ -606,11 +624,35 @@ def _rate_edge(
     )
     bends = unit(starts)[:, np.newaxis] + unit(stops)[np.newaxis]
     return (
-        np.maximum(energies - best, 0.0) + _count_lonely(ends, edge, groups),
+        np.maximum(energies - best, 0.0)
+        + _count_lonely(ends, edge, groups)
+        + _unmatched(ends, edge, linker, permutation),
         np.sum(bends**2, axis=-1),
         _reach(starts, length / 2),
         _reach(stops, length / 2),
     )
+
+
+def _unmatched(
+    ends: Sequence[_Placed],
+    edge: EdgeEnds,
+    linker: BuildingBlock | None,
+    permutation: NDArray[np.int64] | None,
+) -> NDArray[np.float64] | float:
+    """Prefer to put like bond counts together wherever there is a choice."""
+    left, right = (
+        view.widths(p)
+        for (view, _), p in zip(ends, edge.connections, strict=True)
+    )
+    if left is None and right is None:
+        return 0.0
+    a = 1 if left is None else left[:, None]
+    b = 1 if right is None else right[None, :]
+    if linker is None:
+        return LONELY_WEIGHT * (a != b)
+    assert permutation is not None
+    start, stop = (len(linker.holders[p]) for p in permutation)
+    return LONELY_WEIGHT * ((a != start) + 1 * (b != stop))
 
 
 def _count_lonely(

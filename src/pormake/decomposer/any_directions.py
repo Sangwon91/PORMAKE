@@ -170,13 +170,17 @@ def joints_of(
         cells of the crystal.
     """
     places = {
-        end: (f, k)
+        end: (f, fragment.point_of[k])
         for f, fragment in enumerate(part.fragments)
         for k, end in enumerate(fragment.ends)
     }
     rows = []
+    used = set()
     for bond in sorted({end.bond for end in places}):
         (a, i), (b, j) = (places[End(bond, side)] for side in (0, 1))
+        if (a, i) in used:
+            continue
+        used.update(((a, i), (b, j)))
         first, second, image = crystal.graph.bonds[bond]
         step = subtract(
             add(part.fragments[a].cell_of[first], image),
@@ -192,7 +196,7 @@ class AtPlace:
     """A block for one fragment.
 
     ``periods`` are its lattice vectors in cells of the crystal. ``ends`` has for
-    every end of the fragment the connection point of the block, and how many cells
+    every point of the fragment the connection point of the block, and how many cells
     away from the end it is. ``turn`` is that of the unit in the crystal, and
     ``is_mirrored`` tells whether it is the mirror image of the block that was asked for.
     """

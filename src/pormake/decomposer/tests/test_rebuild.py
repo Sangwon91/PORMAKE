@@ -179,11 +179,11 @@ def test_nothing_is_built_if_the_net_took_all_the_time(zif8, monkeypatch):
     assert [check.is_cut for check in checks] == [False, False] + [True] * 3
 
 
-def test_joints_of_several_bonds_are_closed_and_do_not_settle(chelated):
-    """The entry says so, rather than to show a structure without settling."""
+def test_joints_of_several_bonds_settle(chelated):
     checks = chelated.verify().checks[0]
-    assert "several bonds" in checks[-1].reason
-    assert not checks[-1].is_cut
+    assert not checks[-1].reason
+    assert checks[-1].framework.info["strain"] < 0.05
+    assert checks[-1].is_reproduced
 
 
 def test_only_new_materials_settle(zif8):
