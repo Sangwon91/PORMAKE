@@ -18,6 +18,9 @@
   The same goes for a number that shall be larger than all others: take
   `np.iinfo(array.dtype).max`. In a browser, `1 << 60` is 0 in an array of default integers, and
   a search for the smallest entry never ended. `tests/test_small_integers.py` finds such numbers.
+  Products can be too large as well: in the lattice basis of a very skewed cell,
+  `src/pormake/nets/periodic_graph.py` needs more than 32 bits, and turns what it is given into
+  `np.int64` first.
 - NumPy has no fast linear algebra in web browsers, but SciPy has: a product of two full
   matrices takes ten times as long there with `@` as with `scipy.linalg.blas`.
 - No result depends on `hash()`. Python has other hashes in a browser, in another order, so
