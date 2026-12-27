@@ -11,6 +11,7 @@ import {
 import {
   $, capitalize, formula, make, plural, readLines, reportTo, request, requestJson, saveFile,
 } from "./common.js";
+import { addExchange, fillExchange, forgetFits } from "./exchanges.js";
 import { sketchBlock } from "./sketch.js";
 import { typeColor } from "./viewer.js";
 
@@ -72,6 +73,7 @@ export function forgetDecisions() {
 export async function takeApart(crystal) {
   file = crystal;
   building.abort();
+  forgetFound();
   page.forget();
   parts = null;
   exchanged.clear();
@@ -290,38 +292,38 @@ function makeUnit(unit, number) {
     ...(unit.remark ? [make("span", { className: "detail", textContent: capitalize(unit.remark) })] : [])));
   const save = make("button", { type: "button", textContent: "Download .xyz", ariaLabel: `Download ${unit.name}.xyz` });
   save.addEventListener("click", () => saveFile(filenameOf(unit), unit.text, "chemical/x-xyz"));
-  const exchange = make("select", { ariaLabel: `Exchange ${titleOf(unit)}` });
-  exchange.addEventListener("change", () => {
-    if (exchange.value) exchanged.set(unit.name, exchange.value);
-    else exchanged.delete(unit.name);
-    exchange.classList.toggle("changed", Boolean(exchange.value));
-    forgetSlots();
-    drawGoingOn();
-    page.changed();
+  const exchange = addExchange(unit, titleOf(unit), {
+    blocks: () => fittingBlocks(unit),
+    order: (names) => ({ ...file, ...chosenWays(), ...exchangeOrder(), uploads: page.filesOf([...exchanged.values(), ...names]) }),
+    chosen: (name) => {
+      if (name) exchanged.set(unit.name, name);
+      else exchanged.delete(unit.name);
+      forgetFound(unit);
+      forgetSlots();
+      drawGoingOn();
+      page.changed();
+    },
   });
   Object.assign(unit, { radio, exchange });
-  fillExchange(unit);
-  return make("li", {}, label, make("div", { className: "row" }, exchange, save));
+  return make("li", {}, label, make("div", { className: "row" }, exchange.list, exchange.search, save), exchange.note);
 }
 
-function fillExchange(unit) {
-  const { exchange } = unit;
+// The blocks that are connected like a unit.
+function fittingBlocks(unit) {
   const hasRods = parts.units.some(isRepeating);
   const kind = REPEATING[unit.periodicity];
-  const blocks = page.blocks().filter((block) => block.connection_points === unit.connection_points
+  return page.blocks().filter((block) => block.connection_points === unit.connection_points
     && (kind ? block.kind === kind : !block.kind || (block.kind === "linker" && hasRods)));
-  const { value } = exchange;
-  exchange.replaceChildren(
-    make("option", { value: "", textContent: blocks.length ? "Exchange for…" : "No other block fits here" }),
-    ...blocks.map(({ name, formula: atoms }) => make("option", { value: name, textContent: atoms ? `${name} (${atoms})` : name })),
-  );
-  exchange.disabled = !blocks.length;
-  exchange.value = value;
+}
+
+// Forgets which blocks suit the units, all but the given one.
+function forgetFound(except) {
+  for (const unit of parts?.units ?? []) if (unit !== except) forgetFits(unit.exchange);
 }
 
 // Own files may have been added since the units were listed.
 export function refreshExchanges() {
-  for (const unit of parts?.units ?? []) fillExchange(unit);
+  for (const unit of parts?.units ?? []) fillExchange(unit.exchange);
 }
 
 const filenameOf = ({ name }) => `${parts.name.slice(0, 80)}-${name}.xyz`;
@@ -483,6 +485,7 @@ export function connectApart(callbacks) {
   for (const id of ["rebuild-net", "rebuild-framework"]) {
     $(id).addEventListener("change", () => {
       if (id === "rebuild-framework") wantsAll = chosenFramework() === null;
+      forgetFound();
       forgetSlots();
       drawGoingOn();
       page.changed();

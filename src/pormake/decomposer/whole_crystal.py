@@ -7,7 +7,6 @@ and layers keep their places. See :mod:`~pormake.rods_sheets.changed_net` for ho
 follows new blocks.
 """
 
-import logging
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 
@@ -20,6 +19,7 @@ from ..assembly.framework import Framework
 from ..assembly.resting_blocks import Newcomer, compare_ends
 from ..blocks.periodic_block import Block, PeriodicBlock
 from ..platform.ase_values import cell_of
+from ..platform.log import logger
 from ..rods_sheets.block_framework import (
     Edge,
     Slots,
@@ -38,8 +38,6 @@ from .network import Network
 from .rebuild import with_single_edges
 from .taking_places import take_place, take_rod_place
 from .units import Fragment, Member, Unit, finite, periodic, shape_of
-
-logger = logging.getLogger(__name__)
 
 
 @dataclass(frozen=True, eq=False)

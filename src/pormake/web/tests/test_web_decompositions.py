@@ -15,6 +15,7 @@ from net_tools import DATA
 from pormake.decomposer import DecompositionError
 from pormake.decomposer import proof as proof_module
 from pormake.decomposer.any_directions import build_any
+from pormake.web import decompositions, exchanges
 
 from .cif_tools import best_of
 
@@ -237,6 +238,73 @@ def test_an_uploaded_block_can_take_a_place(ask, built, taken_apart):
 def test_impossible_exchanges_are_explained(ask, built, change, expected):
     """The page says what is wrong and builds nothing."""
     [answer] = ask("/api/decompositions/builds", built("MOF-5") | change)
+    assert expected in answer["error"]
+
+
+def test_blocks_are_ranked_for_the_place_of_a_unit(ask, built, taken_apart):
+    """The first line comes before anything is built, the last one is that of Python."""
+    [linker] = [
+        unit
+        for unit in taken_apart("UiO-66")[0]["units"]
+        if unit["name"] == "linker1"
+    ]
+    names = ["E14", "E120", "mine.xyz", "E34", "N16"]
+    lines = ask(
+        "/api/decompositions/ranking",
+        built("MOF-5")
+        | {"unit": "linker1", "candidates": names}
+        | {"uploads": {"mine.xyz": linker["text"]}},
+    )
+    # N16 has six connection points.
+    assert {fit["name"] for fit in lines[0]["fits"]} == set(names[:4])
+    n_built = [sum(f["is_built"] for f in line["fits"]) for line in lines]
+    assert n_built == [0, 1, 2, 3, 3]
+    fits = lines[-1]["fits"]
+    assert not fits[0]["doubts"]
+    assert fits[0]["strain"] < fits[1]["strain"] + 0.1
+    assert fits[-1]["name"] == "E120"
+    assert fits[-1]["bend"] > 25
+    assert fits[-1]["refusal"]
+
+
+def test_blocks_are_ranked_together_with_other_exchanges(ask, built):
+    """The node of the page is that of the order, and the unit itself is free."""
+    body = built("MOF-5") | {"unit": "linker1", "candidates": ["E14"]}
+    blocks = {"node1": "N690", "linker1": "E34"}
+    *_, alone = ask("/api/decompositions/ranking", body)
+    *_, both = ask("/api/decompositions/ranking", body | {"blocks": blocks})
+    assert alone["fits"][0]["strain"] != both["fits"][0]["strain"]
+
+
+def test_blocks_that_would_make_a_structure_too_large_are_not_tried(
+    built, database
+):
+    *_, line = exchanges.rank(
+        *built("MOF-5").values(),
+        decompositions.Options(),
+        100,
+        exchanges.Place("linker1", {}, "crystal", None),
+        {name: database.get_bb(name) for name in ("E47", "E44")},
+    )
+    small, large = line["fits"]
+    assert (small["name"], small["is_built"]) == ("E44", True)
+    assert large["name"] == "E47"
+    assert "The web page builds at most" in large["refusal"]
+
+
+@pytest.mark.parametrize(
+    ("change", "expected"),
+    [
+        ({"unit": "linker7"}, "no unit of MOF-5"),
+        ({"blocks": {"node1": "E14"}}, "connection points"),
+        ({"framework": 3}, "separate frameworks"),
+        ({"candidates": []}, "candidates must be a list"),
+        ({"candidates": ["nothing"]}, "nothing"),
+    ],
+)
+def test_impossible_rankings_are_explained(ask, built, change, expected):
+    body = built("MOF-5") | {"unit": "linker1", "candidates": ["E14"]}
+    [answer] = ask("/api/decompositions/ranking", body | change)
     assert expected in answer["error"]
 
 

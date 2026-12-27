@@ -106,7 +106,7 @@ def take_apart(
         How many a visitor may ask for.
     """
     try:
-        parts = _decompose(filename, text, options, max_atoms)
+        parts = read_parts(filename, text, options, max_atoms)
     except SelectionError as error:
         yield {"error": str(error), "choices": error.choices}
         return
@@ -146,16 +146,13 @@ def rebuild(
     from ..decomposer import DecompositionError
 
     try:
-        parts = _decompose(filename, text, options, max_atoms)
-        if framework is not None and framework >= len(parts.frameworks):
-            raise SelectionError(
-                f"The crystal has {len(parts.frameworks)} separate frameworks."
-            )
+        parts = read_parts(filename, text, options, max_atoms)
+        check_framework(parts, framework)
         with collect_warnings() as warnings:
             design = parts.replace(blocks)
-            _check_size(
+            check_size(
                 parts,
-                _find_framework(net, framework),
+                find_framework(net, framework),
                 blocks,
                 max_atoms,
                 changes.n_cells,
@@ -217,7 +214,7 @@ def decomposition_code(
     title = _title(filename, names)
     arguments = [f"net={quote(net)}"]
     # What is built without a word needs none.
-    if _find_framework(net, framework) != _find_framework(net, None):
+    if find_framework(net, framework) != find_framework(net, None):
         arguments.append(f"framework={framework}")
     lines.append("")
     if blocks:
@@ -239,7 +236,7 @@ def decomposition_code(
     return "\n".join(lines) + "\n"
 
 
-def _find_framework(net: StartingNet, framework: int | None) -> int | None:
+def find_framework(net: StartingNet, framework: int | None) -> int | None:
     """Return which framework is built, ``None`` for all.
 
     On the regular net it is always one, the first unless another one is named.
@@ -257,7 +254,7 @@ def _title(filename: str, blocks: Iterable[str]) -> str:
     return "-".join([Path(filename).stem, *blocks])[:100]
 
 
-def _decompose(
+def read_parts(
     filename: str, text: str, options: Options, max_atoms: int
 ) -> "Decomposition":
     """Take the crystal in a file apart.
@@ -544,7 +541,15 @@ def _name_replaced(names: Collection[str]) -> Facts:
     }
 
 
-def _check_size(
+def check_framework(parts: "Decomposition", framework: int | None) -> None:
+    """Refuse a framework that the crystal does not have."""
+    if framework is not None and framework >= len(parts.frameworks):
+        raise SelectionError(
+            f"The crystal has {len(parts.frameworks)} separate frameworks."
+        )
+
+
+def check_size(
     parts: "Decomposition",
     framework: int | None,
     blocks: dict[str, Block],

@@ -39,6 +39,9 @@ ACROSS = 0.05
 # How often connection points are paired with places and moved along the block.
 _PAIRINGS = 5
 
+# So many turns are looked at together. More of them would take more memory than time.
+_AT_ONCE = 32
+
 # Ways whose misfits differ by less than this fit equally well.
 _SAME = 1e-3
 
@@ -253,11 +256,7 @@ def find_poses(
     inverse = np.linalg.pinv(lattice)
     own = block.connection_points - block.connection_points.mean(axis=0)
     out = outward(block)
-    # The turns that lead to these are kept with them.
-    found: dict[
-        tuple[bool, tuple[int, ...], bytes, tuple[int, ...]],
-        tuple[_Pairing, NDArray[np.float64], NDArray[np.int64]],
-    ] = {}
+    ways = _Ways([], [], [], [])
     for matrix in _turns(block):
         check()
         is_mirrored = bool(np.linalg.det(matrix) < 0)
@@ -271,21 +270,34 @@ def find_poses(
         along = own @ np.linalg.pinv(block.lattice) @ whole
         points = own @ turn
         across = points - points @ inverse @ lattice
-        points = along @ lattice + across
-        for k in range(len(places)):
-            pairing = _paired(
-                places, directions, lattice, points, out @ turn, k, weight
-            )
-            key = (
-                is_mirrored,
-                tuple(pairing.points),
-                pairing.steps.tobytes(),
-                tuple(whole.ravel().tolist()),
-            )
-            if key not in found or (
-                pairing.misfit < found[key][0].misfit - _SAME
-            ):
-                found[key] = pairing, turn, whole
+        ways.is_mirrored.append(is_mirrored)
+        ways.turns.append(turn)
+        ways.wholes.append(whole)
+        ways.points.append(along @ lattice + across)
+    # The turns that lead to these are kept with them.
+    found: dict[
+        tuple[bool, tuple[int, ...], bytes, tuple[int, ...]],
+        tuple[_Pairing, NDArray[np.float64], NDArray[np.int64]],
+    ] = {}
+    pairings = _pair(
+        places,
+        directions,
+        lattice,
+        np.array(ways.points),
+        out @ np.array(ways.turns),
+        weight,
+        check,
+    )
+    for i, pairing in pairings:
+        is_mirrored, whole = ways.is_mirrored[i], ways.wholes[i]
+        key = (
+            is_mirrored,
+            tuple(pairing.points),
+            pairing.steps.tobytes(),
+            tuple(whole.ravel().tolist()),
+        )
+        if key not in found or pairing.misfit < found[key][0].misfit - _SAME:
+            found[key] = pairing, ways.turns[i], whole
     poses = []
     for (is_mirrored, *_), (pairing, onto_place, whole) in found.items():
         check()
@@ -322,6 +334,25 @@ def _turns(block: PeriodicBlock) -> Iterator[NDArray[np.float64]]:
         yield upright @ matrix @ upright.T
 
 
+class _Ways(NamedTuple):
+    """The ways to turn a block onto the lattice of its place.
+
+    Attributes
+    ----------
+    is_mirrored : list of bool
+    turns : list of numpy.ndarray of shape (3, 3)
+    wholes : list of numpy.ndarray of int, shape (d, d)
+        Which lattice vectors of the place those of the block are turned onto.
+    points : list of numpy.ndarray of shape (n, 3)
+        The connection points about their middle.
+    """
+
+    is_mirrored: list[bool]
+    turns: list[NDArray[np.float64]]
+    wholes: list[NDArray[np.int64]]
+    points: list[NDArray[np.float64]]
+
+
 class _Pairing(NamedTuple):
     """The connection points of a block that belong to the points of a place.
 
@@ -342,55 +373,91 @@ class _Pairing(NamedTuple):
     center: NDArray[np.float64]
 
 
-def _paired(
+def _pair(
     places: NDArray[np.float64],
     directions: NDArray[np.float64],
     lattice: NDArray[np.float64],
     points: NDArray[np.float64],
     out: NDArray[np.float64],
-    k: int,
     weight: float,
-) -> _Pairing:
-    """Pair connection points with places after a shift of the first one."""
+    check: Callable[[], None],
+) -> Iterator[tuple[int, _Pairing]]:
+    """Pair connection points with places for every way to turn a block.
+
+    The first connection point is shifted to one place after the other. The shift that is
+    best for the pairs may suit others better, so this is repeated.
+
+    Parameters
+    ----------
+    places, directions, lattice, weight, check
+        See :func:`find_poses`.
+    points, out : numpy.ndarray of shape (k, n, 3)
+        The connection points of the block after each of ``k`` turns, and the directions
+        of their bonds.
+
+    Yields
+    ------
+    int
+        Which of the turns it is.
+    _Pairing
+    """
     inverse = np.linalg.pinv(lattice)
     to_line = inverse @ lattice
     middle = places.mean(axis=0)
-    shift = (places[k] - points[0]) @ to_line + middle - middle @ to_line
-
-    def pair(shift: NDArray[np.float64]) -> _Pairing:
-        """Pair them after a shift, and find the shift that is best for the pairs."""
-        gaps = (points + shift)[np.newaxis] - places[:, np.newaxis]
-        steps = nearest(gaps @ inverse)
-        gaps -= steps @ lattice
-        along = gaps @ to_line
-        costs = (
-            weight * np.sum(along**2, axis=-1)
-            + ACROSS * np.sum((gaps - along) ** 2, axis=-1)
-            + np.sum(
-                (out[np.newaxis] - directions[:, np.newaxis]) ** 2, axis=-1
+    n = len(places)
+    turned = np.sum(
+        (out[:, np.newaxis] - directions[:, np.newaxis]) ** 2, axis=-1
+    )
+    for first in range(0, len(points), _AT_ONCE):
+        chunk = np.arange(first, min(first + _AT_ONCE, len(points)))
+        which = np.repeat(chunk, n)
+        shifts = (places - points[chunk, :1]) @ to_line
+        shifts = shifts.reshape(-1, 3) + middle - middle @ to_line
+        found: list[_Pairing | None] = [None] * len(which)
+        rest = np.arange(len(which))
+        for _ in range(_PAIRINGS):
+            check()
+            here = points[which[rest]] + shifts[rest, np.newaxis]
+            gaps = here[:, np.newaxis] - places[:, np.newaxis]
+            steps = nearest(gaps @ inverse)
+            gaps -= steps @ lattice
+            along = gaps @ to_line
+            costs = (
+                weight * np.sum(along**2, axis=-1)
+                + ACROSS * np.sum((gaps - along) ** 2, axis=-1)
+                + turned[which[rest]]
             )
-        )
-        rows, columns = linear_sum_assignment(costs.round(9))
-        # The shift that is best for these pairs may suit others better.
-        chosen = along[rows, columns].mean(axis=0)
-        misfit = costs[rows, columns].sum() - weight * len(rows) * (
-            chosen @ chosen
-        )
-        return _Pairing(
-            float(misfit),
-            columns.tolist(),
-            steps[rows, columns],
-            shift - chosen,
-        )
-
-    found = pair(shift)
-    for _ in range(_PAIRINGS - 1):
-        before, found = found, pair(found.center)
-        if found.points == before.points and np.array_equal(
-            found.steps, before.steps
-        ):
-            break
-    return found
+            columns = np.array(
+                [linear_sum_assignment(each)[1] for each in costs.round(9)]
+            )
+            chosen = np.arange(len(rest))[:, np.newaxis], np.arange(n), columns
+            better = along[chosen].mean(axis=1)
+            misfits = costs[chosen].sum(axis=1) - weight * n * np.sum(
+                better**2, axis=1
+            )
+            shifts[rest] -= better
+            moved = []
+            for k, misfit, own, away in zip(
+                rest.tolist(),
+                misfits.tolist(),
+                columns.tolist(),
+                steps[chosen],
+                strict=True,
+            ):
+                before = found[k]
+                found[k] = _Pairing(misfit, own, away, shifts[k].copy())
+                if (
+                    before is None
+                    or before.points != own
+                    or not np.array_equal(before.steps, away)
+                ):
+                    moved.append(k)
+            if not moved:
+                break
+            rest = np.array(moved)
+        for k, pairing in zip(which.tolist(), found, strict=True):
+            assert pairing is not None
+            yield k, pairing
 
 
 def as_rotation(

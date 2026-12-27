@@ -8,11 +8,15 @@ subprocess.
 import subprocess
 import sys
 import textwrap
+from pathlib import Path
 
 import pytest
 
+from pormake.platform import log
+
 PREAMBLE = """\
 import logging
+from pathlib import Path
 import pormake
 from pormake import log
 """
@@ -259,3 +263,14 @@ def test_disable_file_print_without_a_file_log_creates_nothing(tmp_path):
     run("log.disable_file_print()", tmp_path)
 
     assert list(tmp_path.iterdir()) == []
+
+
+def test_every_module_logs_through_the_logger_of_the_package():
+    """A filter of ``only_messages_from`` does not reach any other."""
+    package = Path(log.__file__).parents[1]
+    others = [
+        path.relative_to(package).as_posix()
+        for path in package.rglob("*.py")
+        if "tests" not in path.parts and "getLogger" in path.read_text("utf-8")
+    ]
+    assert others == ["platform/log.py"]

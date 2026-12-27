@@ -1214,7 +1214,7 @@ const CHECKS = {
     await until(() => $("found-units").childElementCount === 2, "the units");
     equal($("apart-nets").textContent, "one (proven)2 nodes and 3 edges per cell; also called uno.", "the net");
     equal($("contents").textContent, "Framework: C3In the pores: 2 H2OWater", "what else is there");
-    equal($("found-units").querySelectorAll(".detail")[2].textContent, "<b>new</b>", "text from the server");
+    equal($("found-units").querySelectorAll("label .detail")[2].textContent, "<b>new</b>", "text from the server");
     equal([$("proof").hidden, $("save-parts").disabled, $("apart-cancel").hidden].join(), "true,true,false", "the proof");
     equal(isShown("crystal"), true, "the crystal in the 3D view");
     line({ proof: PROOF });
@@ -1320,6 +1320,53 @@ const CHECKS = {
     upload("next.cif", "crystal-file");
     await until(() => $("result").hidden, "the end of the result");
     equal($("found-units").childElementCount, 0, "number of units of the last crystal");
+  },
+
+  async blocks_that_suit_the_place_of_a_unit_are_found() {
+    area("crystal").click();
+    upload("ring.cif", "crystal-file");
+    await until(() => !$("save-parts").disabled, "the parts");
+    const [other, list] = document.querySelectorAll("#found-units select");
+    const [, search] = document.querySelectorAll("#found-units select + button");
+    const note = () => $("found-units").lastElementChild.lastElementChild.textContent;
+    const groups = () => [...list.querySelectorAll("optgroup")].map(({ label, children }) => `${label}: ${[...children].map(({ textContent }) => textContent).join("; ")}`).join(" | ");
+    const fit = (name, more) => ({ name, bend: 2.4, size: 1.5, has_same_ends: true, is_built: false, strain: null, doubts: [], refusal: "", ...more });
+    held = /ranking$/;
+    equal(search.textContent, "Find the best", "the button");
+    search.click();
+    const first = await requested(/decompositions.ranking$/);
+    equal(text([first.body.unit, first.body.candidates, first.body.blocks]), '["linker1",["L1","L2","P2"],{}]', "the order");
+    first.begin();
+    first.line({ fits: [fit("L2"), fit("L1", { bend: 31, has_same_ends: false })] });
+    await until(() => note().includes("0 so far"), "the progress");
+    equal([search.textContent, groups()].join(), "Stop,", "a list that nobody disturbs");
+    first.line({ fits: [fit("L2", { is_built: true, strain: 0.04 }), fit("L1", { refusal: "too short" })] });
+    first.end();
+    await until(() => search.textContent === "Find the best", "the end");
+    equal(note(), "1 of the 2 that were tried fit. The list has the best first.", "the result");
+    equal(groups().replaceAll(/ \([^)]*\)/g, ""), "Fit in the crystal: L2, strain 0.0 | Cannot be built: L1 | Not compared: P2", "the groups");
+    enter(list, "L1");
+    equal(note(), "L1 is 1.50 times as large as linker1, and its bonds miss those by up to 2°. Too short", "what is known of a block");
+    // What is left, if the search is stopped, is what was known until then.
+    enter(list, "");
+    search.click();
+    const second = await requested(/decompositions.ranking$/);
+    second.begin();
+    second.line({ fits: [fit("L1", { bend: 31, has_same_ends: false })] });
+    await until(() => note().includes("so far"), "the progress");
+    search.click();
+    await until(() => note().startsWith("Stopped."), "the end");
+    equal([second.signal.aborted, list.querySelector("optgroup").children[0].textContent.replace(/ \([^)]*\)/, "")].join(), "true,L1, bonds 31° off, ends in other elements", "what stays");
+    // With another node, other linkers may fit.
+    enter(other, other.options[1].value);
+    equal([groups(), note()].join(), ",", "that everything is open again");
+    search.click();
+    const third = await requested(/decompositions.ranking$/);
+    equal(text(third.body.blocks), text({ node1: other.value }), "the other exchange");
+    third.begin();
+    third.line({ error: "This crystal has no room." });
+    third.end();
+    await until(() => note() === "This crystal has no room.", "the reason");
   },
 
   async units_of_a_crystal_are_left_out() {
