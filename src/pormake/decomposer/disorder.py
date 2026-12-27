@@ -41,6 +41,7 @@ from .positions import (
     COUNT_METALS,
     MAX_BOND,
     MIN_BOND,
+    MIN_BOND_DISORDERED,
     MOST_NEIGHBORS,
     Positions,
 )
@@ -328,8 +329,41 @@ class _Arrangement(Positions):
 
     def choose_by_geometry(self) -> None:
         """Settle everything that the groups of the file leave open."""
+        lost: set[int] = set()
         for region in self._open(self._find_open()):
+            chosen, is_best = self._settle(region)
+            if self._leaves_a_gap(region, chosen):
+                lost.update(region)
+            else:
+                self._compare(region, chosen, is_best)
+        if not lost:
+            return
+        # What is around these places cannot be right either.
+        for i in lost:
+            self.kept[i] = True
+            self.reasons.pop(i, None)
+        for region in self._open(lost | self._find_overlaid(lost)):
             self._compare(region, *self._settle(region))
+
+    def _leaves_a_gap(
+        self, region: Sequence[int], chosen: Collection[int]
+    ) -> bool:
+        """Return whether two atoms at one place were left out, and nothing took it."""
+        return any(
+            not self.is_partial(i)
+            and not self.is_partial(j)
+            and ratio < MIN_BOND
+            and HYDROGEN not in (self.numbers[i], self.numbers[j])
+            and not any(
+                k in chosen and close < MIN_BOND
+                for m in (i, j)
+                for k, _, _, close in self.near[m]
+            )
+            for i in region
+            if i not in chosen
+            for j, _, _, ratio in self.near[i]
+            if j in region and j not in chosen
+        )
 
     def _find_open(self) -> set[int]:
         """Return the atoms that are partly there or too close to others."""
@@ -342,6 +376,51 @@ class _Arrangement(Positions):
                 if self.kept[j] and ratio < MIN_BOND:
                     open_atoms |= {i, j}
         return open_atoms
+
+    def _find_overlaid(self, open_atoms: Collection[int]) -> set[int]:
+        """Return full atoms next to open ones that are in doubt with them.
+
+        Where a ring is listed in two positions, some of its atoms are far enough from
+        their second position for a bond. They are alternatives like the others if they
+        are closer than two positions of a disordered part can be, or would close a ring
+        of three with an open atom.
+        """
+        found: set[int] = set()
+        around = [i for i in open_atoms if not self.is_partial(i)]
+        for i in around:
+            bonded = set(self._full_neighbors(i, MIN_BOND))
+            for j, image in bonded:
+                pairs = self._full_neighbors(j, MIN_BOND, MIN_BOND_DISORDERED)
+                both = {k for k, _ in pairs}
+                both |= {
+                    k
+                    for k, there in self._full_neighbors(j, MIN_BOND)
+                    if (k, add(image, there)) in bonded
+                }
+                if both:
+                    new = (both | {j}).difference(found, open_atoms)
+                    found |= new
+                    around += new
+        self.overlaid |= found
+        return found
+
+    def _full_neighbors(
+        self, i: int, low: float, high: float = MAX_BOND
+    ) -> list[Copy]:
+        """Return the atoms at some distance that are always there.
+
+        Metal atoms and hydrogen are left out. The distances are multiples of the sum of
+        the covalent radii.
+        """
+        return [
+            (j, image)
+            for j, image, _, ratio in self.near[i]
+            if self.kept[j]
+            and not self.is_partial(j)
+            and low <= ratio <= high
+            and self.numbers[j] != HYDROGEN
+            and not is_metal(int(self.numbers[j]))
+        ]
 
     def _compare(
         self, region: list[int], chosen: Collection[int], is_best: bool

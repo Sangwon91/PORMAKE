@@ -14,6 +14,7 @@ import ase.geometry
 import numpy as np
 from numpy.typing import NDArray
 
+from ..assembly.contacts import CLASH_FRACTION
 from ..assembly.doubts import find_doubts
 from ..assembly.framework import Framework
 from ..assembly.resting_blocks import Newcomer, compare_ends
@@ -85,7 +86,8 @@ def build_in_crystal(
     -------
     Framework
         Its ``info`` has the entries of :class:`~pormake.rods_sheets.PeriodicBuilder`,
-        and ``units``, the name of the unit at every slot.
+        and ``units``, the name of the unit at every slot. If atoms overlap,
+        ``crystal_contact`` is the ``min_contact`` of the crystal without exchanges.
 
     Raises
     ------
@@ -158,6 +160,13 @@ def build_in_crystal(
     if not has_rods:
         # As the finite builder has it.
         framework.info["located_bbs"] = slots.holding(solution.blocks)
+    if framework.info["min_contact"] < CLASH_FRACTION:
+        own = (
+            build_in_crystal(frameworks, {}, is_whole=is_whole)
+            if replacements
+            else framework
+        )
+        framework.info["crystal_contact"] = own.info["min_contact"]
     if replacements:
         for doubt in find_doubts(framework):
             logger.warning("%s", doubt)

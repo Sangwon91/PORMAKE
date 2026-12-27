@@ -262,6 +262,11 @@ so a result always names its convention:
 | `ligand` | Metal atoms or clusters without organic atoms, and whole ligands |
 | `points-of-extension` | The places where ligands leave the clusters and rods, and the branch points of the ligands |
 
+In some crystals, single atoms join the metal atoms in as many directions as the framework
+repeats in, as in dense oxides and many phosphates. The clusters of `blocks` would never end
+there. Then the ligands are cut off whole, and if that is not enough, every metal atom is a
+unit, as under `ligand`. A warning says so.
+
 Covalent frameworks are cut at bonds between branch points and linkers. If the two are
 fused by a ring, as in COFs with dioxin or pyrazine rings, the ring is opened at the side
 of the branch point, and a warning says so.

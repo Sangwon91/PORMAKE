@@ -23,7 +23,7 @@ even if nothing else holds them (two triazolates fused to one benzene ring).
 
 import itertools
 from collections import Counter, defaultdict
-from collections.abc import Iterable, Iterator, Sequence
+from collections.abc import Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Literal
 
@@ -209,7 +209,11 @@ class _Cutting(Framework):
         )
 
     def _absorb(self, clusters: Clusters) -> None:
-        """Join every unit that hangs on a single other one to that one."""
+        """Join every unit that hangs on a single other one to that one.
+
+        A row of units that leaves another one and comes back to it hangs on it,
+        too: a net has no edge from a vertex to itself in the same cell.
+        """
         while True:
             around: defaultdict[int, dict[Copy, Bond]] = defaultdict(dict)
             for _, i, j, image in self.bonds():
@@ -230,7 +234,7 @@ class _Cutting(Framework):
                 if len(found) == 1
                 for (other, _), bond in found.items()
                 if other != root
-            ]
+            ] or _closed_rows(clusters, around)
             if not hanging:
                 return
             for bond in hanging:
@@ -386,7 +390,7 @@ class _Cutting(Framework):
         """Cut between donor groups and the rest of the ligands."""
         cut: set[int] = set()
         for piece in self.ligands:
-            if self.has_carbon(piece):
+            if self.has_carbon(piece) or piece.rank == self.piece.rank:
                 cut |= self._cuts_in_ligand(piece, convention)
         while True:
             clusters, shared = self._settle(cut)
@@ -409,13 +413,22 @@ class _Cutting(Framework):
         if not self._is_too_large(clusters):
             self._tie_metals(clusters, shared)
             return clusters
+        clusters = self._cut_at_metals(resolve_rods=False)
+        if self._is_too_large(clusters):
+            self.warn(
+                "The metal atoms are joined through single atoms in as many "
+                f"directions ({self.piece.rank}) as the framework repeats in, "
+                "so there are no separate clusters, rods or sheets. Every "
+                "metal atom became a unit, as under the convention 'ligand'."
+            )
+            return self._cut_at_metals(resolve_rods=True)
         self.warn(
             "With their donor groups, the metal atoms make up a unit that "
             f"repeats in as many directions ({self.piece.rank}) as the "
             "framework. So the bonds between ligands and metal atoms were "
             "cut, as under the convention 'ligand'."
         )
-        return self._cut_at_metals(resolve_rods=False)
+        return clusters
 
     def _cuts_in_ligand(self, piece: Piece, convention: _InLigands) -> set[int]:
         """Return the bonds by which donor groups and branch points leave."""
@@ -643,7 +656,12 @@ class _Cutting(Framework):
         resolve_rods : bool
             Whether to cut endless inorganic units into their metal atoms, too.
         """
-        fragments = self.fragments(set())
+        cut: set[int] = set()
+        for piece in self.ligands:
+            # No unit can be as endless as the framework, not even a ligand.
+            if piece.rank == self.piece.rank:
+                cut |= self._cuts_in_ligand(piece, "blocks")
+        fragments = self.fragments(cut)
         organic = [f for f in fragments if self.has_carbon(f.piece)]
         inorganic = [f for f in fragments if not self.has_carbon(f.piece)]
         clusters = Clusters(self.graph.n_vertices)
@@ -651,7 +669,7 @@ class _Cutting(Framework):
         self._join_metals(clusters)
         self._attach_tied(clusters, inorganic)
         if resolve_rods and any(map(clusters.lattice, self.metals)):
-            return self._resolved(set())
+            return self._resolved(cut)
         self._attach_whole(clusters, organic)
         return clusters
 
@@ -679,3 +697,49 @@ class _Cutting(Framework):
         ]
         for fragment in single:
             self._attach(clusters, fragment, fragment.holds)
+
+
+def _closed_rows(
+    clusters: Clusters, around: Mapping[int, Mapping[Copy, Bond]]
+) -> list[Bond]:
+    """Find rows of units that leave a unit and come back to the same one.
+
+    Parameters
+    ----------
+    clusters : Clusters
+        The units.
+    around : dict
+        For the root of every unit its neighbors, as seen from it, each with a
+        bond to it.
+
+    Returns
+    -------
+    list of (int, int, (int, int, int))
+        For every such row the bond by which it can be joined to that unit.
+    """
+
+    def follow(start: int, way: Copy) -> tuple[Copy, Bond] | None:
+        """Return the end of the row on one side and the last bond there."""
+        before, here, seen = (start, HOME), way, {start}
+        bond = around[start][way]
+        while len(around.get(here[0], ())) == 2:
+            root, cell = here
+            if root in seen:
+                return None
+            seen.add(root)
+            ((onward, bond),) = [
+                (copy, last)
+                for (other, step), last in around[root].items()
+                if (copy := clusters.instance(other, add(cell, step))) != before
+            ]
+            before, here = here, onward
+        return here, bond
+
+    found: dict[Bond, None] = {}
+    for root, neighbors in around.items():
+        if len(neighbors) != 2:
+            continue
+        one, other = (follow(root, way) for way in neighbors)
+        if one is not None and other is not None and one[0] == other[0]:
+            found[min(one[1], other[1])] = None
+    return list(found)
