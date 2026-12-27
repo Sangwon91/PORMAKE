@@ -85,6 +85,7 @@ INTERNAL_MODULES = {
     "rigid_blocks": "moves blocks as rigid bodies for settling",
     "resting_blocks": "keeps the blocks of a crystal at rest for Design",
     "changed_net": "lets a crystal follow its new blocks for Design",
+    "new_block_starts": "finds where new blocks settle for changed_net",
     "settling": "lets blocks settle for Builder",
     "space_groups": "lists symmetry operations for Topology",
     "strands": "keeps nets linked as they are for settling",

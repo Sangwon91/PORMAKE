@@ -9,7 +9,7 @@ nothing moves unless a new block pushes or pulls.
 
 from collections.abc import Sequence
 from dataclasses import dataclass
-from functools import cached_property
+from functools import cached_property, partial
 from typing import override
 
 import numpy as np
@@ -26,18 +26,15 @@ from .block_net import (
     Start,
     find_moves,
     finish,
-    relax,
     with_moved_points,
 )
+from .new_block_starts import settle_new_blocks
 
 # The vectors of the cell along which layers and chains do not repeat.
 _OPEN_VECTORS = {3: [], 2: [2], 1: [0, 1]}
 
 # Ways that lay a layer on the next one equally well, but for this (angstrom).
 _SAME_PLACE = 0.1
-
-# Blocks with less strain than this fit, and an arrangement is better by more than this.
-_NO_STRAIN = 1e-2
 
 
 @dataclass(frozen=True, eq=False)
@@ -393,12 +390,7 @@ def change(
     centers = start.centers + np.einsum("ni,nij->nj", offsets, start.turns)
     first = Arrangement(centers, start.turns, start.cell)
     model.hold(first, places.pieces, _OPEN_VECTORS[places.rank])
-    # New blocks are turned like the old ones. Only if they do not fit so, their other turns
-    # are tried, one block after the other, which can end at another place.
-    solution = relax(net, moves, model, first, [])
-    if solution.strain > _NO_STRAIN:
-        new = [k for k, stays in enumerate(at_rest) if not stays]
-        turned = relax(net, moves, model, first, new)
-        if turned.strain < solution.strain - _NO_STRAIN:
-            solution = turned
-    return solution
+    new = [k for k, stays in enumerate(at_rest) if not stays]
+    return settle_new_blocks(
+        model, first, new, partial(finish, net, moves, model)
+    )

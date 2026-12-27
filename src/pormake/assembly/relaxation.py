@@ -148,6 +148,7 @@ class Relaxable(ABC):
         arrangement: Arrangement,
         motions: scipy.sparse.csr_matrix | None = None,
         steps: int = MAX_STEPS,
+        goal: float | None = None,
     ) -> tuple[Arrangement, float]:
         """Return the nearest arrangement of least strain.
 
@@ -160,6 +161,8 @@ class Relaxable(ABC):
             block and the cell move freely.
         steps : int, optional
             Upper bound for the number of steps.
+        goal : float, optional
+            See :meth:`descend`.
 
         Returns
         -------
@@ -171,7 +174,7 @@ class Relaxable(ABC):
         TimeIsOver
             If a limit was set with :func:`pormake.platform.time_limit.until`.
         """
-        path = self.descend(arrangement, motions, steps)
+        path = self.descend(arrangement, motions, steps, goal)
         return path.arrangement, path.strains[-1]
 
     def descend(

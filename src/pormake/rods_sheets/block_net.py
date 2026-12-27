@@ -397,50 +397,49 @@ def solve(
     model = RigidBlocks(
         reaching.blocks, net.joints, start.cell, reaching.periods
     )
-    return relax(
-        net,
-        moves,
+    arrangement, strain = relax(
         model,
         Arrangement(start.centers, start.turns, start.cell),
         [k for k, turn in enumerate(turns) if turn is None],
     )
+    return finish(net, moves, model, arrangement, strain)
 
 
 def relax(
-    net: BlockNet,
-    moves: list[NDArray[np.float64]],
     model: RigidBlocks,
     start: Arrangement,
     loose: list[int],
-) -> Solution:
+    goal: float | None = None,
+) -> tuple[Arrangement, float]:
     """Find the arrangement of least strain next to one with closed joints.
 
     Parameters
     ----------
-    net : BlockNet
-        The blocks as they were given.
-    moves : list of numpy.ndarray
-        Result of :func:`find_moves`.
     model : RigidBlocks
-        The blocks with their connection points moved by that.
+        The blocks.
     start : Arrangement
         Where they are at first.
     loose : list of int
         The blocks of which every turn is tried if they have two neighbors.
+    goal : float, optional
+        A strain that is good enough to go on for. The search is given up where it
+        does not come down to that.
 
     Returns
     -------
-    Solution
-        For the blocks of ``net``.
+    arrangement : Arrangement
+    strain : float
     """
     model.min_volume = 0.5 * abs(np.linalg.det(start.cell))
     model.clearance = 0.0
-    arrangement, _ = model.relax(start)
+    arrangement, strain = model.relax(start, goal=goal)
     model.clearance = 1.0
+    if goal is not None and strain > goal:
+        # Atoms can only add to that.
+        return arrangement, strain
     arrangement = _lay_linkers(model, arrangement, loose)
-    arrangement, strain = model.relax(arrangement)
-    arrangement = model.lay_hinges(arrangement)
-    return finish(net, moves, model, arrangement, strain)
+    arrangement, strain = model.relax(arrangement, goal=goal)
+    return model.lay_hinges(arrangement), strain
 
 
 def find_moves(
