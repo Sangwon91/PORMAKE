@@ -4,9 +4,10 @@ import math
 
 from ..assembly.contacts import CLASH_FRACTION
 from ..blocks.building_block import BuildingBlock
+from ..blocks.periodic_block import Block, PeriodicBlock
 from ..database import Database
 from ..ranking.nets import check_blocks, rank_nets
-from .blocks import Block, kind_of
+from .blocks import kind_of
 from .messages import Facts, SelectionError, collect_warnings
 
 
@@ -29,20 +30,24 @@ def check_wanted(
     """
     rigid = {}
     for name, block in blocks.items():
-        if isinstance(block, BuildingBlock):
-            rigid[name] = block
-        else:
-            raise SelectionError(
-                f"{name} is a {kind_of(block)}. Nets are only ranked for "
-                "blocks that end on all sides."
-            )
-    if linker is not None and not isinstance(linker, BuildingBlock):
-        raise SelectionError(f"A {kind_of(linker)} does not go on an edge.")
+        match block:
+            case BuildingBlock():
+                rigid[name] = block
+            case PeriodicBlock():
+                raise SelectionError(
+                    f"{name} is a {kind_of(block)}. Nets are only ranked for "
+                    "blocks that end on all sides."
+                )
+    match linker:
+        case BuildingBlock() | None:
+            joint = linker
+        case PeriodicBlock():
+            raise SelectionError(f"A {kind_of(linker)} does not go on an edge.")
     try:
-        check_blocks(list(rigid.values()), linker)
+        check_blocks(list(rigid.values()), joint)
     except ValueError as error:
         raise SelectionError(str(error)) from None
-    return rigid, linker
+    return rigid, joint
 
 
 def rank(

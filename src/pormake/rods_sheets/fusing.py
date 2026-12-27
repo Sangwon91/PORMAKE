@@ -16,8 +16,8 @@ from ..assembly.contacts import (
     has_room,
     number_parts,
 )
-from ..blocks.periodic_block import PeriodicBlock
-from .block_net import Block
+from ..blocks.building_block import BuildingBlock
+from ..blocks.periodic_block import Block, PeriodicBlock
 from .layouts import Solution
 from .parallel_task import ParallelTask
 from .placed_blocks import Located, find_ends, layers_of
@@ -110,28 +110,29 @@ def fuse(task: ParallelTask, solution: Solution, located: Located) -> Merged:
     bond_types: list[str] = []
     rods = [i for i in task.nodes for _ in layers]
     for number, piece in enumerate(pieces):
-        if isinstance(piece, PeriodicBlock):
-            own, types = piece.bonds, piece.bond_types
-            vectors.append(piece.bond_vectors)
-            first, second = own.T
-            rod = rods[number]
-            # The second atom may lie in the next period.
-            further = layers_of(
-                task,
-                located.nodes[rod],
-                second,
-                piece.atoms.positions[first] + piece.bond_vectors,
-            )
-            bonds.append(
-                np.column_stack(
-                    [first + len(atoms), second + offsets[rod][further]]
+        match piece:
+            case BuildingBlock():
+                own, types = distinct_bonds(piece)
+                first, second = piece.atoms.positions[own.T]
+                vectors.append(second - first)
+                bonds.append(own + len(atoms))
+            case PeriodicBlock():
+                types = piece.bond_types
+                vectors.append(piece.bond_vectors)
+                first, second = piece.bonds.T
+                rod = rods[number]
+                # The second atom may lie in the next period.
+                further = layers_of(
+                    task,
+                    located.nodes[rod],
+                    second,
+                    piece.atoms.positions[first] + piece.bond_vectors,
                 )
-            )
-        else:
-            own, types = distinct_bonds(piece)
-            first, second = piece.atoms.positions[own.T]
-            vectors.append(second - first)
-            bonds.append(own + len(atoms))
+                bonds.append(
+                    np.column_stack(
+                        [first + len(atoms), second + offsets[rod][further]]
+                    )
+                )
         bond_types += types
         part = piece.atoms.copy()
         part.info = {}

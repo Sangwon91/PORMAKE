@@ -36,10 +36,11 @@ def describe_carbon_on_metals(
     for i, j in bonds.tolist():
         neighbors[i].append(j)
         neighbors[j].append(i)
+    pairs: list[tuple[int, int]] = joints.tolist()
     metals = [
         symbols[metal]
-        for pair in joints.tolist()
-        for metal, carbon in (pair, pair[::-1])
+        for i, j in pairs
+        for metal, carbon in ((i, j), (j, i))
         if needs_donor(symbols[metal])
         and symbols[carbon] == "C"
         and not _binds_metals(carbon, symbols, neighbors)

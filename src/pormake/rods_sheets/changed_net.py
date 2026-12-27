@@ -10,6 +10,7 @@ nothing moves unless a new block pushes or pulls.
 from collections.abc import Sequence
 from dataclasses import dataclass
 from functools import cached_property
+from typing import override
 
 import numpy as np
 import scipy.sparse
@@ -17,8 +18,8 @@ import scipy.sparse.csgraph
 from ase.geometry import find_mic, minkowski_reduce
 from numpy.typing import NDArray
 
+from ..assembly.moving_vectors import Arrangement
 from ..assembly.resting_blocks import Newcomer, RestingBlocks
-from ..assembly.rigid_blocks import Arrangement
 from .block_net import (
     BlockNet,
     Solution,
@@ -180,10 +181,13 @@ class Places:
     @cached_property
     def _plane(self) -> tuple[NDArray[np.float64], NDArray[np.float64]]:
         """Two short vectors of the lattice of the layers, and their inverse."""
-        reduced = minkowski_reduce(self._upright, pbc=[True, True, False])[0][
-            :2
-        ]
-        return reduced, np.linalg.pinv(reduced)
+        # ASE takes one flag for every vector as well.
+        reduced, _ = minkowski_reduce(
+            self._upright,
+            pbc=[True, True, False],  # pyright: ignore[reportArgumentType]
+        )
+        plane: NDArray[np.float64] = np.asarray(reduced)[:2]
+        return plane, np.linalg.pinv(plane)
 
     @cached_property
     def _upright(self) -> NDArray[np.float64]:
@@ -195,8 +199,11 @@ class Places:
 
     def _shortest(self, ways: NDArray[np.float64]) -> NDArray[np.float64]:
         """Make vectors as short as steps along the layers can make them."""
+        # ASE takes one flag for every vector as well.
         found: NDArray[np.float64] = find_mic(
-            ways, self._upright, pbc=[True, True, False]
+            ways,
+            self._upright,
+            pbc=[True, True, False],  # pyright: ignore[reportArgumentType]
         )[0]
         return found
 
@@ -306,7 +313,8 @@ def _normal(cell: NDArray[np.float64]) -> NDArray[np.float64]:
 
 def _frame(cell: NDArray[np.float64]) -> NDArray[np.float64]:
     """Return axes as rows: along the first vector, across it, and the normal."""
-    normal, along = _normal(cell), cell[0] / np.linalg.norm(cell[0])
+    normal = _normal(cell)
+    along: NDArray[np.float64] = cell[0] / np.linalg.norm(cell[0])
     return np.array([along, np.cross(normal, along), normal])
 
 
@@ -329,6 +337,7 @@ class _FollowingStart(Start):
         self._places = places
         super().__init__(net, places.cell, places.centers, turns)
 
+    @override
     def wanted(self) -> tuple[NDArray[np.float64], NDArray[np.float64]]:
         """Return the places in the crystal, scaled to the present cell."""
         return self._places.follow(self.cell)

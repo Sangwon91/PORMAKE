@@ -11,6 +11,7 @@ from collections.abc import Sequence
 from importlib.abc import Loader, MetaPathFinder
 from importlib.machinery import ModuleSpec
 from types import ModuleType
+from typing import override
 
 NEW_ADDRESSES = {
     "pormake.builder": "pormake.assembly.builder",
@@ -29,6 +30,7 @@ NEW_ADDRESSES = {
 class _MovedModule(Loader):
     """Put a module that exists elsewhere under the name that was asked for."""
 
+    @override
     def exec_module(self, module: ModuleType) -> None:
         """Replace the empty module of the old name by the real one.
 
@@ -43,6 +45,7 @@ class _MovedModule(Loader):
 class OldAddresses(MetaPathFinder):
     """Answer for the addresses in ``NEW_ADDRESSES`` and for no others."""
 
+    @override
     def find_spec(
         self,
         fullname: str,

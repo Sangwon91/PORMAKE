@@ -8,7 +8,7 @@ equivalent ones. What the states cost is known before, see
 
 import heapq
 import itertools
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from typing import NamedTuple
 
 import numpy as np
@@ -364,7 +364,12 @@ class _Sets:
         """Return states that are chosen one after the other."""
         chosen = {order[0]: state}
         for one in order[1:]:
-            chosen[one] = _first_low(self._costs(one, chosen))
+            beside = [
+                (table, chosen[other])
+                for other, table in self.around[one]
+                if other in chosen
+            ]
+            chosen[one] = _first_low(self._costs(one, beside))
         return [chosen[one] for one in range(len(order))]
 
     def _improved(self, chosen: list[int]) -> list[int]:
@@ -372,7 +377,10 @@ class _Sets:
         for _ in range(MAX_SWEEPS):
             before = list(chosen)
             for one in range(len(chosen)):
-                costs = self._costs(one, chosen)
+                costs = self._costs(
+                    one,
+                    ((table, chosen[k]) for k, table in self.around[one]),
+                )
                 best = _first_low(costs)
                 if nearly(costs[best]) < costs[chosen[one]]:
                     chosen[one] = best
@@ -381,13 +389,15 @@ class _Sets:
         return chosen
 
     def _costs(
-        self, one: int, chosen: list[int] | dict[int, int]
+        self, one: int, beside: Iterable[tuple[NDArray[np.float64], int]]
     ) -> NDArray[np.float64]:
-        """Return what each state of a set costs next to those of others."""
+        """Return what each state of a set costs next to those of others.
+
+        ``beside`` has the table of costs with each of the others and its state.
+        """
         costs: NDArray[np.float64] = self.own[one].copy()
-        for other, table in self.around[one]:
-            if isinstance(chosen, list) or other in chosen:
-                costs += table[:, chosen[other]]
+        for table, state in beside:
+            costs += table[:, state]
         return costs
 
     def _cost(self, chosen: list[int]) -> float:

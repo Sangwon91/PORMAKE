@@ -74,15 +74,9 @@ def standard_cell(
         If the graph does not repeat.
     """
     lattice = lattice_basis(walk(graph)[2])
-    match len(lattice):
-        case 0:
-            raise ValueError("the graph is finite and has no cell")
-        case 1:
-            repeating = [2]
-        case 2:
-            repeating = [0, 1]
-        case _:
-            repeating = [0, 1, 2]
+    if not len(lattice):
+        raise ValueError("the graph is finite and has no cell")
+    repeating = {1: [2], 2: [0, 1], 3: [0, 1, 2]}[len(lattice)]
     others = [k for k in range(3) if k not in repeating]
     basis = np.eye(3, dtype=int)
     if lattice[:, others].any():

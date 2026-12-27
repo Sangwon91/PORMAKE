@@ -10,8 +10,8 @@ from ..blocks.periodic_index import periodic_block_names
 from ..database import Database
 from ..nets.topology import Topology
 from .blocks import is_endless, is_file, split_reference
-from .combinations import Combinations
-from .defects import Missing, edges_beside, strand_edges
+from .combinations import GROUPS, Combinations
+from .defects import USUAL_CAP, Missing, edges_beside, strand_edges
 from .nets import P1, STACK, EdgeType, Net, node_coordination
 from .selection import Selection, edge_order
 
@@ -219,10 +219,10 @@ def _write_blocks_by_slot(
 def _write_choices(combinations: Combinations) -> list[str]:
     """Write which blocks every node type, edge type and slot may have."""
     labels, lines = combinations.labels, []
-    for group in ("nodes", "edges", "slots"):
+    # Most scripts do without slots, so an empty dictionary would only confuse.
+    groups = [g for g in GROUPS if g != "slots" or combinations.slots]
+    for group in groups:
         choices = getattr(combinations, group)
-        if group == "slots" and not choices:
-            continue
         lines.append(f"{group} = {{")
         for place, key in combinations.places:
             if place == group:
@@ -302,7 +302,7 @@ def _write_missing(
     ``endless`` are the slots that hold a part of a rod or sheet.
     """
     defects = selection.defects
-    cap = "" if defects.cap == "H" else f", {quote(defects.cap)}"
+    cap = "" if defects.cap == USUAL_CAP else f", {quote(defects.cap)}"
     if defects.cap_block:
         cap = ", cap"
     if defects.metal_cap:
@@ -315,7 +315,7 @@ def _write_missing(
         call = f"bbs = {function}(topology, bbs, "
         return f"{call}{wrap(slots, len(call) + len(cap))}{cap})"
 
-    lines = []
+    lines: list[str] = []
     if missing.linkers:
         lines.append(remove("pm.remove_linkers", missing.linkers))
     if missing.nodes:

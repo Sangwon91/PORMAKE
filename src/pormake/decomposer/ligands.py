@@ -211,7 +211,7 @@ class Framework:
         return fragments
 
     def holds(
-        self, piece: Piece, cut: Collection[int] = frozenset()
+        self, piece: Piece, cut: Collection[int] = ()
     ) -> tuple[Hold, ...]:
         """Return the bonds of a piece to metal atoms, but for those cut."""
         return tuple(

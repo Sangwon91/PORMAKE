@@ -44,6 +44,12 @@ def test_other_numbers_are_refused(layer, m):
         layer * m
 
 
+@pytest.mark.parametrize("m", [1.5, None])
+def test_what_holds_no_numbers_is_refused(layer, m):
+    with pytest.raises(TypeError, match="not iterable"):
+        layer * m
+
+
 def test_a_net_in_three_dimensions_needs_three_numbers(database):
     with pytest.raises(ValueError, match="cannot be multiplied"):
         database.get_topo("pcu") * (2, 1)

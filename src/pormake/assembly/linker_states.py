@@ -36,7 +36,11 @@ SAME_TWIST = np.radians(8.0)
 
 def angle_between(first: ArrayLike, second: ArrayLike) -> NDArray[np.float64]:
     """Return the absolute difference of angles (radians)."""
-    turns: NDArray[np.float64] = np.asarray(first) - second + np.pi
+    turns = (
+        np.asarray(first, dtype=np.float64)
+        - np.asarray(second, dtype=np.float64)
+        + np.pi
+    )
     return np.abs(turns % (2 * np.pi) - np.pi)
 
 
@@ -116,13 +120,13 @@ class Shape:
         target_along = self.along[image_order][chosen]
         target = self.across[image_order][chosen]
 
+        far = 10.0 * numbers.astype(np.float64)
+
         def point(
             along: NDArray[np.float64], across: NDArray[np.complex128]
         ) -> NDArray[np.float64]:
             # Atoms of different elements are never close.
-            return np.column_stack(
-                [along, across.real, across.imag, 10.0 * numbers]
-            )
+            return np.column_stack([along, across.real, across.imag, far])
 
         if np.abs(across).max(initial=0) < STRAIGHT_LINKER_RADIUS:
             across, target = 0 * across, 0 * target
@@ -138,13 +142,21 @@ class Shape:
             & (np.abs(target_along - along[first]) < SAME_ATOM)
             & (np.abs(np.abs(target) - np.abs(across[first])) < SAME_ATOM)
         )
+
+        def fitted(
+            angle: float,
+        ) -> tuple[NDArray[np.float64], NDArray[np.int64], float]:
+            # How far each atom is from the nearest one of the image, which one
+            # that is, and an angle that suits all of these pairs better.
+            turned = across * np.exp(-1j * angle)
+            distances, nearest = tree.query(point(along, turned))
+            better = np.angle(np.sum(turned * target[nearest].conj()))
+            return distances, nearest, angle + better
+
         found = []
         for partner in np.flatnonzero(partners):
-            angle = np.angle(across[first] / target[partner])
-            for _ in range(2):
-                turned = across * np.exp(-1j * angle)
-                distances, nearest = tree.query(point(along, turned))
-                angle += np.angle(np.sum(turned * target[nearest].conj()))
+            _, _, angle = fitted(np.angle(across[first] / target[partner]))
+            distances, nearest, angle = fitted(angle)
             if (
                 distances.max() < SAME_ATOM
                 and np.sqrt(np.mean(distances**2)) < SAME_SHAPE

@@ -12,6 +12,7 @@ from numpy.typing import NDArray
 
 from ..blocks.building_block import BuildingBlock
 from ..nets.topology import Topology
+from ..platform.ase_values import cell_of
 from ..platform.log import logger
 from .choice import nearly
 from .draft import Draft, connect, groups_of
@@ -54,7 +55,7 @@ def turn_alike(task: Task, draft: Draft) -> Draft:
         bbs[edge.slot] = draft.blocks[edge.slot]
     groups = groups_of(draft.blocks, bbs)
     linkers = Linkers(
-        edges, draft.net.atoms.cell[:], bbs, draft.permutations, groups, fixed
+        edges, cell_of(draft.net.atoms), bbs, draft.permutations, groups, fixed
     )
     arrangement = arrange_linkers(
         typed_net(topology, bbs, given),
@@ -97,7 +98,7 @@ def turn_alike(task: Task, draft: Draft) -> Draft:
 
 def _turn_methyls(draft: Draft, edges: Sequence[EdgeEnds]) -> Draft:
     """Turn methyl groups that overlap with other atoms."""
-    turned = turn_methyls(draft.located_bbs, draft.net.atoms.cell[:])
+    turned = turn_methyls(draft.located_bbs, cell_of(draft.net.atoms))
     if not turned:
         return draft
     located_bbs = list(draft.located_bbs)
@@ -133,7 +134,7 @@ def turn_methyls_together(
         The blocks from before with the same ones, so that every block still
         moves as a whole when it settles.
     """
-    turned = turn_together(draft.located_bbs, draft.net.atoms.cell[:])
+    turned = turn_together(draft.located_bbs, cell_of(draft.net.atoms))
     if not turned:
         return draft, before
     given = before

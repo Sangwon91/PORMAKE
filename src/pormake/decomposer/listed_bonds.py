@@ -20,6 +20,7 @@ from .cif_file import CifStructure
 from .elements import CARBON, HYDROGEN, is_metal
 from .errors import DecompositionError
 from .graph import Bond, Copy, add, subtract
+from .options import Bonds
 from .valence import find_missing_hydrogen
 
 # Largest error (angstrom) of the bond lengths that a file gives.
@@ -30,7 +31,7 @@ def choose_bonds(
     content: CifStructure,
     atoms: ase.Atoms,
     labels: Sequence[str],
-    wanted: str,
+    wanted: Bonds,
     warnings: list[str],
 ) -> tuple[
     NDArray[np.int64], NDArray[np.int64], list[str] | None, list[Contact]
@@ -64,12 +65,17 @@ def choose_bonds(
     """
     found = find_bonds(atoms.numbers, atoms.positions, atoms.cell.array)
     by_distance = found.ends, found.images, None, found.contacts
-    if wanted == "distances":
-        return by_distance
-    listed, problem = _listed_bonds(content, atoms, labels)
+    match wanted:
+        case "distances":
+            return by_distance
+        case "auto" | "file":
+            listed, problem = _listed_bonds(content, atoms, labels)
     if problem:
-        if wanted == "file":
-            raise DecompositionError(f"the file {problem}")
+        match wanted:
+            case "file":
+                raise DecompositionError(f"the file {problem}")
+            case "auto":
+                pass
         if content.bonds:
             warnings.append(
                 f"The file {problem}. So its bonds were not used, but found "
@@ -89,35 +95,33 @@ def choose_bonds(
         > CONTACT_SCALE * covalent_radii[atoms.numbers[list(bond[:2])]].sum()
     ]
     colliding: list[Bond] = []
-    if wanted == "auto" and lacking:
-        colliding = _find_collisions(atoms, listed, lacking)
-        lacking = [bond for bond in lacking if bond not in colliding]
-    for bonds, outcome in (
-        (
-            lacking,
-            ". Its list was used as it is."
-            if wanted == "file"
-            else ". The list seems to have gaps, so they were taken as bonded.",
-        ),
-        (
-            colliding,
-            ", but have all their bonds. They were not taken as bonded.",
-        ),
-    ):
-        if bonds:
-            warnings.append(
-                "The file lists no bond between "
-                f"{_name_pairs(atoms, labels, bonds)}, which are as close as "
-                f"bonded atoms{outcome}"
+    match wanted:
+        case "file":
+            added = []
+            decision = ". Its list was used as it is."
+        case "auto":
+            if lacking:
+                colliding = _find_collisions(atoms, listed, lacking)
+            lacking = [bond for bond in lacking if bond not in colliding]
+            added = lacking
+            decision = (
+                ". The list seems to have gaps, so they were taken as bonded."
             )
+    refusal = ", but have all their bonds. They were not taken as bonded."
+    warnings.extend(
+        "The file lists no bond between "
+        f"{_name_pairs(atoms, labels, bonds)}, which are as close as "
+        f"bonded atoms{outcome}"
+        for bonds, outcome in ((lacking, decision), (colliding, refusal))
+        if bonds
+    )
     if too_long:
         warnings.append(
             f"The file lists a bond between "
             f"{_name_pairs(atoms, labels, too_long)}, which are too far apart "
             "for one. They were taken as bonded."
         )
-    if wanted == "auto":
-        listed |= dict.fromkeys(lacking, "S")
+    listed |= dict.fromkeys(added, "S")
     return (
         np.array([bond[:2] for bond in listed], dtype=int).reshape(-1, 2),
         np.array([bond[2] for bond in listed], dtype=int).reshape(-1, 3),

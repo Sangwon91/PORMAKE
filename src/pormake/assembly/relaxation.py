@@ -52,6 +52,9 @@ MAX_DENSE = 400
 # Up to this many motions are kept as a full matrix. A symmetry leaves some ten.
 MAX_FULL = 200
 
+#: Motions, or how something changes with them, as a full matrix or a sparse one.
+type _Matrix = NDArray[np.float64] | scipy.sparse.csr_matrix
+
 
 class Path(NamedTuple):
     """The way from an arrangement to one of less strain.
@@ -193,10 +196,14 @@ class Relaxable(ABC):
         -------
         Path
         """
-        sparse, motions = motions, self._prepared(motions)
-        if sparse is None:
-            sparse = motions
-        is_full = isinstance(motions, np.ndarray)
+        if motions is None:
+            # Every motion by itself.
+            sparse = prepared = scipy.sparse.identity(
+                self.n_motions, format="csr"
+            )
+        else:
+            sparse, prepared = motions, _prepared(motions)
+        is_full = isinstance(prepared, np.ndarray)
         damping = 1e-2
         self.find_pairs(arrangement)
         rows = self._rows(arrangement)
@@ -205,9 +212,8 @@ class Relaxable(ABC):
             strain = strains[-1]
             # Most motions only move a few blocks. In web browsers this is much
             # faster than a product with a full matrix.
-            reduced = rows.jacobian() @ sparse
-            if is_full:
-                reduced = reduced.toarray()
+            product = rows.jacobian() @ sparse
+            reduced: _Matrix = product.toarray() if is_full else product
             gradient = reduced.T @ rows.vector()
             if np.abs(gradient).max() < 1e-9:
                 return Path(arrangement, strains, True)
@@ -223,7 +229,7 @@ class Relaxable(ABC):
                 # minimum no shorter step is worth trying.
                 if amounts @ (gradient + damping * amounts) < least:
                     return Path(arrangement, strains, True)
-                step = -(motions @ amounts)
+                step = -(prepared @ amounts)
                 size = lengths_of(step.reshape(-1, 3)).max()
                 step *= min(1.0, MAX_MOVE / size)
                 trial = self.moved(arrangement, step)
@@ -247,16 +253,6 @@ class Relaxable(ABC):
             if goal is not None and _is_enough(strains, goal):
                 return Path(arrangement, strains, True)
         return Path(arrangement, strains, False)
-
-    def _prepared(
-        self, motions: scipy.sparse.csr_matrix | None
-    ) -> NDArray[np.float64] | scipy.sparse.csr_matrix:
-        """Return motions as a full matrix if they are few, else as sparse."""
-        if motions is None:
-            return scipy.sparse.identity(self.n_motions, format="csr")
-        if motions.shape[1] <= MAX_FULL:
-            return motions.toarray()
-        return scipy.sparse.csr_matrix(motions)
 
     def softest_motion(
         self, arrangement: Arrangement, motions: scipy.sparse.csr_matrix
@@ -286,7 +282,7 @@ class Relaxable(ABC):
             If a limit was set with :func:`pormake.platform.time_limit.until`.
         """
         self.find_pairs(arrangement)
-        motions = self._prepared(motions)
+        prepared = _prepared(motions)
 
         def slope(motion: NDArray[np.float64]) -> NDArray[np.float64]:
             check_time()
@@ -294,21 +290,29 @@ class Relaxable(ABC):
                 self.moved(arrangement, motion)
             )
             slopes: NDArray[np.float64] = 2 * (
-                motions.T @ (jacobian.T @ residuals)
+                prepared.T @ (jacobian.T @ residuals)
             )
             return slopes
 
-        if scipy.sparse.issparse(motions):
-            steps = (CURVATURE_STEP * motions).T.toarray()
-        else:
-            steps = CURVATURE_STEP * motions.T
+        match prepared:
+            case np.ndarray():
+                steps = CURVATURE_STEP * prepared.T
+            case scipy.sparse.csr_matrix():
+                steps = (CURVATURE_STEP * prepared).T.toarray()
         curvatures = np.array([slope(s) - slope(-s) for s in steps])
         curvatures /= 2 * CURVATURE_STEP
         values, vectors = np.linalg.eigh((curvatures + curvatures.T) / 2)
-        motion = motions @ vectors[:, 0]
+        motion = prepared @ vectors[:, 0]
         farthest = np.linalg.norm(motion.reshape(-1, 3), axis=1).max()
         lowest = float(values[0])
         return motion / farthest, lowest if abs(lowest) > NO_CURVATURE else 0.0
+
+
+def _prepared(motions: scipy.sparse.csr_matrix) -> _Matrix:
+    """Return motions as a full matrix if they are few, else as sparse."""
+    if motions.shape[1] <= MAX_FULL:
+        return motions.toarray()
+    return scipy.sparse.csr_matrix(motions)
 
 
 def _is_enough(strains: list[float], goal: float) -> bool:
@@ -332,27 +336,28 @@ def _is_enough(strains: list[float], goal: float) -> bool:
 
 
 def _normal(
-    jacobian: NDArray[np.float64] | scipy.sparse.csr_matrix,
-) -> NDArray[np.float64] | scipy.sparse.csr_matrix:
+    jacobian: _Matrix,
+) -> NDArray[np.float64] | scipy.sparse.csc_matrix:
     """Return the product of a Jacobian with itself, of full ones the upper half.
 
     NumPy has no fast BLAS in web browsers, but SciPy has.
     """
-    if scipy.sparse.issparse(jacobian):
-        return jacobian.T @ jacobian
-    product: NDArray[np.float64] = scipy.linalg.blas.dsyrk(1.0, jacobian.T)
-    return product
+    match jacobian:
+        case np.ndarray():
+            return scipy.linalg.blas.dsyrk(1.0, jacobian.T)
+        case scipy.sparse.csr_matrix():
+            return jacobian.T @ jacobian
 
 
 def _damped_solver(
-    normal: NDArray[np.float64] | scipy.sparse.csr_matrix,
+    normal: NDArray[np.float64] | scipy.sparse.csc_matrix,
     gradient: NDArray[np.float64],
 ) -> Callable[[float], NDArray[np.float64]]:
     """Return a function that solves the damped normal equations.
 
     Parameters
     ----------
-    normal : scipy.sparse matrix of shape (m, m)
+    normal : numpy.ndarray or scipy.sparse.csc_matrix of shape (m, m)
         Product of the Jacobian with itself. Of a full matrix, only the upper
         half is used.
     gradient : numpy.ndarray of shape (m,)
@@ -364,25 +369,35 @@ def _damped_solver(
         Maps the damping to the solution.
     """
     size = len(gradient)
-    if size <= MAX_DENSE:
-        dense = normal if isinstance(normal, np.ndarray) else normal.toarray()
+    match normal:
+        case np.ndarray():
+            return _dense_solver(normal, gradient)
+        case scipy.sparse.csc_matrix():
+            if size <= MAX_DENSE:
+                return _dense_solver(normal.toarray(), gradient)
+            ones = scipy.sparse.identity(size, format="csc")
+            return lambda damping: scipy.sparse.linalg.splu(
+                (normal + damping * ones).tocsc(),
+                permc_spec="MMD_AT_PLUS_A",
+                diag_pivot_thresh=0.0,
+                options={"SymmetricMode": True},
+            ).solve(gradient)
 
-        def solve(damping: float) -> NDArray[np.float64]:
-            damped = dense.copy()
-            damped.flat[:: size + 1] += damping
-            # The checks of scipy.linalg.solve take longer than the solution.
-            solution: NDArray[np.float64]
-            _, solution, failed = scipy.linalg.lapack.dposv(damped, gradient)
-            if failed:
-                full = np.triu(damped) + np.triu(damped, 1).T
-                solution = scipy.linalg.lstsq(full, gradient)[0]
-            return solution
 
-        return solve
-    ones = scipy.sparse.identity(size, format="csc")
-    return lambda damping: scipy.sparse.linalg.splu(
-        (normal + damping * ones).tocsc(),
-        permc_spec="MMD_AT_PLUS_A",
-        diag_pivot_thresh=0.0,
-        options={"SymmetricMode": True},
-    ).solve(gradient)
+def _dense_solver(
+    normal: NDArray[np.float64], gradient: NDArray[np.float64]
+) -> Callable[[float], NDArray[np.float64]]:
+    """Return the function of :func:`_damped_solver` for a full matrix."""
+
+    def solve(damping: float) -> NDArray[np.float64]:
+        damped = normal.copy()
+        damped.flat[:: len(gradient) + 1] += damping
+        # The checks of scipy.linalg.solve take longer than the solution.
+        solution: NDArray[np.float64]
+        _, solution, failed = scipy.linalg.lapack.dposv(damped, gradient)
+        if failed:
+            full = np.triu(damped) + np.triu(damped, 1).T
+            solution = scipy.linalg.lstsq(full, gradient)[0]
+        return solution
+
+    return solve

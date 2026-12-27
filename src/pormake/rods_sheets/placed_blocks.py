@@ -14,8 +14,8 @@ from numpy.typing import NDArray
 
 from ..assembly.capping import suit_caps
 from ..blocks.building_block import BuildingBlock
-from ..blocks.periodic_block import PeriodicBlock
-from .block_net import Block, PeriodicBuildError
+from ..blocks.periodic_block import Block, PeriodicBlock
+from .block_net import PeriodicBuildError
 from .layouts import Solution
 from .parallel_task import Edge, ParallelTask
 from .periodic_joints import Link
@@ -105,16 +105,21 @@ def locate(
         for slot, shift in zip(slots, shifts, strict=True):
             place = solution.matrices[i], solution.positions[i] + shift
             nodes[slot] = task.blocks[i].transformed(*place)
-            if isinstance(block := stand_ins.get(slot), PeriodicBlock):
-                repeats = np.rint(
-                    np.linalg.norm(task.lattice, axis=1)
-                    / np.linalg.norm(block.lattice, axis=1)
-                )
-                block = block.fitted(repeats.astype(int).tolist(), task.lattice)
-                block.replaces = task.blocks[i]
-                block = suit_caps(block, _find_direct(task, solution, i))
-                block = block.transformed(*place)
-                block.replaces, nodes[slot] = nodes[slot], block
+            match stand_ins.get(slot):
+                case PeriodicBlock() as block:
+                    repeats = np.rint(
+                        np.linalg.norm(task.lattice, axis=1)
+                        / np.linalg.norm(block.lattice, axis=1)
+                    )
+                    block = block.fitted(
+                        repeats.astype(int).tolist(), task.lattice
+                    )
+                    block.replaces = task.blocks[i]
+                    block = suit_caps(block, _find_direct(task, solution, i))
+                    block = block.transformed(*place)
+                    block.replaces, nodes[slot] = nodes[slot], block
+                case BuildingBlock() | None:
+                    pass
 
     linkers: dict[int, tuple[BuildingBlock, ...]] = {}
     for edge in task.edges:
@@ -128,17 +133,17 @@ def locate(
                 placed.atoms.set_positions(
                     bb.atoms.positions @ matrix + shift + step
                 )
-                stand_in = stand_ins.get(slot)
-                if not isinstance(stand_in, BuildingBlock):
-                    copies.append(placed)
-                    continue
-                suited = _suited(task, stand_in, edge, link, nodes)
-                left = suited.copy()
-                left.atoms.set_positions(
-                    suited.atoms.positions @ matrix + shift + step
-                )
-                left.replaces = placed
-                copies.append(left)
+                match stand_ins.get(slot):
+                    case PeriodicBlock() | None:
+                        copies.append(placed)
+                    case BuildingBlock() as stand_in:
+                        suited = _suited(task, stand_in, edge, link, nodes)
+                        left = suited.copy()
+                        left.atoms.set_positions(
+                            suited.atoms.positions @ matrix + shift + step
+                        )
+                        left.replaces = placed
+                        copies.append(left)
             linkers[slot] = tuple(copies)
     return Located(nodes, linkers)
 
@@ -207,8 +212,7 @@ def layers_of(
     apart = places - block.atoms.positions[atoms]
     steps = np.rint(apart @ np.linalg.pinv(task.lattice)).astype(int)
     layers = np.transpose(steps % np.array(task.counts))
-    numbers: NDArray[np.int64] = np.ravel_multi_index(layers, task.counts)
-    return numbers
+    return np.asarray(np.ravel_multi_index(layers, task.counts))
 
 
 def find_ends(

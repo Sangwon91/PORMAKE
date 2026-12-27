@@ -30,17 +30,17 @@ Vectors are rows, so a rotation is applied as ``vector @ rotation``.
 
 from collections.abc import Iterator, Sequence
 from dataclasses import dataclass
-from typing import NamedTuple
+from typing import NamedTuple, override
 
 import numpy as np
 from numpy.typing import ArrayLike, NDArray
 
 from ..blocks.building_block import BuildingBlock
-from ..blocks.periodic_block import PeriodicBlock
+from ..blocks.periodic_block import Block, PeriodicBlock
 from .atom_pairs import AtomPairs
 from .block_periods import bond_steps, finite_around
 from .contacts import pairs_within_two_bonds
-from .edge_ends import Block, BlockPoint
+from .edge_ends import BlockPoint
 from .moving_vectors import (
     UNIT,
     Arrangement,
@@ -55,6 +55,7 @@ from .moving_vectors import (
     add_twist,
     fixed_vectors,
     lengths_of,
+    moved_block,
     rotation_matrices,
     spinning,
 )
@@ -639,7 +640,7 @@ class RigidBlocks(Relaxable):
                         (a[0], first.vectors[a[1]][i]),
                         (b[0], second.vectors[b[1]][k]),
                         (a[0] if axis is None else axis, span),
-                        sum(VDW_RADII[z] for z in numbers),
+                        float(sum(VDW_RADII[z] for z in numbers)),
                     )
                 )
         return pairs
@@ -668,6 +669,7 @@ class RigidBlocks(Relaxable):
             ],
         )
 
+    @override
     def _rows(self, arrangement: Arrangement) -> Residuals:
         """Collect the residuals of all interactions."""
         rows = Residuals(self.n_motions)
@@ -876,6 +878,7 @@ class RigidBlocks(Relaxable):
         """Return the positions of all atoms without connection points."""
         return self._pairs.positions(arrangement)
 
+    @override
     def find_pairs(self, arrangement: Arrangement) -> bool:
         """List the atoms that touch or nearly do.
 
@@ -886,6 +889,7 @@ class RigidBlocks(Relaxable):
         """
         return self._pairs.find(arrangement, self.clearance)
 
+    @override
     def _is_outdated(self, arrangement: Arrangement) -> bool:
         """Return whether atoms may touch that are not in the list of pairs."""
         return self._pairs.is_outdated(arrangement, self.clearance)
@@ -906,6 +910,7 @@ class RigidBlocks(Relaxable):
 
     # --- Moving -------------------------------------------------------------
 
+    @override
     def moved(
         self, arrangement: Arrangement, step: NDArray[np.float64]
     ) -> Arrangement:
@@ -950,24 +955,16 @@ class RigidBlocks(Relaxable):
 
     def placed_blocks(self, arrangement: Arrangement) -> list[Block]:
         """Return copies of the blocks where an arrangement puts them."""
-        placed: list[Block] = []
-        for block, start, center, rotation in zip(
-            self.blocks,
-            self.placed.centers,
-            arrangement.centers,
-            arrangement.rotations,
-            strict=True,
-        ):
-            if isinstance(block, PeriodicBlock):
-                shift = center - start @ rotation
-                placed.append(block.transformed(rotation, shift))
-                continue
-            copy = block.copy()
-            copy.atoms.set_positions(
-                (block.atoms.positions - start) @ rotation + center
+        return [
+            moved_block(*each)
+            for each in zip(
+                self.blocks,
+                self.placed.centers,
+                arrangement.centers,
+                arrangement.rotations,
+                strict=True,
             )
-            placed.append(copy)
-        return placed
+        ]
 
 
 def _step(linker: Block, directions: NDArray[np.float64]) -> float:

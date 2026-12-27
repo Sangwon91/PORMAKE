@@ -10,12 +10,14 @@ import io
 import tempfile
 from collections.abc import Callable, Iterator
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Literal, get_args
 
+import ase
 import numpy as np
+from numpy.typing import NDArray
 
 from ..blocks.building_block import BuildingBlock
-from ..blocks.periodic_block import PeriodicBlock
+from ..blocks.periodic_block import Block, PeriodicBlock
 from ..blocks.periodic_index import (
     PeriodicBlockEntry,
     find_periodic_blocks,
@@ -31,9 +33,9 @@ from ..blocks.single_atoms import (
 )
 from ..database import Database
 from ..nets.topology import Topology
+from ..platform.ase_values import symbols_of
 from . import nets
 from .blocks import (
-    Block,
     describe_bonding,
     is_file,
     iter_fits,
@@ -53,6 +55,9 @@ from .nets import Net, OpenNet
 if TYPE_CHECKING:
     from .processes import Runner
 
+#: The formats in which a net can be written.
+type NetFormat = Literal["cif", "cgd"]
+NET_FORMATS: tuple[NetFormat, ...] = get_args(NetFormat.__value__)
 MAX_UPLOAD_BYTES = 256 * 1024
 MAX_UPLOAD_ATOMS = 1000
 MAX_UPLOAD_CONNECTION_POINTS = 24
@@ -139,22 +144,14 @@ class Catalog:
         *arguments: *Arguments,
     ) -> OpenNet:
         """Open a net in a process with limits."""
-        outcome = self._run(task, *arguments, self._max_slots)
-        if isinstance(outcome, SelectionError):
-            raise outcome
-        return outcome
-
-    def _run[*Arguments, Result](
-        self, task: Callable[[*Arguments], Result], *arguments: *Arguments
-    ) -> Result:
-        """Run a task about a net and explain why it did not end."""
-        outcome = self._runner.run(task, *arguments)
-        if isinstance(outcome, Failure):
-            raise SelectionError(
-                f"Reading this net {outcome.what}. Use a smaller net or "
-                f"fewer cells.{outcome.advice}"
-            )
-        return outcome
+        outcome = self._runner.run(task, *arguments, self._max_slots)
+        match outcome:
+            case OpenNet():
+                return outcome
+            case SelectionError():
+                raise outcome
+            case Failure():
+                raise _explain_failure(outcome)
 
     def find_nets(
         self, coordination_numbers: list[int], periodicity: int | None
@@ -197,11 +194,16 @@ class Catalog:
     def describe_subgroups(self, net: Net, text: str | None) -> list[Facts]:
         """List the next steps down in symmetry of a net."""
         topology = self.open_net(net, text).topology
-        return self._run(nets.describe_subgroups, topology)
+        outcome = self._runner.run(nets.describe_subgroups, topology)
+        match outcome:
+            case list():
+                return outcome
+            case Failure():
+                raise _explain_failure(outcome)
 
     @staticmethod
     def _no_fits(
-        net: Net, text: str | None, node_type: int
+        _net: Net, _text: str | None, _node_type: int
     ) -> dict[str, float]:
         """Start the store of the RMSDs known for a node type."""
         return {}
@@ -227,13 +229,14 @@ class Catalog:
             except SelectionError as error:
                 problems.append(str(error))
                 continue
-            if isinstance(block, PeriodicBlock):
-                problems.append(
-                    f"{name}.xyz is a rod or sheet, which a directory of "
-                    "building blocks cannot hold. Add the file on the page."
-                )
-                continue
-            blocks[name] = block
+            match block:
+                case BuildingBlock():
+                    blocks[name] = block
+                case PeriodicBlock():
+                    problems.append(
+                        f"{name}.xyz is a rod or sheet, which a directory of "
+                        "building blocks cannot hold. Add the file on the page."
+                    )
         return blocks, problems
 
     @property
@@ -496,18 +499,19 @@ def describe_block(block: Block) -> Facts:
     charges = block.atoms.get_initial_charges()
     if charges.any():
         description["charge"] = round(float(charges.sum()), 4)
-    if isinstance(block, PeriodicBlock):
-        lengths = np.linalg.norm(block.lattice, axis=1)
-        description |= {
-            "kind": kind_of(block),
-            "periods": lengths.round(4).tolist(),
-        }
-        return description
-    if n_open := len(block.open_ends):
-        description["open_ends"] = n_open
-    if block.is_edge:
-        # Distance between the two connection points.
-        description["length"] = float(block.lengths.sum())
+    match block:
+        case PeriodicBlock():
+            lengths = np.linalg.norm(block.lattice, axis=1)
+            description |= {
+                "kind": kind_of(block),
+                "periods": lengths.round(4).tolist(),
+            }
+        case BuildingBlock():
+            if n_open := len(block.open_ends):
+                description["open_ends"] = n_open
+            if block.is_edge:
+                # Distance between the two connection points.
+                description["length"] = float(block.lengths.sum())
     return description
 
 
@@ -517,39 +521,44 @@ def block_structure(block: Block) -> Facts:
     A rod or sheet is repeated a few times. ``open_bonds`` holds both ends of
     the bonds with which it goes on.
     """
-    structure: Facts = {"repeats": 1, "open_bonds": []}
-    bonds = np.asarray(block.bonds, dtype=int).reshape(-1, 2)
-    if isinstance(block, PeriodicBlock):
-        repeats = 3
-        if block.n_atoms * repeats**block.periodicity > _MAX_SHOWN_ATOMS:
-            repeats = 1
-        block = block.fitted(
-            [repeats] * block.periodicity, block.lattice * repeats
-        )
-        bonds = block.bonds
-        starts, ends = np.moveaxis(block.atoms.positions[bonds], 1, 0)
-        leaves = (
-            np.linalg.norm(starts + block.bond_vectors - ends, axis=1) > 1e-3
-        )
-        vectors = block.bond_vectors[leaves]
-        structure = {
-            "repeats": repeats,
-            "open_bonds": np.concatenate(
-                [
-                    np.stack([starts[leaves], starts[leaves] + vectors], 1),
-                    np.stack([ends[leaves], ends[leaves] - vectors], 1),
-                ]
-            )
-            .round(4)
-            .tolist(),
-        }
-        bonds = bonds[~leaves]
-    return structure | {
+    match block:
+        case BuildingBlock():
+            bonds = np.asarray(block.bonds, dtype=int).reshape(-1, 2)
+            whole: Facts = {"repeats": 1, "open_bonds": []}
+            return whole | _list_atoms(block.atoms, bonds)
+        case PeriodicBlock():
+            return _repeated_structure(block)
+
+
+def _repeated_structure(block: PeriodicBlock) -> Facts:
+    """Return a few periods of a rod or sheet for the 3D view."""
+    repeats = 3
+    if block.n_atoms * repeats**block.periodicity > _MAX_SHOWN_ATOMS:
+        repeats = 1
+    shown = block.fitted([repeats] * block.periodicity, block.lattice * repeats)
+    starts, ends = np.moveaxis(shown.atoms.positions[shown.bonds], 1, 0)
+    leaves = np.linalg.norm(starts + shown.bond_vectors - ends, axis=1) > 1e-3
+    vectors = shown.bond_vectors[leaves]
+    open_bonds = np.concatenate(
+        [
+            np.stack([starts[leaves], starts[leaves] + vectors], 1),
+            np.stack([ends[leaves], ends[leaves] - vectors], 1),
+        ]
+    )
+    return {
+        "repeats": repeats,
+        "open_bonds": open_bonds.round(4).tolist(),
+    } | _list_atoms(shown.atoms, shown.bonds[~leaves])
+
+
+def _list_atoms(atoms: ase.Atoms, bonds: NDArray[np.int64]) -> Facts:
+    """Return symbols, positions and bonds as the 3D view reads them."""
+    return {
         "atoms": [
             [symbol, *position]
             for symbol, position in zip(
-                block.atoms.get_chemical_symbols(),
-                block.atoms.positions.round(4).tolist(),
+                symbols_of(atoms),
+                atoms.positions.round(4).tolist(),
                 strict=True,
             )
         ],
@@ -562,8 +571,12 @@ def block_files(block: Block) -> dict[str, str]:
     with tempfile.TemporaryDirectory(prefix="pormake-") as directory:
         path = Path(directory) / "block"
         block.write(path.with_suffix(".xyz"))
-        if isinstance(block, BuildingBlock):
-            block.write_cif(path.with_suffix(".cif"))
+        match block:
+            case BuildingBlock():
+                block.write_cif(path.with_suffix(".cif"))
+            case PeriodicBlock():
+                # A CIF file would need a cell in all directions.
+                pass
         return {
             file.suffix.removeprefix("."): file.read_text(encoding="utf-8")
             for file in Path(directory).iterdir()
@@ -589,6 +602,14 @@ def net_cgd(topology: Topology) -> str:
         path = Path(directory) / "net.cgd"
         topology.write_cgd(path)
         return path.read_text(encoding="utf-8")
+
+
+def _explain_failure(failure: Failure) -> SelectionError:
+    """Say why a task about a net did not end."""
+    return SelectionError(
+        f"Reading this net {failure.what}. Use a smaller net or fewer cells."
+        + failure.advice
+    )
 
 
 def _count_atoms(text: str) -> int:

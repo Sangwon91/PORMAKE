@@ -563,6 +563,13 @@ def test_malformed_selections_are_refused(client, body):
     assert answer.json["error"]
 
 
+@pytest.mark.parametrize("word", ["xyz", "CIF", "", None, ["cif"]])
+def test_a_net_is_written_in_known_formats_only(client, word):
+    body = {"topology": "tbo", "format": word}
+    answer = client.post("/api/topologies/file", body)
+    assert_refused(answer, 400, "format must be cif or cgd.")
+
+
 def test_body_that_does_not_arrive_is_no_error_of_ours(client, caplog):
     """A visitor who loses the connection leaves no traceback."""
 

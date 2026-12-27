@@ -241,10 +241,8 @@ class Effort:
 def _padded(vectors: ArrayLike) -> list[Cell]:
     """Return integer vectors with three components as tuples."""
     rows = np.asarray(vectors, dtype=int)
-    missing = 3 - rows.shape[1]
-    return [
-        (a, b, c) for a, b, c in np.pad(rows, ((0, 0), (0, missing))).tolist()
-    ]
+    missing = np.zeros((len(rows), 3 - rows.shape[1]), dtype=int)
+    return [(a, b, c) for a, b, c in np.hstack([rows, missing]).tolist()]
 
 
 def composition_difference(
@@ -425,7 +423,8 @@ def _pair(
     if len(rebuilt.numbers) != n:
         return None
     cell, moved = crystal.cell, rebuilt.positions @ matrix + shift
-    for attempt in range(4):
+    attempts = 0
+    while True:
         if known is not None:
             lattice = _short_basis(crystal.lattice)
             partners, offsets = _match_groups(
@@ -437,7 +436,8 @@ def _pair(
                 return None
             partners, offsets = found
         drift = offsets.mean(axis=0)
-        if np.linalg.norm(drift) < 1e-3 or attempt == 3:
+        attempts += 1
+        if np.linalg.norm(drift) < 1e-3 or attempts == 4:
             break
         moved = moved - drift
     offsets -= drift

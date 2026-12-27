@@ -14,12 +14,24 @@ their net, and accounts for every other atom in the file::
 from .decomposition import Decomposition, decompose
 from .errors import DecompositionError
 from .library import Library
+from .options import (
+    Ambiguous,
+    Convention,
+    Hydrogen,
+    Solvent,
+    StartingNet,
+)
 from .redesign import Design
 
 __all__ = [
+    "Ambiguous",
+    "Convention",
     "Decomposition",
     "DecompositionError",
     "Design",
+    "Hydrogen",
     "Library",
+    "Solvent",
+    "StartingNet",
     "decompose",
 ]

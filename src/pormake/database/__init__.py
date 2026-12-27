@@ -14,6 +14,7 @@ import warnings
 from collections.abc import Iterable
 from numbers import Integral
 from pathlib import Path
+from typing import override
 
 from ..blocks import single_atoms
 from ..blocks.building_block import BuildingBlock
@@ -44,6 +45,7 @@ _CREATING_CLIENT = threading.Lock()
 class BuildingBlockNotFoundError(KeyError):
     """No building block has the requested name."""
 
+    @override
     def __str__(self) -> str:
         """Return the message; ``KeyError`` would return its ``repr``."""
         return str(self.args[0])
@@ -165,8 +167,8 @@ class Database:
             self._rcsr_client = RcsrClient(files=rcsr_files)
 
     @property
-    def _rcsr(self) -> RcsrClient:
-        """RcsrClient: Created on first use, as most sessions need none."""
+    def rcsr(self) -> RcsrClient:
+        """RcsrClient: The nets of RCSR, read when somebody asks for one."""
         with _CREATING_CLIENT:
             if self._rcsr_client is None:
                 self._rcsr_client = RcsrClient()
@@ -221,11 +223,11 @@ class Database:
         Downloads the RCSR data that is not cached yet, or lists the nets of
         ``rcsr_files``.
         """
-        return self._rcsr.names()
+        return self.rcsr.names()
 
     def find_topologies(
         self,
-        coordination_numbers: int | Iterable[int],
+        coordination_numbers: int | Integral | Iterable[int],
         *,
         periodicity: int | None = None,
     ) -> list[NetSummary]:
@@ -272,12 +274,15 @@ class Database:
         >>> [net.name for net in found[:5]]
         ['bor', 'ctn', 'pto', 'tbo', 'dmd']
         """
-        if isinstance(coordination_numbers, Integral | int):
-            coordination_numbers = [int(coordination_numbers)]
+        match coordination_numbers:
+            case int() | Integral():
+                coordination_numbers = [int(coordination_numbers)]
+            case Iterable():
+                pass
         nets: dict[str, NetDescription] = {}
         if self.download:
             try:
-                nets, errors = self._rcsr.descriptions(periodicity)
+                nets, errors = self.rcsr.descriptions(periodicity)
             except RcsrError as failure:
                 errors = [failure]
             for error in errors:
@@ -298,7 +303,7 @@ class Database:
             If offline, the data cannot be downloaded, or it was given as
             ``rcsr_files``.
         """
-        self._rcsr.update()
+        self.rcsr.update()
 
     def serialize(self) -> None:
         """Do nothing; kept so that old scripts keep running.
@@ -357,7 +362,7 @@ class Database:
             try:
                 return self._get_rcsr_topology(name, copies)
             except TopologyNotFoundError:
-                known += self._rcsr.names()
+                known += self.rcsr.names()
                 place += self._rcsr_place()
             except RcsrError as error:
                 # Without the RCSR names, a typo is the likelier cause.
@@ -371,14 +376,14 @@ class Database:
 
     def _rcsr_place(self) -> str:
         """Say in which data of RCSR a name was sought."""
-        if self._rcsr.given is None:
+        if self.rcsr.given is None:
             return " or in RCSR"
-        files = ", ".join(self._rcsr.given) or "none"
+        files = ", ".join(self.rcsr.given) or "none"
         return f" or in the given files of RCSR ({files})"
 
     def _get_rcsr_topology(self, name: str, copies: int | None) -> Topology:
         """Build the RCSR net called ``name``."""
-        net = self._rcsr.get(name)
+        net = self.rcsr.get(name)
         try:
             return Topology.from_net(net, copies=copies)
         except Exception as error:

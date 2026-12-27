@@ -21,10 +21,10 @@ from collections.abc import Sequence
 from ..assembly.capping import find_stand_ins
 from ..assembly.contacts import CLASH_FRACTION
 from ..assembly.framework import Framework
-from ..blocks.periodic_block import PeriodicBlock
+from ..blocks.periodic_block import Block, PeriodicBlock
 from ..nets.topology import Topology
 from .along_rods import AlongBlocks
-from .block_net import Block, PeriodicBuildError
+from .block_net import PeriodicBuildError
 from .given_time import time_limit
 from .on_strands import OnStrands
 from .small_net import SmallNet
@@ -95,21 +95,19 @@ def build_on_net(
     """
     bbs, stand_ins = find_stand_ins(bbs)
     check = time_limit(seconds)
-    error: PeriodicBuildError | None = None
+    errors: list[PeriodicBuildError] = []
     whole = SmallNet.of(topology, bbs, smallest=False)
     small = SmallNet.of(topology, bbs, smallest=True)
-    for net in (small, whole) if small.n_cells > whole.n_cells else (small,):
+    nets = (small, whole) if small.n_cells > whole.n_cells else (small,)
+    for net in nets:
         kind = OnStrands if topology.periodicity == 3 else AlongBlocks
         try:
             found = kind(net, bbs, mirror, check).arrangements()
         except PeriodicBuildError as reason:
             check()
-            error = error or reason
+            errors.append(reason)
             continue
-        if found[0].solution.min_contact >= CLASH_FRACTION or net is whole:
-            break
-        # Atoms overlap in the smallest cell, and may find room in a larger one.
-    else:
-        if error is not None:
-            raise error
-    return [each.framework(topology, stand_ins, wrap) for each in found]
+        # If atoms overlap in the smallest cell, they may find room in a larger one.
+        if found[0].solution.min_contact >= CLASH_FRACTION or net is nets[-1]:
+            return [each.framework(topology, stand_ins, wrap) for each in found]
+    raise errors[0]

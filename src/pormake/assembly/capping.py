@@ -26,8 +26,7 @@ single linkers, but a rod goes through all layers and is taken out of each.
 from collections import Counter
 from collections.abc import Collection, Iterable, Mapping, Sequence
 from collections.abc import Set as AbstractSet
-from numbers import Integral
-from typing import cast
+from typing import Literal, cast
 
 import ase
 import numpy as np
@@ -37,12 +36,13 @@ from scipy.sparse.csgraph import connected_components
 
 from ..blocks.building_block import BuildingBlock, Caps, number_caps
 from ..blocks.metals import is_metal, needs_donor
-from ..blocks.periodic_block import PeriodicBlock
+from ..blocks.periodic_block import Block, PeriodicBlock
 from ..nets.repeats import find_all_layers
 from ..nets.topology import Topology
+from ..platform.ase_values import symbols_of
 from ..platform.log import logger
 from .cap_places import place_caps, usual_radius
-from .edge_ends import Block, filled
+from .edge_ends import filled, read_slots
 
 # Atoms closer than this many times the sum of their covalent radii are bonded.
 BOND_SCALE = 1.2
@@ -142,9 +142,11 @@ def cap_ends[Kind: Block](
     )
     points = linker.connection_points
     original: Block = linker.replaces or linker
-    whole = (
-        _cut_out(original) if isinstance(original, PeriodicBlock) else original
-    )
+    match original:
+        case PeriodicBlock():
+            whole = _cut_out(original)
+        case BuildingBlock():
+            whole = original
 
     atoms = ase.Atoms(cell=original.atoms.cell, pbc=original.atoms.pbc)
     bonds, bond_types = [], []
@@ -170,14 +172,20 @@ def cap_ends[Kind: Block](
     if len(ends):
         what = f"{original.name} replaced by {_name(caps)}"
     block: Block
-    if isinstance(original, PeriodicBlock):
-        block = PeriodicBlock.from_atoms(
-            what, atoms, bonds, bond_types, may_be_open=True, as_it_lies=True
-        )
-        block.replaces = original.copy()
-    else:
-        block = BuildingBlock.from_atoms(atoms, what, bonds, bond_types)
-        block.replaces = original.copy()
+    match original:
+        case PeriodicBlock():
+            block = PeriodicBlock.from_atoms(
+                what,
+                atoms,
+                bonds,
+                bond_types,
+                may_be_open=True,
+                as_it_lies=True,
+            )
+            block.replaces = original.copy()
+        case BuildingBlock():
+            block = BuildingBlock.from_atoms(atoms, what, bonds, bond_types)
+            block.replaces = original.copy()
     block.caps = caps
     # A block only ever replaces another one of its kind.
     return cast(Kind, block)
@@ -403,11 +411,16 @@ def remove_nodes[Kind: Block](
     for slot in chosen:
         for edge in {n.index for n in topology.neighbor_list[slot]}:
             linker = result[edge]
-            if isinstance(linker, PeriodicBlock):
-                # It is the same rod that goes on there.
-                result[edge] = vacancy(linker)
-            elif linker is not None:
-                _cap_towards_neighbors(topology, result, edge, cap, metal_cap)
+            match linker:
+                case PeriodicBlock():
+                    # It is the same rod that goes on there.
+                    result[edge] = vacancy(linker)
+                case BuildingBlock():
+                    _cap_towards_neighbors(
+                        topology, result, edge, cap, metal_cap
+                    )
+                case None:
+                    pass
     _warn_of_hydrides(topology, bbs, result)
     return result
 
@@ -483,7 +496,8 @@ def is_at_metal(symbol: str, block: Block, end: int) -> bool:
 def _end_atoms(block: Block, ends: Sequence[int] | None = None) -> set[str]:
     """Return the elements of the atoms at some or all connection points."""
     anchors = block.anchors if ends is None else block.anchors[ends]
-    return {block.atoms.symbols[i] for i in anchors if i >= 0}
+    symbols = symbols_of(block.atoms)
+    return {symbols[i] for i in anchors if i >= 0}
 
 
 def _is_metal_end(symbol: str, before: AbstractSet[str]) -> bool:
@@ -540,8 +554,8 @@ def whole_rods(
 def _check_slots(
     topology: Topology,
     bbs: Sequence[Block | None],
-    slots: int | Iterable[int],
-    kind: str,
+    given: int | Iterable[int],
+    kind: Literal["node", "edge"],
 ) -> list[int]:
     """Return slot numbers without repetition, all of the given kind."""
     if len(bbs) != topology.n_slots:
@@ -549,9 +563,7 @@ def _check_slots(
             f"{len(bbs)} building blocks were given for the "
             f"{topology.n_slots} slots of {topology.name}"
         )
-    slots = list(slots) if isinstance(slots, Iterable) else [slots]
-    if not all(isinstance(slot, Integral) for slot in slots):
-        raise ValueError(f"Slots must be whole numbers, not {slots}")
+    slots = read_slots(given)
     nodes = set(topology.node_indices.tolist())
     if missing := [i for i in nodes if bbs[i] is None]:
         raise ValueError(f"No building block for node slot {missing[0]}")
@@ -568,7 +580,7 @@ def _check_slots(
                 else "an edge, not a node"
             )
             raise ValueError(f"Slot {slot} of {topology.name} is {found}")
-    return sorted(set(map(int, slots)))
+    return sorted(set(slots))
 
 
 def find_refusal(
@@ -717,20 +729,23 @@ def _cut_out(block: PeriodicBlock) -> BuildingBlock:
 
 def as_block(cap: str | BuildingBlock) -> BuildingBlock:
     """Return a cap as a building block with one connection point."""
-    if isinstance(cap, BuildingBlock):
-        if cap.n_connection_points != 1:
-            raise ValueError(
-                f"{cap.name} has {cap.n_connection_points} connection points, "
-                "but a cap needs exactly 1"
-            )
-        return cap
+    match cap:
+        case BuildingBlock():
+            if cap.n_connection_points != 1:
+                raise ValueError(
+                    f"{cap.name} has {cap.n_connection_points} connection "
+                    "points, but a cap needs exactly 1"
+                )
+            return cap
+        case str():
+            pass
     if not atomic_numbers.get(cap):
         raise ValueError(
             f"{cap!r} is no chemical element. Give a building block with one "
             "connection point for a cap of several atoms"
         )
     atoms = ase.Atoms([cap, "X"], [[usual_radius(cap), 0, 0], [0, 0, 0]])
-    return BuildingBlock.from_atoms(atoms, cap, [(0, 1)])
+    return BuildingBlock.from_atoms(atoms, cap, np.array([[0, 1]]))
 
 
 def _name(caps: Caps) -> str:

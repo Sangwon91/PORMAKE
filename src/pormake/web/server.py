@@ -8,9 +8,9 @@ import socketserver
 import sys
 import threading
 import webbrowser
-from collections.abc import Iterator
+from collections.abc import Generator
 from types import FrameType, TracebackType
-from typing import TypedDict, Unpack
+from typing import TypedDict, Unpack, override
 from wsgiref.headers import Headers
 from wsgiref.simple_server import (
     ServerHandler,
@@ -70,9 +70,10 @@ class _Server(socketserver.ThreadingMixIn, WSGIServer):
             host, port, type=socket.SOCK_STREAM
         )[0]
         # The standard library also types the addresses of Python without IPv6.
-        super().__init__(address, _RequestHandler)  # type: ignore[arg-type]
+        super().__init__(address, _RequestHandler)  # pyright: ignore[reportArgumentType]
         self.set_app(app)
 
+    @override
     def server_bind(self) -> None:
         """Bind without looking up the name of this computer.
 
@@ -84,11 +85,13 @@ class _Server(socketserver.ThreadingMixIn, WSGIServer):
         self.server_name = str(name)
         self.setup_environ()
 
+    @override
     def server_close(self) -> None:
         """Stop listening and remove what the page keeps on the disk."""
         super().server_close()
         self.page.close()
 
+    @override
     def process_request(
         self, request: _Request, client_address: object
     ) -> None:
@@ -98,6 +101,7 @@ class _Server(socketserver.ThreadingMixIn, WSGIServer):
         else:
             self.shutdown_request(request)
 
+    @override
     def process_request_thread(
         self, request: _Request, client_address: object
     ) -> None:
@@ -107,6 +111,7 @@ class _Server(socketserver.ThreadingMixIn, WSGIServer):
         finally:
             self._places.release()
 
+    @override
     def handle_error(self, request: _Request, client_address: object) -> None:
         """Print a traceback, except for lost connections."""
         if not isinstance(sys.exception(), _LOST_CONNECTION):
@@ -117,11 +122,23 @@ class _QuietHandler(ServerHandler):
     """Run the application for one request."""
 
     http_version = "1.1"
-    headers: Headers
-    request_handler: WSGIRequestHandler
+    # The base class sets them when the answer begins.
+    headers: Headers  # pyright: ignore[reportUninitializedInstanceVariable]
     # Whether the whole answer was sent, and in a way that shows where it ends.
     is_complete = False
 
+    def __init__(self, request: WSGIRequestHandler) -> None:
+        # The types of the standard library do not fit each other here, but its own
+        # handler makes the same call.
+        super().__init__(
+            request.rfile,
+            request.wfile,  # pyright: ignore[reportArgumentType]
+            request.get_stderr(),
+            request.get_environ(),
+        )
+        self.request_handler = request
+
+    @override
     def cleanup_headers(self) -> None:
         """Say whether the connection stays open.
 
@@ -134,11 +151,13 @@ class _QuietHandler(ServerHandler):
         if self.request_handler.close_connection:
             self.headers["Connection"] = "close"
 
+    @override
     def finish_response(self) -> None:
         """Send the answer."""
         super().finish_response()
         self.is_complete = True
 
+    @override
     def log_exception(self, exc_info: _ExceptionInfo) -> None:
         """Print a traceback, except for lost connections."""
         if not isinstance(exc_info[1], _LOST_CONNECTION):
@@ -156,8 +175,16 @@ class _RequestHandler(WSGIRequestHandler):
 
     protocol_version = "HTTP/1.1"
     timeout = _IDLE_SECONDS
-    server: _Server
+    # Nothing has been read yet.
+    raw_requestline = b""
 
+    @property
+    def _page_server(self) -> _Server:
+        """_Server: The server. Nothing else makes objects of this class."""
+        assert isinstance(self.server, _Server)
+        return self.server
+
+    @override
     def setup(self) -> None:
         """Prepare the connection for answers that are sent in several pieces."""
         super().setup()
@@ -168,18 +195,21 @@ class _RequestHandler(WSGIRequestHandler):
                 socket.IPPROTO_TCP, socket.TCP_NODELAY, True
             )
 
+    @override
     def log_message(self, format: str, *args: object) -> None:
         """Stay quiet: the terminal is for errors and the address."""
 
+    @override
     def handle(self) -> None:
         """Answer requests until one of the two sides has enough."""
         self.raw_requestline = self.rfile.readline(65537)
-        while self._answer() and self.server.kept.acquire(blocking=False):
+        kept = self._page_server.kept
+        while self._answer() and kept.acquire(blocking=False):
             try:
-                self.connection.settimeout(min(_KEPT_SECONDS, self.timeout))
+                self.connection.settimeout(_KEPT_SECONDS)
                 self.raw_requestline = self.rfile.readline(65537)
             finally:
-                self.server.kept.release()
+                kept.release()
             self.connection.settimeout(self.timeout)
 
     def _answer(self) -> bool:
@@ -203,16 +233,8 @@ class _RequestHandler(WSGIRequestHandler):
             or "Content-Length" in self.headers
             or "Transfer-Encoding" in self.headers
         )
-        # The types of the standard library do not fit each other here, but its own
-        # handler makes the same call.
-        handler = _QuietHandler(
-            self.rfile,
-            self.wfile,  # type: ignore[arg-type]
-            self.get_stderr(),
-            self.get_environ(),
-        )
-        handler.request_handler = self
-        if page := self.server.get_app():
+        handler = _QuietHandler(self)
+        if page := self._page_server.get_app():
             handler.run(page)
         return handler.is_complete and not self.close_connection
 
@@ -285,7 +307,7 @@ class _AskedToEnd(BaseException):
 
 
 @contextlib.contextmanager
-def _ends_on_signals() -> Iterator[None]:
+def _ends_on_signals() -> Generator[None]:
     """End the block, with all that it cleans up, when a signal asks for it.
 
     By default these signals end a program on the spot. Only the main thread
@@ -299,7 +321,7 @@ def _ends_on_signals() -> Iterator[None]:
             s for s in found if s and signal.getsignal(s) is signal.SIG_DFL
         ]
 
-    def end(number: int, frame: FrameType | None) -> None:
+    def end(_number: int, _frame: FrameType | None) -> None:
         # A closed terminal is often followed by the other signal, which must
         # not stop the cleaning.
         for each in signals:

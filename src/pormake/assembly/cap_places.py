@@ -10,6 +10,7 @@ from numpy.typing import NDArray
 from scipy.spatial.distance import cdist
 
 from ..blocks.building_block import BuildingBlock
+from ..platform.ase_values import symbols_of
 from .contacts import clash_radii
 from .twist import REFERENCE, connection_normals, unit
 
@@ -209,7 +210,7 @@ def _extra_arm(block: BuildingBlock, end: int) -> float:
     arm = np.linalg.norm(
         block.atoms.positions[anchor] - block.connection_points[end]
     )
-    return float(arm) - usual_radius(block.atoms.symbols[anchor])
+    return float(arm) - usual_radius(symbols_of(block.atoms)[anchor])
 
 
 def usual_radius(symbol: str) -> float:

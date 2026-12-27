@@ -35,23 +35,46 @@ make test TESTS=src/pormake/packing ARGS="-x -k supercell"   # options of pytest
 
 ## Types
 
-`make types` compares the annotations with the code. It checks the whole package
-without its tests. Every function needs annotations, private ones included.
+`make types` compares the annotations with the code, using basedpyright. It checks the whole
+package without its tests, and warnings count as errors. Every function needs annotations,
+private ones included.
 
 - Say what is true, not what silences the checker. An error often shows a real problem,
   such as a `None` that nobody handles. Write a test for it first.
 - Arrays are `NDArray[np.float64]` or `NDArray[np.int64]`, and the docstring has the shape.
-  In a web browser (Pyodide), default integers have 32 bits, which mypy does not tell apart.
-- A single number that comes out of an array is an `np.int64` and no `int`. mypy does not
-  notice this, because NumPy does not say what an index returns. If a function takes both, write
-  `int | np.integer`.
-- ASE and SciPy do not say what they return. Give the result a name with its type
-  before you return it: `positions: NDArray[np.float64] = atoms.get_positions()`.
+  In a web browser (Pyodide), default integers have 32 bits, which basedpyright does not tell apart.
+- A single number that comes out of an array is an `np.int64` and no `int`. basedpyright does
+  not notice this, because NumPy does not say what an index returns. If a function takes both,
+  write `int | np.integer`.
+- ASE does not say what it returns. Give the result a name with its type before you return it:
+  `positions: NDArray[np.float64] = atoms.get_positions()`. For the lattice vectors and the
+  symbols, use `cell_of` and `symbols_of` from `src/pormake/platform/ase_values.py`.
 - An import that only an annotation needs counts as a dependency between
   [folders](architecture.md#folders), too. Describe what you need with a `Protocol` instead, as
   `src/pormake/nets/repeats.py` does with blocks. Inside of a folder, put it under
   `if TYPE_CHECKING:` if it would slow down the start. Even there it must not make a circle.
-- `# type: ignore` needs the code of the error and a reason.
+- `# pyright: ignore[...]` needs the name of the rule in the brackets and a reason beside it.
+
+### Choices
+
+A value that is one of several kinds gets a type that lists them, and a `match` that names all
+of them:
+
+| The value is | Its type | The cases |
+| --- | --- | --- |
+| an object of one of several classes | `type Block = BuildingBlock \| PeriodicBlock` | `case PeriodicBlock():` |
+| one of a few words | `type Stacking = Literal["eclipsed", ...]` | `case "eclipsed":` |
+| a member of an enumeration | `class Certainty(enum.StrEnum)` | `case Certainty.PROVEN:` |
+| perhaps nothing | `Linker \| None` | `if linker is None:` is enough |
+
+- Leave out `case _`. If somebody adds a kind, `make types` then points to every place that does
+  not know it yet (`reportMatchNotExhaustive`). With `if` and `else`, or with `case _`, the new
+  kind would be treated like some other one, and nobody would notice.
+- Read a word of the user once, where it comes in, and refuse the others there. From then on it has
+  the type that lists the words.
+- `tests/test_choices.py` finds an `isinstance` or a comparison with a word that should be
+  a `match`, and a `case _`. Its two lists, `OPEN_TEXTS` and `OPEN_MATCHES`, have the places where
+  nobody can list what comes, such as the words in a file of somebody else. Each has its reason.
 
 ## Which check proves which change
 
@@ -85,6 +108,7 @@ without its tests. Every function needs annotations, private ones included.
 | Which module inside of a folder uses which, the limits and weights in [numerics.md](numerics.md), or a document that names a file, a test or a heading | `tests/test_handbook.py` | Modules use only their own group and those above it, every constant that is explained has the value given there, and every link, file and test exists |
 | Which libraries the package needs | `tests/test_libraries.py` | It imports exactly those that `pyproject.toml` declares |
 | Which script of the page uses which | `src/pormake/web/tests/test_page_modules.py` | None depends on itself, and the page uses the 3D view through `viewer.js` only |
+| What a value can be: a new class in a union, a new word in a `Literal`, a new member of an enumeration | `make types`, `tests/test_choices.py` | Every `match` names the new kind, and nothing tells kinds apart without a `match` |
 | Files, clock, network or processes in a calculation | `tests/test_outside_world.py` | Every module that touches them is listed with its reason, and random numbers have a seed |
 | An address that scripts for 0.2 use, or what `import pormake` loads | `src/pormake/compat/tests/test_old_addresses.py`, `tests/test_import.py` | Every way to import gives the module itself under its own name, and nothing is loaded before somebody asks for it |
 | The decomposer | `src/pormake/decomposer/tests/`; `test_roundtrip.py` there for a change of bonds, cuts or units | Frameworks that PORMAKE builds come apart into the same blocks, numbers and net, whatever their cell, origin and order of atoms, and `verify` puts every atom back |

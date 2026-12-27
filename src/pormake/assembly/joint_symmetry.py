@@ -189,13 +189,14 @@ class Symmetry:
     def _point_numbers(self) -> tuple[NDArray[np.int64], NDArray[np.int64]]:
         """Return the numbers of the points on both sides of all joints."""
         starts = np.cumsum([0, *map(len, self.model.points)])
-        return tuple(
-            starts[side[:, 0]] + side[:, 1]
-            for side in (self.model.first, self.model.second)
+        first, second = self.model.first, self.model.second
+        return (
+            starts[first[:, 0]] + first[:, 1],
+            starts[second[:, 0]] + second[:, 1],
         )
 
     def _image_points(
-        self, rotations: NDArray[np.int64], joints: NDArray[np.int64]
+        self, rotations: NDArray[np.int64], joints: NDArray[np.integer]
     ) -> NDArray[np.int64]:
         """Return the image of every connection point under operations.
 

@@ -33,6 +33,7 @@ FOLDERS = (
 #: Modules that nobody has to import to build a structure.
 INTERNAL_MODULES = {
     "__main__": "starts the command line",
+    "ase_values": "says which types the cells and symbols of ASE have",
     "block_framework": "turns nets of blocks into a Framework",
     "block_file": "reads and writes files for BuildingBlock",
     "block_symmetry": "finds the point group of a block for BuildingBlock",
@@ -335,6 +336,8 @@ NOT_NEEDED = {
     "BuildingBlock.set_centroid": "builders place the blocks",
     "BuildingBlock.symmetrized": _BY_OPTION,
     "BuildingBlock.symmetrized(max_shift)": _BY_OPTION,
+    "BuildingBlock.transformed": _PART_OF_BUILD,
+    "BuildingBlock.transformed(shift)": _PART_OF_BUILD,
     "Database(download)": "pormake web --offline forbids the same downloads",
     "Database.get_bb": _ANOTHER_NAME,
     "Database.get_topo": _ANOTHER_NAME,
@@ -475,6 +478,8 @@ NOT_NEEDED = {
     "Topology.update_properties": "done while a net is read",
     "Topology.view(show_edge_centers)": "a click on an edge names its slot",
     "parse_cgd(source)": "only changes the messages",
+    "has_slip": _FOR_PROGRAMS,
+    "layers_per_cell": _FOR_PROGRAMS,
     "interpenetrate(shift)": "places nets by hand; the page finds the most room",
     "max_interpenetration(limit)": "no net on the page has room for more",
     "Decomposition.as_dict": _FOR_PROGRAMS,

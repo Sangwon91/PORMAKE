@@ -7,10 +7,10 @@ builder needs a list with a block for every slot.
 from collections.abc import Mapping, Sequence
 from numbers import Integral
 
+from ..blocks.periodic_block import Block
 from ..nets.topology import Topology
 from ..platform.log import logger
 from .draws import LinkerType
-from .edge_ends import Block
 
 #: The block of every node type. A list serves as well as a dictionary, since
 #: types count from 0.
@@ -38,7 +38,7 @@ def blocks_by_slot(
             f"node_bbs holds no building block for {absent}"
         )
     for i in topology.node_indices:
-        bbs[i] = node_bbs[topology.node_types[i]].copy()
+        bbs[i] = node_bbs[int(topology.node_types[i])].copy()
 
     edge_bbs = _normalize_edge_types(edge_bbs or {})
     undefined = _find_undefined_edges(topology, edge_bbs)
@@ -91,27 +91,27 @@ def _normalize_edge_types(
     """Return linkers by edge class or by sorted pair of node types."""
     normalized: dict[LinkerType, Block | None] = {}
     for key, bb in edge_bbs.items():
-        t: LinkerType
-        if isinstance(key, Integral) and key < 0:
-            t = int(key)
-        elif (
-            isinstance(key, tuple)
-            and len(key) == 2
-            and all(isinstance(n, Integral) for n in key)
-        ):
-            low, high = sorted(map(int, key))
-            t = low, high
-        else:
-            raise ValueError(
-                f"The keys of edge_bbs must be pairs of node types like "
-                f"(0, 1), or negative edge classes, not {key!r}"
-            )
+        t = _read_edge_type(key)
         if normalized.get(t, bb) is not bb:
             raise ValueError(
                 f"edge_bbs holds different linkers for both orders of {t}"
             )
         normalized[t] = bb
     return normalized
+
+
+def _read_edge_type(key: object) -> LinkerType:
+    """Return an edge class, or a sorted pair of node types, that a user gave."""
+    if isinstance(key, Integral) and int(key) < 0:
+        return int(key)
+    if isinstance(key, tuple) and len(key) == 2:
+        types = sorted(int(n) for n in key if isinstance(n, Integral))
+        if len(types) == 2:
+            return types[0], types[1]
+    raise ValueError(
+        f"The keys of edge_bbs must be pairs of node types like "
+        f"(0, 1), or negative edge classes, not {key!r}"
+    )
 
 
 def _lookup(blocks: NodeBlocks, node_type: int) -> Block | None:

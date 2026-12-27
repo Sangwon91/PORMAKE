@@ -183,8 +183,9 @@ def _parse(name: str, text: str) -> ase.Atoms:
     try:
         with warnings.catch_warnings():
             warnings.simplefilter("ignore")
-            # One structure, unless a list of them is asked for.
-            crystal: ase.Atoms = ase.io.read(io.StringIO(text), format="cif")  # type: ignore[assignment]
+            crystal = ase.io.read(io.StringIO(text), format="cif")
+            # ASE returns a list only if several structures are asked for.
+            assert isinstance(crystal, ase.Atoms)
     except Exception as error:  # the reader raises all kinds
         raise SelectionError(
             f"{name} is not a readable CIF file ({type(error).__name__}: "

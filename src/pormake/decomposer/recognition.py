@@ -15,12 +15,12 @@ import numpy as np
 
 from ..blocks.block_file import read_building_block_xyz
 from ..blocks.building_block import BuildingBlock
-from ..blocks.periodic_block import PeriodicBlock
+from ..blocks.periodic_block import Block, PeriodicBlock
 from ..blocks.periodic_index import load_periodic_block, periodic_block_index
 from ..database import Database
 from .bonding import find_bonds
 from .elements import HYDROGEN
-from .forms import compare_forms
+from .forms import Form, compare_forms
 from .matching import Colors, Shape, isomorphism, superpose
 
 # Empty space (angstrom) around a block that does not repeat.
@@ -55,11 +55,11 @@ class Match:
     """
 
     name: str
-    form: str | None = "same"
+    form: Form | None = "same"
     is_turned: bool = False
 
 
-def shape_of_block(block: BuildingBlock | PeriodicBlock) -> Shape:
+def shape_of_block(block: Block) -> Shape:
     """Return a building block as a shape, with bonds from its distances.
 
     Parameters
@@ -74,9 +74,11 @@ def shape_of_block(block: BuildingBlock | PeriodicBlock) -> Shape:
     """
     atoms = block.atoms
     real = np.flatnonzero(atoms.numbers)
-    lattice = (
-        block.lattice if isinstance(block, PeriodicBlock) else np.zeros((0, 3))
-    )
+    match block:
+        case PeriodicBlock():
+            lattice = block.lattice
+        case BuildingBlock():
+            lattice = np.zeros((0, 3))
     cell = np.zeros((3, 3))
     cell[: len(lattice)] = lattice
     _, _, axes = np.linalg.svd(np.vstack([lattice, np.zeros((1, 3))]))
@@ -85,20 +87,28 @@ def shape_of_block(block: BuildingBlock | PeriodicBlock) -> Shape:
         cell[k] = axes[k] * (reach + _MARGIN)
     found = find_bonds(atoms.numbers[real], atoms.positions[real], cell)
     bonds = [(int(real[i]), int(real[j])) for i, j in found.ends]
-    if isinstance(block, PeriodicBlock):
-        points = set(block.connection_point_indices.tolist())
-        bonds += [
-            (int(i), int(j)) if j in points else (int(j), int(i))
-            for i, j in block.bonds
-            if i in points or j in points
-        ]
-    else:
-        bonds += zip(
-            block.attached_atoms.tolist(),
-            block.connection_point_indices.tolist(),
-            strict=True,
-        )
+    bonds += _bonds_to_points(block)
     return Shape(atoms.numbers.copy(), atoms.positions.copy(), bonds, lattice)
+
+
+def _bonds_to_points(block: Block) -> list[tuple[int, int]]:
+    """Return the atom that holds each connection point, and the point."""
+    match block:
+        case PeriodicBlock():
+            points = set(block.connection_point_indices.tolist())
+            return [
+                (int(i), int(j)) if j in points else (int(j), int(i))
+                for i, j in block.bonds
+                if i in points or j in points
+            ]
+        case BuildingBlock():
+            return list(
+                zip(
+                    block.attached_atoms.tolist(),
+                    block.connection_point_indices.tolist(),
+                    strict=True,
+                )
+            )
 
 
 def _composition(
@@ -147,7 +157,7 @@ def _load_as_listed(name: str) -> Shape:
     )
 
 
-def _block(name: str) -> BuildingBlock | PeriodicBlock:
+def _block(name: str) -> Block:
     """Return a bundled block."""
     if name in periodic_block_index():
         return load_periodic_block(name)

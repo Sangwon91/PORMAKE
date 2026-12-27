@@ -3,6 +3,7 @@
 from collections.abc import Callable
 from http import HTTPStatus
 
+from ..blocks.periodic_block import Block
 from . import crystals, decompositions
 from .answers import (
     RequestError,
@@ -12,7 +13,7 @@ from .answers import (
     json_response,
     stream,
 )
-from .blocks import Block, resolve_reference
+from .blocks import resolve_reference
 from .messages import BusyError, Facts, Failure, SelectionError
 from .processes import Events, Runner
 from .request_body import (
@@ -92,14 +93,15 @@ class CrystalRequests:
         """Run a task about an uploaded crystal in a process of its own."""
         name, text = read_crystal_name(body), read_text(body, "text")
         outcome = self._crystals.run(task, name, text, *arguments)
-        if isinstance(outcome, Failure):
-            raise SelectionError(
-                f"Reading {name} {outcome.what}. Use a smaller crystal."
-                + outcome.advice
-            )
-        if isinstance(outcome, SelectionError):
-            raise outcome
-        return outcome
+        match outcome:
+            case dict():
+                return outcome
+            case SelectionError():
+                raise outcome
+            case Failure(what=what, advice=advice):
+                raise SelectionError(
+                    f"Reading {name} {what}. Use a smaller crystal.{advice}"
+                )
 
     def _describe(self, body: Body) -> Response:
         """Describe a crystal and its bonds."""

@@ -7,7 +7,7 @@ are bent and nodes tilted. The lengths and angles of its net are known, however.
 
 from collections.abc import Sequence
 from dataclasses import replace
-from typing import Any
+from typing import Any, override
 
 import numpy as np
 from numpy.typing import NDArray
@@ -47,6 +47,7 @@ class CrystalScaler(Scaler):
         self.blocks = blocks
         self.permutations = permutations
 
+    @override
     def collect_spokes(
         self,
         topology: Topology,

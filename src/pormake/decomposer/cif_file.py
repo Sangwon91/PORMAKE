@@ -241,26 +241,30 @@ def _choose_block(
             f"{filename} lists no atoms with fractional coordinates"
         )
     names = [b.name for b in usable]
-    if isinstance(wanted, int):
-        if not 0 <= wanted < len(usable):
-            raise DecompositionError(
-                f"{filename} has {len(usable)} structures, so there is no "
-                f"number {wanted}"
-            )
-        return usable[wanted]
-    if wanted is not None:
-        if wanted not in names:
-            raise DecompositionError(
-                f"{filename} has no structure {wanted!r}, but "
-                + ", ".join(map(repr, names))
-            )
-        return usable[names.index(wanted)]
-    if len(usable) > 1:
-        notes.append(
-            f"The file holds {len(usable)} structures "
-            f"({', '.join(names)}). The first one was read."
+    match wanted:
+        case None:
+            if len(usable) > 1:
+                notes.append(
+                    f"The file holds {len(usable)} structures "
+                    f"({', '.join(names)}). The first one was read."
+                )
+            return usable[0]
+        case int():
+            if not 0 <= wanted < len(usable):
+                raise DecompositionError(
+                    f"{filename} has {len(usable)} structures, so there is no "
+                    f"number {wanted}"
+                )
+            return usable[wanted]
+        case str():
+            pass
+    # Whatever else a caller may give is refused here, too.
+    if wanted not in names:
+        raise DecompositionError(
+            f"{filename} has no structure {wanted!r}, but "
+            + ", ".join(map(repr, names))
         )
-    return usable[0]
+    return usable[names.index(wanted)]
 
 
 def _column(block: CIFBlock, tag: str) -> list[object]:
@@ -268,7 +272,7 @@ def _column(block: CIFBlock, tag: str) -> list[object]:
     values = block.get(tag)
     if values is None:
         return []
-    return values if isinstance(values, list) else [values]
+    return [*values] if isinstance(values, list) else [values]
 
 
 def _first(block: CIFBlock, tags: Iterable[str]) -> str | None:

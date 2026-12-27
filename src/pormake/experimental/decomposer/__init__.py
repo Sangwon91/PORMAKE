@@ -14,6 +14,7 @@ import collections
 import copy
 from collections.abc import Iterable, Mapping
 from pathlib import Path
+from typing import Any
 
 import ase
 import ase.io
@@ -53,18 +54,17 @@ def hash_atoms(atoms: ase.Atoms, complexity: int = 6) -> int:
     int
         The hashed integer.
     """
-    X = np.array([a.number for a in atoms], dtype=np.int32)[:, np.newaxis]
-    X = np.concatenate([X, X**2], axis=1)
+    numbers = np.array([a.number for a in atoms], dtype=np.int32)
+    features = np.stack([numbers, numbers**2], axis=1)
 
     i, j, _ = covalent_neighbor_list(atoms)
     n = len(atoms)
-    A = np.eye(n, dtype=np.int32)
-    A[i, j] = 1
+    adjacency = np.eye(n, dtype=np.int32)
+    adjacency[i, j] = 1
 
-    H = X
     for _ in range(complexity):
-        H = A @ H
-    total = np.sum(np.mean(np.sqrt(H), axis=1))
+        features = adjacency @ features
+    total = np.sum(np.mean(np.sqrt(features), axis=1))
 
     return int(np.around(total, decimals=2) * 100)
 
@@ -155,17 +155,14 @@ def remove_pbc_cuts(atoms: ase.Atoms, cut_bonds: _Bonds = ()) -> ase.Atoms:
         centroid += v
     centroid /= len(positions)
 
-    syms = [None for _ in atoms]
-    poss = [None for _ in atoms]
-    for i in range(len(atoms)):
-        syms[i] = atoms.symbols[i]
-        poss[i] = positions[i] - centroid + abc_half
-
-    atoms = ase.Atoms(
-        symbols=syms, positions=poss, pbc=True, cell=atoms.get_cell()
+    return ase.Atoms(
+        symbols=atoms.get_chemical_symbols(),
+        positions=[
+            positions[i] - centroid + abc_half for i in range(len(atoms))
+        ],
+        pbc=True,
+        cell=atoms.get_cell(),
     )
-
-    return atoms
 
 
 class MOFDecomposer:
@@ -212,13 +209,19 @@ class MOFDecomposer:
 
     def __init__(self, cif: str | Path, X_type: str = "X") -> None:
         """Read the MOF from a CIF file."""
-        # One structure, unless a list of them is asked for.
-        self.atoms: ase.Atoms = ase.io.read(cif)  # type: ignore[assignment]
+        atoms = ase.io.read(cif)
+        # ASE returns one structure, unless a list of them is asked for.
+        assert isinstance(atoms, ase.Atoms)
+        self.atoms = atoms
         self.name = Path(cif).stem
         self.bb_found = False
         self.X_type = X_type
+        # What is found when somebody asks for it first.
+        self._building_block_atom_indices: list[set[int]] = []
+        self._connecting_bonds: list[tuple[int, int]] = []
+        self._building_blocks: list[ase.Atoms] | None = None
 
-    def view(self, *args: object, **kwargs: object) -> None:
+    def view(self, *args: Any, **kwargs: Any) -> None:
         """Open the MOF structure in an interactive ASE viewer.
 
         Convenience helper for visually inspecting the loaded
@@ -301,7 +304,7 @@ class MOFDecomposer:
             Sorted, de-duplicated atom indices appearing in any
             connecting bond.
         """
-        sites: list[int] = np.unique(self.connecting_bonds).tolist()
+        sites: list[int] = np.unique(np.array(self.connecting_bonds)).tolist()
         return sites
 
     @property
@@ -329,10 +332,12 @@ class MOFDecomposer:
         Materializes a capped fragment for each detected building block and
         stores the list on the ``building_blocks`` property.
         """
+        self._building_blocks = self._make_all()
+
+    def _make_all(self) -> list[ase.Atoms]:
+        """Return a capped fragment for each detected building block."""
         n_bbs = len(self.building_block_atom_indices)
-        self._building_blocks = [
-            self.make_building_block_atoms(i) for i in range(n_bbs)
-        ]
+        return [self.make_building_block_atoms(i) for i in range(n_bbs)]
 
     @property
     def building_blocks(self) -> list[ase.Atoms]:
@@ -347,8 +352,8 @@ class MOFDecomposer:
         list[ase.Atoms]
             One capped fragment per building block.
         """
-        if not hasattr(self, "_building_blocks"):
-            self.extract_building_blocks()
+        if self._building_blocks is None:
+            self._building_blocks = self._make_all()
         return self._building_blocks
 
     def make_building_block_atoms(self, i: int) -> ase.Atoms:

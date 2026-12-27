@@ -17,10 +17,12 @@ from numpy.typing import NDArray
 
 from ..blocks.building_block import BuildingBlock
 from ..nets.topology import Topology
+from ..platform.ase_values import cell_of
 from . import settling
 from .contacts import closest_contact, has_room, number_parts, total_overlap
 from .edge_ends import Blocks, EdgeEnds, Permutations, filled, list_joints
 from .orientation import LONELY_WEIGHT
+from .scaler import LooseCell
 from .twist import (
     CLASH_WEIGHT,
     Groups,
@@ -51,7 +53,7 @@ class Draft:
         The scaled net.
     relax_obj : float
         Remaining misfit of the scaled net.
-    loose_cell : str or None
+    loose_cell : "volume", "shape" or None
         What the blocks do not determine of the cell, see :class:`Scaler`.
     located_bbs : list
         Placed building blocks by slot.
@@ -77,7 +79,7 @@ class Draft:
     mirrored: tuple[int, ...]
     net: Topology
     relax_obj: float
-    loose_cell: str | None
+    loose_cell: LooseCell | None
     located_bbs: list[BuildingBlock | None]
     rmsds: NDArray[np.float64]
     atoms: ase.Atoms
@@ -93,7 +95,7 @@ class Draft:
     @property
     def has_room(self) -> bool:
         """Whether the cell is large enough for the atoms."""
-        return has_room(len(self.atoms), self.atoms.cell[:])
+        return has_room(len(self.atoms), cell_of(self.atoms))
 
     @property
     def outcome(self) -> settling.Settled:
@@ -202,7 +204,7 @@ def connect(
     steps = (
         atoms.positions[j]
         - atoms.positions[i]
-        + bond_images[first:] @ net.atoms.cell[:]
+        + bond_images[first:] @ cell_of(net.atoms)
     )
     return {
         "net": net,
@@ -290,7 +292,7 @@ def _join_blocks(
         elif partner >= 0:
             lonely.append((other, slot))
 
-    is_x = atoms.symbols == "X"
+    is_x = atoms.numbers == 0
     kept = [not (is_x[i] or is_x[j]) for i, j in pairs]
     pairs = [*compress(pairs, kept), *joined]
     bond_types = [*compress(bond_types, kept), *["S"] * len(joined)]

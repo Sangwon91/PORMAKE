@@ -9,8 +9,7 @@ from numpy.typing import NDArray
 
 from ..assembly.twist import MAX_CHAIN_BEND, MAX_OUT_OF_PLANE_SPREAD, unit
 from ..blocks.building_block import BuildingBlock
-from ..blocks.periodic_block import PeriodicBlock
-from .block_net import Block
+from ..blocks.periodic_block import Block, PeriodicBlock
 from .joint_lengths import Arm, arms_of
 
 
@@ -92,11 +91,12 @@ def block_sites(block: Block) -> Sites:
         If a connection point is not bonded to exactly one atom.
     """
     positions = block.atoms.positions
-    if isinstance(block, PeriodicBlock):
-        bonds, vectors = block.bonds, block.bond_vectors
-    else:
-        bonds, _ = distinct_bonds(block)
-        vectors = positions[bonds[:, 1]] - positions[bonds[:, 0]]
+    match block:
+        case BuildingBlock():
+            is_cut, (bonds, _) = False, distinct_bonds(block)
+            vectors = positions[bonds[:, 1]] - positions[bonds[:, 0]]
+        case PeriodicBlock():
+            is_cut, bonds, vectors = True, block.bonds, block.bond_vectors
 
     bonded = defaultdict(list)
     for (i, j), vector in zip(bonds.tolist(), vectors, strict=True):
@@ -104,7 +104,7 @@ def block_sites(block: Block) -> Sites:
         bonded[j].append((i, -vector))
 
     directions, normals, anchors, lengths = [], [], [], []
-    for point in block.connection_point_indices:
+    for point in block.connection_point_indices.tolist():
         if len(bonded[point]) != 1:
             raise ValueError(
                 f"{block.name}: connection point {point} has "
@@ -122,13 +122,7 @@ def block_sites(block: Block) -> Sites:
         np.array(normals).reshape(-1, 3),
         held,
         np.array(lengths),
-        tuple(
-            arms_of(
-                block.atoms.numbers[held],
-                np.array(lengths),
-                isinstance(block, PeriodicBlock),
-            )
-        ),
+        tuple(arms_of(block.atoms.numbers[held], np.array(lengths), is_cut)),
     )
 
 

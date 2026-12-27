@@ -356,8 +356,9 @@ def _paired(
     to_line = inverse @ lattice
     middle = places.mean(axis=0)
     shift = (places[k] - points[0]) @ to_line + middle - middle @ to_line
-    before = None
-    for _ in range(_PAIRINGS):
+
+    def pair(shift: NDArray[np.float64]) -> _Pairing:
+        """Pair them after a shift, and find the shift that is best for the pairs."""
         gaps = (points + shift)[np.newaxis] - places[:, np.newaxis]
         steps = nearest(gaps @ inverse)
         gaps -= steps @ lattice
@@ -375,14 +376,21 @@ def _paired(
         misfit = costs[rows, columns].sum() - weight * len(rows) * (
             chosen @ chosen
         )
-        shift = shift - chosen
-        found = columns.tolist(), steps[rows, columns].tolist()
-        if found == before:
+        return _Pairing(
+            float(misfit),
+            columns.tolist(),
+            steps[rows, columns],
+            shift - chosen,
+        )
+
+    found = pair(shift)
+    for _ in range(_PAIRINGS - 1):
+        before, found = found, pair(found.center)
+        if found.points == before.points and np.array_equal(
+            found.steps, before.steps
+        ):
             break
-        before = found
-    return _Pairing(
-        float(misfit), columns.tolist(), steps[rows, columns], shift
-    )
+    return found
 
 
 def as_rotation(

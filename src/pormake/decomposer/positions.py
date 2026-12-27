@@ -44,8 +44,10 @@ _METALS_APART = 0.8
 MOST_NEIGHBORS = {1: 1, 5: 4, 6: 4, 7: 4, 8: 3, 9: 1, 17: 4, 35: 4, 53: 4}
 COUNT_METALS = (6, 7)
 
-# How two positions get along, and from 0 to 1 how much is wrong with having both.
-type Relation = tuple[Literal["excluded", "bonded", "apart"], float]
+# How two positions get along.
+type Meeting = Literal["excluded", "bonded", "apart"]
+# The same, and from 0 to 1 how much is wrong with having both.
+type Relation = tuple[Meeting, float]
 
 
 class Near(NamedTuple):

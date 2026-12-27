@@ -38,6 +38,7 @@ from typing import TypedDict, Unpack
 
 import numpy as np
 
+from ..blocks.periodic_block import Block
 from ..nets.repeats import repeat
 from ..nets.topology import Topology
 
@@ -57,7 +58,6 @@ from .build_input import (
 from .capping import find_stand_ins
 from .cells import place_blocks
 from .doubts import find_doubts
-from .edge_ends import Block
 from .exchange import exchange
 
 # Others find it here, next to the builder that warns of worse fits.

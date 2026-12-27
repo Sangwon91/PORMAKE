@@ -123,7 +123,8 @@ class Runner:
         except BaseException:
             self._places.release()
             raise
-        events = self._watch(process, receiver, in_parts)
+        # On Windows it is another class, which has the same methods.
+        events = self._watch(process, receiver, in_parts)  # pyright: ignore[reportArgumentType]
         # Closing a generator that never ran would skip its ``finally``.
         next(events)
         return events
@@ -132,9 +133,9 @@ class Runner:
         self, task: Callable[[*Arguments], Result], *arguments: *Arguments
     ) -> Result | Failure:
         """Run a task to its end and return what :meth:`start` yields last."""
-        events: Iterator[Any] = self.start(task, *arguments)
-        *_, last = events
-        outcome: Result | Failure = last
+        events = self.start(task, *arguments)
+        # None is a sign of life and no result, so tasks return something else.
+        [outcome] = [event for event in events if event is not None]
         return outcome
 
     def _watch(
@@ -143,17 +144,23 @@ class Runner:
         """Yield signs of life, and parts, until the task ends."""
         try:
             yield None
-            outcome = yield from self._await(process, receiver)
-            while in_parts and not isinstance(outcome, Failure | _End):
-                yield outcome
+            while True:
                 outcome = yield from self._await(process, receiver)
+                match outcome:
+                    case _End():
+                        return
+                    case Failure():
+                        break
+                    case _:
+                        if not in_parts:
+                            break
+                        yield outcome
         finally:
             process.kill()
             process.join()
             receiver.close()
             self._places.release()
-        if not isinstance(outcome, _End):
-            yield outcome
+        yield outcome
 
     def _await(
         self, process: BaseProcess, receiver: Connection

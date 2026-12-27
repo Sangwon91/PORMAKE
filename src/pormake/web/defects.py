@@ -15,13 +15,16 @@ from typing import NamedTuple
 from ..assembly.capping import remove_linkers, remove_nodes, whole_rods
 from ..assembly.draws import draw_among_nodes, draw_linkers, linkers_by_type
 from ..blocks.building_block import BuildingBlock
+from ..blocks.periodic_block import Block, PeriodicBlock
 from ..blocks.single_atoms import ELEMENTS
 from ..nets.topology import Topology
-from .blocks import Block, short_name
+from .blocks import short_name
 from .messages import SelectionError
 from .nets import EdgeType, format_edge_type
 
 MAX_SEED = 999_999
+#: What closes an open end if nothing else is asked for.
+USUAL_CAP = "H"
 
 #: What chance can draw from: a type of nodes such as ``0``, or a type or class of
 #: edges such as ``(0, 1)`` or ``-2``.
@@ -60,7 +63,7 @@ class Defects:
     slots: tuple[int, ...] = ()
     drawn: Mapping[PlaceType, str] = field(default_factory=dict)
     seed: int = 1
-    cap: str = "H"
+    cap: str = USUAL_CAP
     metal_cap: str = ""
     idle: Collection[PlaceType] = ()
 
@@ -107,7 +110,7 @@ class Defects:
         words = f"{'-'.join(amounts)}-missing"
         if drawn and self.seed != 1:
             words += f"-seed-{self.seed}"
-        if self.cap != "H":
+        if self.cap != USUAL_CAP:
             words += f"-{short_name(self.cap)}-caps"
         if self.metal_cap:
             words += f"-{short_name(self.metal_cap)}-on-metals"
@@ -408,13 +411,17 @@ def check_cap(reference: str, block: Block) -> BuildingBlock:
         If it does not have one connection point with an atom behind it.
     """
     n = block.n_connection_points
-    if not isinstance(block, BuildingBlock) or n != 1:
-        raise SelectionError(
-            f"{reference} has {n} connection points, but a cap needs exactly 1."
-        )
-    if block.open_ends.size:
+    match block:
+        case BuildingBlock() if n == 1:
+            cap = block
+        case BuildingBlock() | PeriodicBlock():
+            raise SelectionError(
+                f"{reference} has {n} connection points, but a cap needs "
+                "exactly 1."
+            )
+    if cap.open_ends.size:
         raise SelectionError(
             f"{reference} cannot be a cap, as none of its atoms is bonded to "
             "its connection point."
         )
-    return block
+    return cap

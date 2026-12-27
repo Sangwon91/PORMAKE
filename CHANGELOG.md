@@ -144,6 +144,7 @@ methods are the same as well. Please check these points:
 - `Database(rcsr_files=...)`: the data files of RCSR, given as paths or as text, for programs
   that cannot open a connection, such as Python in a web browser. Neither the network nor
   the cache directory is used then.
+- `Database.rcsr`: the `RcsrClient` that reads these data for a database.
 - `Database(repaired=False)` gives 53 bundled blocks without the atoms that were added to
   them, see [above](#changes-that-affect-existing-scripts).
 - `Database.find_topologies([3, 4])`: the nets for blocks with three and four connection points,
@@ -327,6 +328,8 @@ methods are the same as well. Please check these points:
   `source` names the crystal of every block.
 - `Database.get_bb` loads the bundled rods, sheets and their linkers by name, and rods and
   sheets from the folder of your own blocks.
+- `BuildingBlock` has `periodicity`, `lattice` and `transformed`, as `PeriodicBlock` does, so code for
+  both needs no question about the kind of a block.
 - Layers can be multiplied by two numbers, `hcb * (2, 1)`, and chains by one, `chain * (2,)`.
 - `PeriodicBuilder.build_all` returns up to 48 arrangements of the same rods or sheets.
   Those without overlapping atoms come first, then those that fit best. If bonds were bent
@@ -414,7 +417,7 @@ methods are the same as well. Please check these points:
 - PORMAKE is tested on Windows. The files that it writes are the same on every system, to the
   last byte, and files of yours with letters such as `é` or `Å` are read correctly there.
 - Type information for type checkers (`py.typed`). All functions for nets, building blocks
-  and the database are annotated, and mypy checks that this is right.
+  and the database are annotated, and basedpyright checks that this is right.
 - A [Handbook](./docs/handbook/index.md) for contributors and
   [records of the main decisions](./docs/adr/index.md).
 - Documented per-slot linker assignment for edges in the README: edge slots that
@@ -492,6 +495,10 @@ methods are the same as well. Please check these points:
   place or a coordinate is not a number, stopped the build with "Eigenvalues did not converge"
   or "matrix contains invalid numeric entries". The error now names the block and the atoms. The
   page refuses files with such blocks when they are uploaded.
+- `Locator` failed for nodes with three connection points if `max_n_slices` was 1 or 2, and
+  for those with four if it was 1, because no trial orientation was left. So did
+  `Builder.build` with such an `accuracy` where the locator decides. One orientation is always
+  tried now, and numbers below 1 are refused with a message that says why.
 
 ### Removed
 

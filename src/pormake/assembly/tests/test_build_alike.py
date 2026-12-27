@@ -95,7 +95,7 @@ def test_rounding_does_not_decide_between_equal_arrangements(
     """Computers round differently, and still have to build the same."""
     wanted = build(builder, database, net, nodes, linker)
     rng = np.random.default_rng(seed)
-    resize = scaler_module._resize
+    resize = scaler_module.resize
     joint_energies = Linkers.joint_energies
 
     def rough(values):
@@ -103,7 +103,7 @@ def test_rounding_does_not_decide_between_equal_arrangements(
 
     monkeypatch.setattr(
         scaler_module,
-        "_resize",
+        "resize",
         lambda topology, edges, positions, cell: resize(
             topology, edges, rough(positions), rough(cell)
         ),

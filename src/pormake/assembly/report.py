@@ -20,6 +20,7 @@ from .edge_ends import Blocks, Image, filled
 from .fits import GOOD_FIT, is_achiral
 from .framework import MAX_BOND_LENGTH
 from .locator import Locator
+from .scaler import LooseCell
 from .twist import BEND_WEIGHT
 
 # Blocks do not suit a net if the bonds between them stay more strained than
@@ -47,7 +48,7 @@ class BuildInfo(TypedDict):
     mirrored: tuple[int, ...]
     symmetrized: dict[str, tuple[str, float]]
     relax_obj: float
-    loose_cell: str | None
+    loose_cell: LooseCell | None
     settled: bool
     before_settling: BeforeSettling
     strain: float
@@ -302,24 +303,28 @@ def _describe_loose_cell(
     ``before`` and ``draft`` are the structure before and after it settled. A shape that
     is not determined is no reason to doubt the structure, and is only logged.
     """
-    if draft.loose_cell == "volume" != before.loose_cell:
-        return [
-            f"{topology.name} folds up with these building blocks, so they do "
-            "not determine its volume. It was held at half the volume that "
-            "their bonds allow at most. Check the structure before you use it."
-        ]
-    if draft.loose_cell == "volume":
-        return [
-            f"{topology.name} can fold up with these building blocks, so they "
-            "do not determine its volume. Of the possible shapes the one "
-            "closest to the regular net was taken. Check the structure before "
-            "you use it."
-        ]
-    if draft.loose_cell == "shape":
-        logger.info(
-            "%s is flexible with these building blocks, so they do not "
-            "determine the shape of the cell. Of the possible shapes the "
-            "one closest to the regular net was taken.",
-            topology.name,
-        )
+    match draft.loose_cell, before.loose_cell:
+        case "volume", "volume":
+            return [
+                f"{topology.name} can fold up with these building blocks, so "
+                "they do not determine its volume. Of the possible shapes the "
+                "one closest to the regular net was taken. Check the structure "
+                "before you use it."
+            ]
+        case "volume", _:
+            return [
+                f"{topology.name} folds up with these building blocks, so they "
+                "do not determine its volume. It was held at half the volume "
+                "that their bonds allow at most. Check the structure before "
+                "you use it."
+            ]
+        case "shape", _:
+            logger.info(
+                "%s is flexible with these building blocks, so they do not "
+                "determine the shape of the cell. Of the possible shapes the "
+                "one closest to the regular net was taken.",
+                topology.name,
+            )
+        case None, _:
+            pass
     return []

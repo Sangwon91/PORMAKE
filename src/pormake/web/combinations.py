@@ -10,6 +10,7 @@ import itertools
 import math
 from collections.abc import Collection, Iterable, Iterator, Mapping
 from dataclasses import dataclass, field, replace
+from typing import Literal, get_args
 
 from .blocks import short_name
 from .defects import Missing
@@ -22,9 +23,12 @@ _MAX_LABEL = 24
 #: What stands for an edge without a linker.
 NO_LINKER = "none"
 
-#: A group of places, which is nodes, edges or slots, and one in it: a type of
-#: nodes, a type or class of edges, or a slot.
-type Place = tuple[str, EdgeType | int]
+#: What has a block of its own: types of nodes, types or classes of edges, or slots.
+type Group = Literal["nodes", "edges", "slots"]
+GROUPS: tuple[Group, ...] = get_args(Group.__value__)
+#: A group of places, and one in it: a type of nodes, a type or class of edges, or a
+#: slot.
+type Place = tuple[Group, EdgeType | int]
 
 
 @dataclass(frozen=True)

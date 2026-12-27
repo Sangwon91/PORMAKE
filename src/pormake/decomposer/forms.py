@@ -13,6 +13,7 @@ and the sides of double bonds.
 
 from collections import Counter
 from collections.abc import Mapping, Sequence
+from typing import Literal
 
 import numpy as np
 from ase.data import covalent_radii
@@ -35,7 +36,14 @@ _DOUBLE_BOND = 0.93
 _ON_A_SIDE = 0.5
 
 
-def compare_forms(a: Shape, b: Shape) -> str | None:
+#: How the form of a unit is related to that of another one with the same bonds.
+type Form = Literal["same", "mirrored"]
+
+# The sense in which neighbors follow each other in one of them, and in both.
+_SENSES: tuple[tuple[int, Form], ...] = ((1, "same"), (-1, "mirrored"))
+
+
+def compare_forms(a: Shape, b: Shape) -> Form | None:
     """Compare the forms of two units with the same bonds.
 
     Parameters
@@ -51,7 +59,7 @@ def compare_forms(a: Shape, b: Shape) -> str | None:
         are not the same.
     """
     one, other = _Stiff(a), _Stiff(b)
-    for sense, name in ((1, "same"), (-1, "mirrored")):
+    for sense, name in _SENSES:
 
         def agrees(
             i: int, j: int, partners: Mapping[int, int], sense: int = sense

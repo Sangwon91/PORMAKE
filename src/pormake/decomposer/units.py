@@ -10,13 +10,14 @@ from collections import Counter, defaultdict
 from collections.abc import Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field
 from functools import cached_property
+from typing import Literal, override
 
 import ase
 import numpy as np
 from numpy.typing import NDArray
 
 from ..blocks.building_block import BuildingBlock
-from ..blocks.periodic_block import PeriodicBlock
+from ..blocks.periodic_block import Block, PeriodicBlock
 from .crystal import Crystal
 from .cutting import Cuts
 from .elements import HYDROGEN, formula, is_metal
@@ -34,6 +35,9 @@ SAME_ENDS = 0.5
 _ATOMS_WITH_SHAPE = 4
 # How often a copy closer to the middle of a group is made its representative.
 _MAX_MOVES = 5
+
+#: ``"linker"`` for what joins two other units, ``"node"`` for everything else.
+type UnitKind = Literal["node", "linker"]
 
 # One of the fragments to compare: its part, its number there, its shape and its atoms.
 type _Copy = tuple[int, int, Shape, tuple[int, ...]]
@@ -288,15 +292,19 @@ class Unit:
     """
 
     name: str
-    kind: str
-    block: BuildingBlock | PeriodicBlock
+    kind: UnitKind
+    block: Block
     members: list[Member]
     count: int
     known_as: str | None = None
     remark: str = ""
-    # `find_units` always gives it. A block does without it in a test.
-    shape: Shape = field(default=None, repr=False)  # type: ignore[assignment]
+    shape: Shape = field(repr=False, kw_only=True)
     family: str = ""
+
+    @property
+    def is_node(self) -> bool:
+        """bool: Whether the unit is on a vertex of the net."""
+        return self.kind == "node"
 
     @property
     def is_periodic(self) -> bool:
@@ -327,6 +335,7 @@ class Unit:
         """
         return max(float(member.distances.max()) for member in self.members)
 
+    @override
     def __repr__(self) -> str:
         """Return the name, the formula, and how often it occurs."""
         known = f" = {self.known_as}" if self.known_as else ""
@@ -341,18 +350,22 @@ class Unit:
 type UnitCopy = tuple[Unit, Member]
 
 
-def finite(block: BuildingBlock | PeriodicBlock) -> BuildingBlock:
+def finite(block: Block) -> BuildingBlock:
     """Return a block that does not repeat, and refuse any other."""
-    if isinstance(block, PeriodicBlock):
-        raise TypeError(f"{block.name} is a rod or sheet")
-    return block
+    match block:
+        case BuildingBlock():
+            return block
+        case PeriodicBlock():
+            raise TypeError(f"{block.name} is a rod or sheet")
 
 
-def periodic(block: BuildingBlock | PeriodicBlock) -> PeriodicBlock:
+def periodic(block: Block) -> PeriodicBlock:
     """Return a rod or sheet, and refuse any other block."""
-    if not isinstance(block, PeriodicBlock):
-        raise TypeError(f"{block.name} is no rod or sheet")
-    return block
+    match block:
+        case PeriodicBlock():
+            return block
+        case BuildingBlock():
+            raise TypeError(f"{block.name} is no rod or sheet")
 
 
 def shape_of(crystal: Crystal, fragment: Fragment) -> Shape:
@@ -405,7 +418,7 @@ def shape_of(crystal: Crystal, fragment: Fragment) -> Shape:
 
 def block_of(
     name: str, shape: Shape, info: dict[str, object] | None = None
-) -> BuildingBlock | PeriodicBlock:
+) -> Block:
     """Return a shape as a building block.
 
     Parameters
@@ -429,8 +442,9 @@ def block_of(
         positions=shape.positions - center,
         info=info or {},
     )
+    bonds = np.array(shape.bonds, dtype=int)
     if not len(shape.lattice):
-        return BuildingBlock.from_atoms(atoms, name, shape.bonds)
+        return BuildingBlock.from_atoms(atoms, name, bonds)
     cell = np.zeros((3, 3))
     pbc = np.array(
         [False, False, True] if len(shape.lattice) == 1 else [True, True, False]
@@ -438,7 +452,7 @@ def block_of(
     cell[pbc] = shape.lattice
     atoms.set_cell(cell)
     atoms.set_pbc(pbc)
-    return PeriodicBlock.from_atoms(name, atoms, shape.bonds)
+    return PeriodicBlock.from_atoms(name, atoms, bonds)
 
 
 def find_units(
@@ -516,9 +530,9 @@ def _letters(k: int) -> str:
     return text
 
 
-def _kinds(crystal: Crystal, part: Part) -> list[str]:
+def _kinds(crystal: Crystal, part: Part) -> list[UnitKind]:
     """Return for every fragment whether it is a node or a linker."""
-    kinds = [
+    kinds: list[UnitKind] = [
         "node" if fragment.rank or len(near) != 2 else "linker"
         for fragment, near in zip(part.fragments, part.neighbors, strict=True)
     ]

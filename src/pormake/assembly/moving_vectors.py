@@ -16,11 +16,11 @@ from functools import cached_property
 from typing import NamedTuple
 
 import numpy as np
-import scipy.linalg
 import scipy.sparse
-import scipy.sparse.linalg
 from numpy.typing import NDArray
 
+from ..blocks.building_block import BuildingBlock
+from ..blocks.periodic_block import Block, PeriodicBlock
 from .twist import BEND_WEIGHT, cross_rows
 
 UNIT = np.eye(3)
@@ -54,6 +54,27 @@ class Arrangement(NamedTuple):
     centers: NDArray[np.float64]
     rotations: NDArray[np.float64]
     cell: NDArray[np.float64]
+
+
+def moved_block(
+    block: Block,
+    start: NDArray[np.float64],
+    center: NDArray[np.float64],
+    rotation: NDArray[np.float64],
+) -> Block:
+    """Return a copy of a block that is turned about its center and shifted.
+
+    ``start`` and ``center`` are where its center is before and after.
+    """
+    match block:
+        case PeriodicBlock():
+            return block.transformed(rotation, center - start @ rotation)
+        case BuildingBlock():
+            copy = block.copy()
+            copy.atoms.set_positions(
+                (block.atoms.positions - start) @ rotation + center
+            )
+            return copy
 
 
 @dataclass(frozen=True, slots=True)
@@ -124,6 +145,39 @@ class Table:
 type Change = tuple[NDArray[np.int64], NDArray[np.float64] | float]
 
 
+def _of_rows(change: Change, rows: slice | NDArray[np.int64]) -> Change:
+    """Return the change of some of the vectors."""
+    motions, derivatives = change
+    match derivatives:
+        case float() | int():
+            return motions[rows], derivatives
+        case np.ndarray():
+            return motions[rows], derivatives[rows]
+
+
+def _through(matrices: NDArray[np.float64], change: Change) -> Change:
+    """Return the change of a function of vectors with these derivatives."""
+    motions, derivatives = change
+    match derivatives:
+        case float() | int():
+            return motions, matrices * derivatives
+        case np.ndarray():
+            return motions, matrices @ derivatives
+
+
+def _written_out(
+    change: Change,
+) -> tuple[NDArray[np.int64], NDArray[np.float64]]:
+    """Return the change with a matrix for every vector."""
+    motions, derivatives = change
+    match derivatives:
+        case float() | int():
+            each = np.tile(derivatives * UNIT, (len(motions), 1, 1))
+            return motions, each
+        case np.ndarray():
+            return motions, derivatives
+
+
 class Moving:
     """Vectors in space and how they change with the motions of the blocks.
 
@@ -180,10 +234,7 @@ class Moving:
         """Return some of the vectors."""
         return Moving(
             self.value[rows],
-            lambda: [
-                (c[rows], d if isinstance(d, float) else d[rows])
-                for c, d in self.changes
-            ],
+            lambda: [_of_rows(change, rows) for change in self.changes],
         )
 
     def scaled(self, factor: float) -> list[Change]:
@@ -198,10 +249,7 @@ class Moving:
         matrices : numpy.ndarray of shape (m, r, 3)
             Its derivative with respect to each vector.
         """
-        return [
-            (c, matrices * d if isinstance(d, float) else matrices @ d)
-            for c, d in self.changes
-        ]
+        return [_through(matrices, change) for change in self.changes]
 
     def cross(self, other: "Moving") -> "Moving":
         """Return the cross products with other vectors."""
@@ -269,9 +317,7 @@ class Residuals:
         sizes = [np.zeros(1, np.int32)]
         for values, changes in zip(self.values, self.changes, strict=True):
             (m, r), parts, motions = values.shape, [], []
-            for first, derivative in changes():
-                if isinstance(derivative, float):
-                    derivative = np.tile(derivative * UNIT, (m, 1, 1))
+            for first, derivative in map(_written_out, changes()):
                 parts.append(derivative)
                 motions.append(first[:, None] + _STEPS[: derivative.shape[2]])
             blocks = np.concatenate(parts, axis=2)
@@ -388,15 +434,18 @@ def add_closeness(
     close = np.flatnonzero(squares < limits**2)
     if not len(close):
         return
-    if not isinstance(weight, float):
-        weight = weight[close]
+    match weight:
+        case float() | int():
+            factor = weight
+        case np.ndarray():
+            factor = weight[close]
     distances = np.sqrt(squares[close])
 
     def changes() -> list[Change]:
-        inward = -weight / np.maximum(distances, 1e-9)
+        inward = -factor / np.maximum(distances, 1e-9)
         return moving(close).through((inward[:, None] * apart[close])[:, None])
 
-    rows.add((weight * (limits[close] - distances))[:, None], changes)
+    rows.add((factor * (limits[close] - distances))[:, None], changes)
 
 
 def spinning(value: NDArray[np.float64], motions: NDArray[np.int64]) -> Moving:

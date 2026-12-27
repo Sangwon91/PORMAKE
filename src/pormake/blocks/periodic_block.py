@@ -29,7 +29,7 @@ import itertools
 from collections import defaultdict
 from collections.abc import Iterable, Iterator, Mapping, Sequence
 from pathlib import Path
-from typing import NoReturn, Self
+from typing import Any, NoReturn, Self, override
 
 import ase
 import ase.neighborlist
@@ -39,6 +39,7 @@ from ase.data import atomic_numbers, covalent_radii
 from ase.io.extxyz import key_val_dict_to_str, key_val_str_to_dict
 from numpy.typing import ArrayLike, NDArray
 
+from ..platform.ase_values import cell_of
 from ..platform.cif import Bond
 from .block_file import read_building_block_xyz, write_building_block_xyz
 from .building_block import BuildingBlock, Caps, number_caps
@@ -64,6 +65,9 @@ _METALS = [
 
 _ROD = (False, False, True)
 _SHEET = (True, True, False)
+
+#: What a net is made of: a molecule, or a rod or sheet that goes on through the crystal.
+type Block = BuildingBlock | PeriodicBlock
 
 
 class PeriodicBlock:
@@ -196,7 +200,7 @@ class PeriodicBlock:
             atoms.rotate(lattice[0], "z", rotate_cell=True)
         else:
             atoms.rotate(np.cross(*lattice), "z", rotate_cell=True)
-            atoms.rotate(atoms.cell[0], "x", rotate_cell=True)
+            atoms.rotate(cell_of(atoms)[0], "x", rotate_cell=True)
         cell = atoms.cell.array.copy()
         cell[~atoms.pbc] = 0.0
         # Components that vanish by orientation should not carry noise.
@@ -414,7 +418,9 @@ class PeriodicBlock:
             The moved block. Its lattice is moved along.
         """
         block = self.copy()
-        block.atoms.set_positions(self.atoms.positions @ matrix + shift)
+        block.atoms.set_positions(
+            self.atoms.positions @ matrix + np.asarray(shift)
+        )
         block.atoms.set_cell(self.atoms.cell.array @ matrix)
         block.bond_vectors = self.bond_vectors @ matrix
         return block
@@ -504,7 +510,7 @@ class PeriodicBlock:
             filename, self.atoms, self.bonds, self.bond_types, " ".join(header)
         )
 
-    def view(self, *args: object, **kwargs: object) -> None:
+    def view(self, *args: Any, **kwargs: Any) -> None:
         """Open the block in the ASE viewer; arguments are passed on."""
         ase.visualize.view(self.atoms, *args, **kwargs)
 
@@ -519,6 +525,7 @@ class PeriodicBlock:
             f"'{type(self).__name__}' object has no attribute '{name}'"
         )
 
+    @override
     def __repr__(self) -> str:
         """Return the name, the kind and the number of connection points."""
         kind = {1: "rod", 2: "sheet"}[self.periodicity]
@@ -819,7 +826,8 @@ def _unit(
         bonds += zip(owners, itertools.count(len(members)), strict=False)
         return BuildingBlock.from_atoms(atoms, name, bonds)
 
-    lattice = _shortest_basis(periods @ crystal.cell.array, dimension)
+    translations: NDArray[np.float64] = periods @ cell_of(crystal)
+    lattice = _shortest_basis(translations, dimension)
     cell = np.zeros((3, 3))
     pbc = _ROD if dimension == 1 else _SHEET
     cell[list(pbc)] = lattice

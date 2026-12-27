@@ -98,7 +98,7 @@ class Action:
         self,
         values: NDArray[np.float64],
         images: NDArray[np.integer],
-        turns: NDArray[np.float64],
+        turns: NDArray[np.float64] | NDArray[np.int64],
     ) -> NDArray[np.float64]:
         """Return the mean of what all operations make of some vectors.
 
@@ -322,10 +322,13 @@ class Shapes:
         atoms = _turned(model.atoms.vectors[solid], bodies, arrangement)
 
         # Other blocks and elements are far away in additional dimensions.
+        far_by_element = 100.0 * numbers.astype(np.float64)
+
         def labeled(
             positions: NDArray[np.float64], blocks: NDArray[np.int64]
         ) -> NDArray[np.float64]:
-            return np.column_stack([positions, 100.0 * blocks, 100.0 * numbers])
+            far = 100.0 * blocks.astype(np.float64)
+            return np.column_stack([positions, far, far_by_element])
 
         tree = cKDTree(labeled(atoms, bodies)) if len(atoms) else None
 

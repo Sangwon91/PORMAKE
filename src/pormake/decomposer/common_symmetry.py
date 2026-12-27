@@ -429,7 +429,9 @@ def _largest(
     """
     group = _known(symmetry.group)
     whole = np.arange(group.order)
-    queue = [(_rank(group, whole), 0, whole)]
+    queue: list[tuple[tuple[int, bool, int], int, NDArray[np.integer]]] = [
+        (_rank(group, whole), 0, whole)
+    ]
     seen, found, best = set(), [], None
     counter = itertools.count(1)
     looked_at = 0
@@ -449,7 +451,7 @@ def _largest(
             found.append(inside)
             best = size
             continue
-        part = group.subgroup(members)
+        part = group.subgroup(members.astype(np.int64))
         elements = part.slot_permutations[:, 0]
         for _, some, _ in subgroups_of(part):
             smaller = elements[some]
@@ -462,7 +464,9 @@ def _largest(
     return found
 
 
-def _rank(group: NetGroup, members: NDArray[np.int64]) -> tuple[int, bool, int]:
+def _rank(
+    group: NetGroup, members: NDArray[np.integer]
+) -> tuple[int, bool, int]:
     """Return a key that sorts subgroups, the most symmetric ones first."""
     n_shifts = int((members < group.n_t).sum())
     return -len(members), n_shifts == len(members), -n_shifts

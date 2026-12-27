@@ -44,7 +44,7 @@ jobs:
         with:
           enable-cache: true
           cache-suffix: lint
-      # With all dependencies, because mypy reads their types.
+      # With all dependencies, because the type checker reads them.
       - run: make install
       - run: make lint
         env:

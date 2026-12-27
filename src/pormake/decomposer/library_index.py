@@ -2,7 +2,7 @@
 
 import json
 from pathlib import Path
-from typing import Any
+from typing import Any, TypeGuard
 
 # What is known about a file, as JSON holds it. Its keys depend on the ``status``, and
 # an index may come from another version of PORMAKE.
@@ -45,7 +45,12 @@ def read_index(path: Path) -> tuple[dict[str, Entry], int]:
     return entries, n_damaged
 
 
-def _is_entry(entry: object) -> bool:
+def is_done(entry: Entry) -> bool:
+    """Return whether a file gave a result, and not the reason why there is none."""
+    return bool(entry.get("status") == "done")
+
+
+def _is_entry(entry: object) -> TypeGuard[Entry]:
     """Return whether the content of a line describes a file."""
     if not (
         isinstance(entry, dict)
@@ -55,7 +60,7 @@ def _is_entry(entry: object) -> bool:
         and "sha256" in entry
     ):
         return False
-    if entry.get("status") != "done":
+    if not is_done(entry):
         return "status" in entry and "reason" in entry
     units, nets = entry.get("units"), entry.get("nets")
     return (

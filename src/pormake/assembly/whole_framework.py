@@ -7,9 +7,9 @@ import numpy as np
 from numpy.typing import NDArray
 from scipy.optimize import linear_sum_assignment
 
-from ..blocks.periodic_block import PeriodicBlock
+from ..blocks.building_block import BuildingBlock
+from ..blocks.periodic_block import Block, PeriodicBlock
 from ..nets.topology import Topology
-from .edge_ends import Block
 from .framework import Framework, bond_images_of
 from .owners import blocks_of, find_owners, placed_blocks
 
@@ -185,7 +185,9 @@ def inner_ends(block: Block) -> NDArray[np.float64]:
 
     In a rod or sheet, it can be in another period than the connection point.
     """
-    if isinstance(block, PeriodicBlock):
-        return block.connection_points + block.find_anchors()[1]
-    inner: NDArray[np.float64] = block.atoms.positions[block.anchors]
-    return inner
+    match block:
+        case PeriodicBlock():
+            return block.connection_points + block.find_anchors()[1]
+        case BuildingBlock():
+            inner: NDArray[np.float64] = block.atoms.positions[block.anchors]
+            return inner

@@ -36,10 +36,11 @@ import numpy as np
 from numpy.typing import ArrayLike, NDArray
 
 from ..assembly.contacts import CLASH_FRACTION
-from ..assembly.rigid_blocks import Arrangement, RigidBlocks
+from ..assembly.moving_vectors import Arrangement
+from ..assembly.rigid_blocks import RigidBlocks
 from ..assembly.twist import unit
 from ..blocks.building_block import BuildingBlock
-from ..blocks.periodic_block import PeriodicBlock
+from ..blocks.periodic_block import Block, PeriodicBlock
 from .joint_lengths import extension, find_arms, strangeness
 
 # Joints that fit worse than this are not bonds any more (angstrom, degrees).
@@ -65,10 +66,6 @@ _STAY_FACTOR = 1e-3
 # Steps (degrees) in which blocks with two neighbors are turned about the line
 # between them.
 _TURN_STEP = 30
-
-
-# What a net is made of.
-type Block = BuildingBlock | PeriodicBlock
 
 
 class PeriodicBuildError(ValueError):
@@ -130,7 +127,7 @@ class BlockNet:
         for k, (block, rows) in enumerate(
             zip(self.blocks, self.periods, strict=True)
         ):
-            rank = block.periodicity if isinstance(block, PeriodicBlock) else 0
+            rank = block.periodicity
             # NumPy 1.26 has no rank for a matrix without rows.
             if len(rows) != rank or (
                 rank and np.linalg.matrix_rank(np.reshape(rows, (-1, 3))) < rank
@@ -256,14 +253,7 @@ class Solution:
 
     def turned(self, turn: NDArray[np.float64]) -> "Solution":
         """Return the solution after a rotation of the whole crystal."""
-        blocks: list[Block] = []
-        for block in self.blocks:
-            if isinstance(block, PeriodicBlock):
-                blocks.append(block.transformed(turn))
-                continue
-            moved = block.copy()
-            moved.atoms.set_positions(block.atoms.positions @ turn)
-            blocks.append(moved)
+        blocks: list[Block] = [block.transformed(turn) for block in self.blocks]
         return replace(self, cell=self.cell @ turn, blocks=blocks)
 
     def check(self, name: str) -> None:
@@ -346,8 +336,6 @@ def regular_start(
     for body, (block, rows) in enumerate(
         zip(net.blocks, net.periods, strict=True)
     ):
-        if not isinstance(block, PeriodicBlock):
-            continue
         for row, vector in zip(rows, block.lattice, strict=False):
             edges.append((body, body, row, np.linalg.norm(vector)))
     ends = np.zeros((len(edges), n))
@@ -514,12 +502,16 @@ def _reaching(block: Block, moves: NDArray[np.float64]) -> Block:
     positions = block.atoms.positions.copy()
     positions[points] += steps
     moved.atoms.set_positions(positions)
-    if isinstance(moved, PeriodicBlock):
-        for bond, (i, j) in enumerate(moved.bonds.tolist()):
-            if i in points:
-                moved.bond_vectors[bond] -= steps[points.index(i)]
-            elif j in points:
-                moved.bond_vectors[bond] += steps[points.index(j)]
+    match moved:
+        case BuildingBlock():
+            # Its bonds follow from the positions.
+            pass
+        case PeriodicBlock():
+            for bond, (i, j) in enumerate(moved.bonds.tolist()):
+                if i in points:
+                    moved.bond_vectors[bond] -= steps[points.index(i)]
+                elif j in points:
+                    moved.bond_vectors[bond] += steps[points.index(j)]
     return moved
 
 
@@ -683,20 +675,22 @@ class Start:
 
 def outward(block: Block) -> NDArray[np.float64]:
     """Return the unit vectors along the bonds to all connection points."""
-    points = block.connection_point_indices.tolist()
-    if not isinstance(block, PeriodicBlock):
-        held = block.atoms.positions[block.anchors]
-        bonds: NDArray[np.float64] = unit(block.connection_points - held)
-        return bonds
-    directions = np.zeros((len(points), 3))
-    for (i, j), vector in zip(
-        block.bonds.tolist(), block.bond_vectors, strict=True
-    ):
-        if i in points:
-            directions[points.index(i)] = -unit(vector)
-        elif j in points:
-            directions[points.index(j)] = unit(vector)
-    return directions
+    match block:
+        case BuildingBlock():
+            held = block.atoms.positions[block.anchors]
+            bonds: NDArray[np.float64] = unit(block.connection_points - held)
+            return bonds
+        case PeriodicBlock():
+            points = block.connection_point_indices.tolist()
+            directions = np.zeros((len(points), 3))
+            for (i, j), vector in zip(
+                block.bonds.tolist(), block.bond_vectors, strict=True
+            ):
+                if i in points:
+                    directions[points.index(i)] = -unit(vector)
+                elif j in points:
+                    directions[points.index(j)] = unit(vector)
+            return directions
 
 
 def _rotation(covariance: NDArray[np.float64]) -> NDArray[np.float64]:
@@ -797,18 +791,21 @@ def finish(
     placed = model.placed_blocks(arrangement)
     strains = []
     for k, (block, rows) in enumerate(zip(placed, net.periods, strict=True)):
-        if not len(rows) or not isinstance(block, PeriodicBlock):
-            strains.append(0.0)
-            continue
-        wanted = np.asarray(rows) @ cell
-        change = np.linalg.pinv(block.lattice) @ (wanted - block.lattice)
-        strains.append(float(np.linalg.norm(change, 2)))
-        center = arrangement.centers[k]
-        placed[k] = (
-            block.transformed(np.eye(3), -center)
-            .fitted([1] * len(rows), wanted)
-            .transformed(np.eye(3), center)
-        )
+        match block:
+            case BuildingBlock():
+                strains.append(0.0)
+            case PeriodicBlock():
+                wanted = np.asarray(rows) @ cell
+                change = np.linalg.pinv(block.lattice) @ (
+                    wanted - block.lattice
+                )
+                strains.append(float(np.linalg.norm(change, 2)))
+                center = arrangement.centers[k]
+                placed[k] = (
+                    block.transformed(np.eye(3), -center)
+                    .fitted([1] * len(rows), wanted)
+                    .transformed(np.eye(3), center)
+                )
     gaps, bends = _measure(net, placed, cell)
     contact = min(1.0, model.closest(arrangement) * CLASH_FRACTION)
     placed = [

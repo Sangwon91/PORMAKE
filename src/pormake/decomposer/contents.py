@@ -9,11 +9,13 @@ can balance tells that something is missing in the file.
 from collections import Counter, defaultdict
 from collections.abc import Collection, Hashable, Iterable, Sequence
 from dataclasses import dataclass, field
+from typing import Literal, override
 
 import numpy as np
 from ase.data import atomic_numbers, chemical_symbols
 from numpy.typing import NDArray
 
+from ..platform.ase_values import symbols_of
 from .bonding import Contact
 from .crystal import Crystal, SetAside
 from .elements import CARBON, HYDROGEN, formula, is_metal
@@ -103,6 +105,10 @@ _OXIDATION_STATES = {
 }
 
 
+#: What a part of a crystal can be, see :class:`Content`.
+type ContentKind = Literal["framework", "ligand", "guest", "ion", "left out"]
+
+
 @dataclass(frozen=True, eq=False)
 class Content:
     """One kind of thing in the crystal.
@@ -128,7 +134,7 @@ class Content:
         What else there is to know.
     """
 
-    kind: str
+    kind: ContentKind
     formula: str
     name: str
     count: int
@@ -136,6 +142,7 @@ class Content:
     atoms: tuple[int, ...]
     note: str = ""
 
+    @override
     def __str__(self) -> str:
         """Return one line for a summary."""
         text = f"{self.count} {self.formula}"
@@ -398,7 +405,7 @@ class _Judge:
         else:
             charge = found.value
         name = _NAMES.get((text, charge), "")
-        kind = "ion" if charge else "guest"
+        kind: ContentKind = "ion" if charge else "guest"
         return Content(kind, text, name, 1, charge, atoms, note)
 
 
@@ -478,18 +485,20 @@ def _ligands(
 def _group(contents: Iterable[Content]) -> list[Content]:
     """Unite equal entries and count them, the most frequent ones first."""
     groups = defaultdict(list)
-    for content in contents:
-        key = content.kind, content.formula, content.name, content.charge
-        groups[(*key, content.note)].append(content)
+    for one in contents:
+        key = one.kind, one.formula, one.name, one.charge, one.note
+        groups[key].append(one)
     united = [
         Content(
-            *key[:3],
+            kind,
+            text,
+            name,
             len(members),
-            key[3],
+            charge,
             tuple(i for content in members for i in content.atoms),
-            key[4],
+            note,
         )
-        for key, members in groups.items()
+        for (kind, text, name, charge, note), members in groups.items()
     ]
     return sorted(united, key=lambda c: (c.kind != "ligand", -len(c.atoms)))
 
@@ -683,9 +692,9 @@ def without(crystal: Crystal, atoms: Collection[int], reason: str) -> Crystal:
     gone[list(atoms)] = True
     new = np.cumsum(~gone) - 1
     kept = ~gone[crystal.bonds].any(axis=1)
+    symbols = symbols_of(crystal.atoms)
     removed = Counter(
-        (crystal.labels[i], crystal.atoms.symbols[i])
-        for i in np.flatnonzero(gone)
+        (crystal.labels[i], symbols[i]) for i in np.flatnonzero(gone)
     )
     types = crystal.bond_types
     return Crystal(

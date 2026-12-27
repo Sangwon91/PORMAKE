@@ -1,13 +1,14 @@
 """New materials from a crystal by exchanging its building units."""
 
 from collections.abc import Mapping
-from typing import Protocol, TypedDict
+from typing import Protocol, TypedDict, override
 
 from ..assembly.framework import Framework
-from ..rods_sheets.block_net import Block
+from ..blocks.periodic_block import Block
 from .any_directions import build_any
 from .errors import DecompositionError
 from .framework_net import FrameworkNet
+from .options import STARTING_NETS, StartingNet
 from .rebuild import build_from_slots, fill_slots, with_single_edges
 from .units import Unit
 from .whole_crystal import build_in_crystal, slots_of_nets
@@ -36,15 +37,17 @@ class Decomposed(Protocol):
     @property
     def name(self) -> str:
         """str: Name of the crystal."""
+        ...
 
     def find(self, name: str) -> list[Unit]:
         """Return the units with a name."""
+        ...
 
 
 class BuildOptions(TypedDict, total=False):
     """The options of :meth:`Design.build`."""
 
-    net: str
+    net: StartingNet
     framework: int | None
 
 
@@ -102,7 +105,7 @@ class Design:
         return Design(self.decomposition, chosen)
 
     def build(
-        self, *, net: str = "crystal", framework: int | None = None
+        self, *, net: StartingNet = "crystal", framework: int | None = None
     ) -> Framework:
         """Build the structure.
 
@@ -137,17 +140,19 @@ class Design:
         DecompositionError
             If the blocks cannot be joined, with the reason.
         """
-        if net not in ("crystal", "ideal"):
+        if net not in STARTING_NETS:
             raise ValueError(f"net must be 'crystal' or 'ideal', not {net!r}")
         frameworks = self.decomposition.frameworks
-        if net == "crystal":
-            chosen = (
-                frameworks if framework is None else [frameworks[framework]]
-            )
-            return build_in_crystal(
-                chosen, self.blocks, is_whole=framework is None
-            )
-        return self._build_ideal(frameworks[framework or 0])
+        match net:
+            case "crystal":
+                chosen = (
+                    frameworks if framework is None else [frameworks[framework]]
+                )
+                return build_in_crystal(
+                    chosen, self.blocks, is_whole=framework is None
+                )
+            case "ideal":
+                return self._build_ideal(frameworks[framework or 0])
 
     def _build_ideal(self, chosen: FrameworkNet) -> Framework:
         """Build one framework on the regular geometry of its net."""
@@ -176,6 +181,7 @@ class Design:
         ).holding([unit.name for unit, _ in units])
         return framework
 
+    @override
     def __repr__(self) -> str:
         """Return what is exchanged."""
         exchanged = ", ".join(

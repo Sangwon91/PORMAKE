@@ -28,6 +28,7 @@ from numpy.typing import ArrayLike
 
 from .building_block import BuildingBlock
 from .metal_bonds import BONDS
+from .metals import is_element
 
 NAME = re.compile(r"N_([a-z_]+)_([A-Z][a-z]?)")
 
@@ -114,7 +115,7 @@ def single_atom(
             f"unknown geometry {geometry!r}, choose one of: "
             + ", ".join(GEOMETRIES)
         )
-    if symbol == "X" or symbol not in atomic_numbers:
+    if not is_element(symbol):
         raise ValueError(f"unknown element: {symbol!r}")
     if arm is None:
         if symbol not in ELEMENTS:
@@ -129,7 +130,7 @@ def single_atom(
     return BuildingBlock.from_atoms(
         ase.Atoms([symbol] + ["X"] * n, np.vstack([np.zeros(3), points])),
         f"N_{geometry}_{symbol}",
-        bonds=[(0, i) for i in range(1, n + 1)],
+        bonds=np.array([[0, i] for i in range(1, n + 1)]),
     )
 
 
@@ -177,7 +178,7 @@ def explain(name: str) -> str:
         A sentence, or an empty string if the name has another form.
     """
     found = NAME.fullmatch(name)
-    if found is None or found[2] not in atomic_numbers or found[2] == "X":
+    if found is None or not is_element(found[2]):
         return ""
     if found[1] in GEOMETRIES:
         return (

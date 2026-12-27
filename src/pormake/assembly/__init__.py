@@ -6,6 +6,7 @@ The modules are the stages of one calculation. See the handbook for their order.
 # The modules that other folders may use.
 __all__ = [
     "atom_symmetry",
+    "block_periods",
     "builder",
     "capping",
     "contacts",
@@ -18,6 +19,7 @@ __all__ = [
     "framework",
     "framework_draws",
     "locator",
+    "moving_vectors",
     "net_symmetry",
     "owners",
     "resting_blocks",

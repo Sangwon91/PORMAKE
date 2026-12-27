@@ -10,13 +10,20 @@ from dataclasses import replace
 import numpy as np
 from numpy.typing import NDArray
 
+from ..platform.ase_values import cell_of
 from ..platform.log import logger
 from . import settling
 from .contacts import CLASH_FRACTION
 from .draft import SAME_STRAIN, Draft, connect
-from .edge_ends import Blocks, EdgeEnds, Permutations, filled, list_joints
+from .edge_ends import (
+    Blocks,
+    EdgeEnds,
+    Permutations,
+    filled,
+    list_joints,
+    resize,
+)
 from .layers import finite_axes, pack
-from .scaler import _resize
 from .task import Task
 
 
@@ -43,7 +50,7 @@ def settle_draft(task: Task, draft: Draft) -> Draft:
     slots = [*placed]
     different = {id(bb): bb for bb in draft.blocks if bb is not None}
     if any(bb.open_ends.size for bb in different.values()):
-        cell = draft.net.atoms.cell[:]
+        cell = cell_of(draft.net.atoms)
         return replace(
             draft,
             settled=settling.Settled(
@@ -53,7 +60,7 @@ def settle_draft(task: Task, draft: Draft) -> Draft:
     structure = (
         [*placed.values()],
         _list_joints(edges, draft.located_bbs, draft.permutations, slots),
-        draft.net.atoms.cell[:],
+        cell_of(draft.net.atoms),
     )
     if task.options.may_settle:
         # A net that can fold up freely got its volume from the scaler.
@@ -70,15 +77,15 @@ def settle_draft(task: Task, draft: Draft) -> Draft:
     centers = draft.net.atoms.positions.copy()
     nodes = draft.net.node_indices
     centers[nodes] = [filled(located_bbs, slot).centroid for slot in nodes]
-    net = _resize(
+    net = resize(
         draft.net, edges, centers @ np.linalg.inv(settled.cell), settled.cell
     )
-    pack(net, located_bbs, task.options.gap, task.topology.atoms.cell[:])
+    pack(net, located_bbs, task.options.gap, cell_of(task.topology.atoms))
     accepted = max(settled.strain_before, settled.strain)
     if finite_axes(net):
         # Layers and rods may touch now, or may not any more.
         blocks = [filled(located_bbs, slot) for slot in slots]
-        packed = settling.unsettled(blocks, structure[1], net.atoms.cell[:])
+        packed = settling.unsettled(blocks, structure[1], cell_of(net.atoms))
         settled = replace(settled, strain=packed.strain)
     result = replace(
         draft,

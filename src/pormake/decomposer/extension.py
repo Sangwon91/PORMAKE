@@ -24,6 +24,7 @@ from collections import Counter, defaultdict
 from collections.abc import Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field
 from functools import cached_property
+from typing import override
 
 import numpy as np
 from numpy.typing import NDArray
@@ -32,6 +33,7 @@ from scipy.spatial.distance import cdist
 from ..database import Database
 from ..database.net_identity import NetIdentity, identify
 from ..nets.periodic_graph import PeriodicGraph
+from ..platform.ase_values import cell_of
 from .crystal import Crystal
 from .cutting import find_cuts
 from .errors import DecompositionError
@@ -78,13 +80,11 @@ class ExtensionNet(NamedNet):
         The donors at every point, and the atoms of every branch point.
     is_point : list of bool
         Whether a vertex is a point of extension or a branch point.
-    periodicity : int
-        Number of directions in which the net repeats.
+    rank : int
+        Number of directions in which the framework repeats.
     copies : int
         How many separate frameworks the lattice vectors of the crystal make of
         this one.
-    problem : str
-        Why there is no net, empty if there is one.
     database : Database
         Known nets.
     """
@@ -94,12 +94,26 @@ class ExtensionNet(NamedNet):
     positions: NDArray[np.float64]
     atoms: list[tuple[int, ...]]
     is_point: list[bool]
-    periodicity: int
+    rank: int
     copies: int
-    problem: str
     database: Database = field(repr=False)
 
     @cached_property
+    @override
+    def problem(self) -> str:
+        """str: Why there is no net, empty if there is one."""
+        if self.graph is None:
+            return "its points of extension make no net"
+        return ""
+
+    @property
+    @override
+    def periodicity(self) -> int:
+        """int: Number of directions in which the net repeats."""
+        return self.rank
+
+    @cached_property
+    @override
     def identity(self) -> NetIdentity | None:
         """NetIdentity or None: Which known net this is."""
         if self.graph is None:
@@ -107,6 +121,7 @@ class ExtensionNet(NamedNet):
         return identify(self.graph, self.database)
 
     @cached_property
+    @override
     def coordination(self) -> dict[tuple[str, int], int]:
         """dict: Number of vertices per cell, by kind and by neighbors."""
         if self.graph is None:
@@ -121,6 +136,7 @@ class ExtensionNet(NamedNet):
             )
         )
 
+    @override
     def __repr__(self) -> str:
         """Return the name of the net and its size."""
         return f"ExtensionNet: {self.describe()}, {len(self.atoms)} vertices"
@@ -428,7 +444,7 @@ class _Sketch(Framework):
         ends = np.array(
             [(number[u], number[v]) for u, v, _ in edges], dtype=int
         ).reshape(-1, 2)
-        crystal_cell = self.crystal.atoms.cell.array
+        crystal_cell = cell_of(self.crystal.atoms)
         cell = basis @ crystal_cell
         places = np.array(
             [
@@ -436,19 +452,18 @@ class _Sketch(Framework):
                 for v, at in zip(kept, homes, strict=True)
             ]
         ).reshape(-1, 3)
-        graph, problem = None, "its points of extension make no net"
+        graph = None
         if len(ends):
             graph = PeriodicGraph(len(kept), ends, images)
-            graph, problem = graph.without_parallel_edges(), ""
+            graph = graph.without_parallel_edges()
         return ExtensionNet(
             graph=graph,
             cell=cell,
             positions=places @ np.linalg.inv(cell),
             atoms=[self.atoms[v] for v in kept],
             is_point=[self.is_point[v] for v in kept],
-            periodicity=self.piece.rank,
+            rank=self.piece.rank,
             copies=copies_per_cell(self.piece.lattice),
-            problem=problem,
             database=database,
         )
 

@@ -459,7 +459,9 @@ def _motions(
     # The last columns are the strains that the operations allow.
     symmetric = symmetric[:, : -len(kept_strains(action, layers)) or None]
     return [
-        scipy.sparse.block_diag([blocks, strains.T], "csr")
+        scipy.sparse.csr_matrix(
+            scipy.sparse.block_diag([blocks, strains.T], "csr")
+        )
         for blocks in (symmetric, scipy.sparse.identity(n_turns))
     ]
 

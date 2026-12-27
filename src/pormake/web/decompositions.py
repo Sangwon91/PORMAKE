@@ -13,14 +13,23 @@ from collections import Counter, defaultdict
 from collections.abc import Collection, Iterable, Iterator
 from dataclasses import asdict, dataclass
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, get_args
 
 import numpy as np
 
 from ..blocks.building_block import BuildingBlock
-from ..decomposer import DecompositionError, decompose
+from ..blocks.periodic_block import Block
+from ..decomposer import (
+    Ambiguous,
+    Convention,
+    DecompositionError,
+    Hydrogen,
+    Solvent,
+    StartingNet,
+    decompose,
+)
 from ..platform.cif import Bond
-from .blocks import Block, short_name
+from .blocks import short_name
 from .builds import describe_alone
 from .catalog import block_files, block_structure, describe_block, net_cgd
 from .changes import Changes, change, write_caps, write_changes
@@ -33,12 +42,10 @@ if TYPE_CHECKING:
     from ..decomposer import Decomposition
 
 #: Values of the options of :func:`pormake.decompose`, the default first.
-CHOICES = {
-    "convention": ("blocks", "single-node", "all-node", "ligand"),
-    "solvent": ("keep", "remove"),
-    "hydrogen": ("report", "add"),
-    "ambiguous": ("raise", "accept"),
-}
+CONVENTIONS: tuple[Convention, ...] = get_args(Convention.__value__)
+SOLVENTS: tuple[Solvent, ...] = get_args(Solvent.__value__)
+HYDROGENS: tuple[Hydrogen, ...] = get_args(Hydrogen.__value__)
+AMBIGUOUS: tuple[Ambiguous, ...] = get_args(Ambiguous.__value__)
 #: How long the crystal is built again and compared, and the longest time that
 #: a visitor may ask for.
 SECONDS = 20
@@ -56,11 +63,11 @@ class Options:
     The attributes are its arguments.
     """
 
-    convention: str = "blocks"
-    solvent: str = "keep"
-    hydrogen: str = "report"
+    convention: Convention = "blocks"
+    solvent: Solvent = "keep"
+    hydrogen: Hydrogen = "report"
     hydrogen_bonds: bool = False
-    ambiguous: str = "raise"
+    ambiguous: Ambiguous = "raise"
 
     def call(self, filename: str) -> str:
         """Write the call with the options that are not the usual ones."""
@@ -114,7 +121,7 @@ def rebuild(
     options: Options,
     max_atoms: int,
     blocks: dict[str, Block],
-    net: str,
+    net: StartingNet,
     framework: int | None,
     changes: Changes,
     caps: tuple[str | BuildingBlock, str | BuildingBlock | None],
@@ -148,7 +155,7 @@ def rebuild(
             design = parts.replace(blocks)
             _check_size(
                 parts,
-                0 if framework is None and net == "ideal" else framework,
+                _find_framework(net, framework),
                 blocks,
                 max_atoms,
                 changes.n_cells,
@@ -174,7 +181,7 @@ def decomposition_code(
     filename: str,
     options: Options,
     blocks: dict[str, str],
-    net: str,
+    net: StartingNet,
     framework: int | None,
     changes: Changes,
     database: str,
@@ -209,8 +216,8 @@ def decomposition_code(
     names = [*map(short_name, blocks.values()), *changes.describe()]
     title = _title(filename, names)
     arguments = [f"net={quote(net)}"]
-    # On the regular net, the first one is built unless another one is named.
-    if framework is not None and (framework or net == "crystal"):
+    # What is built without a word needs none.
+    if _find_framework(net, framework) != _find_framework(net, None):
         arguments.append(f"framework={framework}")
     lines.append("")
     if blocks:
@@ -230,6 +237,18 @@ def decomposition_code(
     lines += write_changes(changes, caps)
     lines.append(f"framework.write_cif({quote(f'{title}.cif')})")
     return "\n".join(lines) + "\n"
+
+
+def _find_framework(net: StartingNet, framework: int | None) -> int | None:
+    """Return which framework is built, ``None`` for all.
+
+    On the regular net it is always one, the first unless another one is named.
+    """
+    match net:
+        case "ideal":
+            return framework or 0
+        case "crystal":
+            return framework
 
 
 def _title(filename: str, blocks: Iterable[str]) -> str:

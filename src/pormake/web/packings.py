@@ -5,12 +5,17 @@ The functions that do it are those of :mod:`pormake.packing.packing`.
 """
 
 from dataclasses import dataclass
+from typing import Literal
 
 from ..assembly.contacts import CLASH_FRACTION
 from ..assembly.framework import Framework
 from ..packing.packing import (
     STACKINGS,
+    PackingKind,
+    Stacking,
+    has_slip,
     interpenetrate,
+    layers_per_cell,
     max_interpenetration,
     stack_layers,
 )
@@ -19,7 +24,7 @@ from .messages import Facts, SelectionError, allow_more
 #: Largest number of nets in each other, as far as the functions look for it.
 MAX_NETS = 20
 #: Stackings in which a layer moves by a length that one can choose.
-SLIPPED = ("inclined", "serrated")
+SLIPPED = tuple(name for name in STACKINGS if has_slip(name))
 #: What the functions take if nothing is said.
 SLIP = 1.7
 
@@ -30,7 +35,7 @@ class Packing:
 
     Attributes
     ----------
-    stacking : str
+    stacking : Stacking or ""
         One of :data:`pormake.packing.packing.STACKINGS`, empty to leave the layers as
         they are.
     slip, direction, spacing : float or None
@@ -46,7 +51,7 @@ class Packing:
         If the choices do not go together.
     """
 
-    stacking: str = ""
+    stacking: Stacking | Literal[""] = ""
     slip: float = SLIP
     direction: float | None = None
     spacing: float | None = None
@@ -55,11 +60,7 @@ class Packing:
 
     def __post_init__(self) -> None:
         """Refuse what the functions would ignore."""
-        if self.stacking and self.stacking not in STACKINGS:
-            raise SelectionError(
-                f"{self.stacking!r} is no way to stack layers. It must be one "
-                f"of {', '.join(STACKINGS)}."
-            )
+        parse_stacking(self.stacking)
         if self.stacking not in SLIPPED and (
             self.slip != SLIP or self.direction is not None
         ):
@@ -87,7 +88,7 @@ class Packing:
     @property
     def most_copies(self) -> int:
         """int: By how much the number of atoms can grow."""
-        return 2 if self.stacking in ("serrated", "staggered") else self.nets
+        return layers_per_cell(self.stacking) if self.stacking else self.nets
 
     def describe(self) -> str:
         """Return a part for the name of a structure."""
@@ -160,6 +161,27 @@ class Packing:
         if most.copies == 1:
             return {}
         return {"nets": most.copies, "inverted": most.inverted}
+
+
+def parse_stacking(text: str) -> Stacking | Literal[""]:
+    """Read a way to stack layers, or an empty text to leave them as they are."""
+    if not text:
+        return ""
+    if text in STACKINGS:
+        return text
+    raise SelectionError(
+        f"{text!r} is no way to stack layers. It must be one "
+        f"of {', '.join(STACKINGS)}."
+    )
+
+
+def name_pieces(kind: PackingKind) -> str:
+    """Return the word for what a packing consists of."""
+    match kind:
+        case "layers":
+            return "layers"
+        case "interpenetration":
+            return "nets"
 
 
 def _shortest(value: float) -> str:

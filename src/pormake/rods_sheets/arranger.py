@@ -15,8 +15,8 @@ from numpy.typing import NDArray
 
 from ..assembly.contacts import CLASH_FRACTION
 from ..assembly.twist import STRETCH_WEIGHT, unit
-from ..blocks.periodic_block import PeriodicBlock
-from .block_net import Block, PeriodicBuildError, Solution, solve
+from ..blocks.periodic_block import Block, PeriodicBlock
+from .block_net import PeriodicBuildError, Solution, solve
 from .mixed_arrangement import Arrangement, Origin
 from .small_net import SmallNet
 from .wiring import (
@@ -235,10 +235,12 @@ class Arranger(ABC):
         return block
 
     def reach(self, block: Block) -> float:
-        """Return how far the connection points of a block are from its middle."""
+        """Return how far the connection points of a block are from its middle.
+
+        For a rod it is the distance from its axis.
+        """
         own = block.connection_points - block.connection_points.mean(axis=0)
-        if isinstance(block, PeriodicBlock):
-            own = own - own @ np.linalg.pinv(block.lattice) @ block.lattice
+        own = own - own @ np.linalg.pinv(block.lattice) @ block.lattice
         return float(np.linalg.norm(own, axis=1).mean())
 
     def scale(self) -> float:

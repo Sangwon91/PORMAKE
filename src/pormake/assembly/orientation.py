@@ -286,7 +286,7 @@ class NodeOrientations:
         best = cost_per_cell((2, 2, 2))
         if best > wanted:
             return None
-        doublings = sorted(product((1, 2), (1, 2), (1, 2)), key=np.prod)
+        doublings = sorted(product((1, 2), (1, 2), (1, 2)), key=math.prod)
         return next(
             (
                 repeats
@@ -576,32 +576,29 @@ def _rate_edge(
             ends, edge.connections, (1, -1), strict=True
         )
     )
-    length = 0.0
-    if linker is not None:
+    if linker is None:
+        length = 0.0
+        energies, best = _face_each_other(first, second, length)
+        energies = energies + CLASH_WEIGHT * _overlap(ends, edge)
+    else:
         order = np.asarray(permutation)
         start, stop = linker.connection_points[order]
-        length = np.linalg.norm(stop - start)
-
-    if linker is None or groups is None or groups.joins_nodes:
-        # The nodes face each other.
-        energies = joint_energy(
-            first[:, np.newaxis], second[np.newaxis], length
-        )
-        best = joint_energy(first[:1], second[0].turned(TWISTS), length).min()
-        if linker is None:
-            energies = energies + CLASH_WEIGHT * _overlap(ends, edge)
-    else:
-        # The linker is free to turn, so every angle between the nodes and
-        # the linker is possible, but not independently of each other.
-        both = []
-        own_frame = axis_frame(stop - start)
-        for tips, point, side in zip(
-            (first, second), order, (-1, 1), strict=True
-        ):
-            own = groups.tips(point, own_frame, side).turned(TWISTS)
-            both.append(joint_energy(tips[:, np.newaxis], own))
-        best = both[0].min() + both[1].min()
-        energies = np.min(both[0][:, np.newaxis] + both[1], axis=-1)
+        span = stop - start
+        length = float(np.linalg.norm(span))
+        if groups is None or groups.joins_nodes:
+            energies, best = _face_each_other(first, second, length)
+        else:
+            # The linker is free to turn, so every angle between the nodes and
+            # the linker is possible, but not independently of each other.
+            both = []
+            own_frame = axis_frame(span)
+            for tips, point, side in zip(
+                (first, second), order, (-1, 1), strict=True
+            ):
+                own = groups.tips(point, own_frame, side).turned(TWISTS)
+                both.append(joint_energy(tips[:, np.newaxis], own))
+            best = both[0].min() + both[1].min()
+            energies = np.min(both[0][:, np.newaxis] + both[1], axis=-1)
 
     starts, stops = (
         view.arms[:, connection]
@@ -638,6 +635,18 @@ def _count_lonely(
         (first != other) + 1 * (second != one),
     )
     return costs
+
+
+def _face_each_other(
+    first: Tips, second: Tips, length: float
+) -> tuple[NDArray[np.float64], float]:
+    """Return the energies of nodes that face each other, and the lowest possible.
+
+    ``length`` is that of a straight linker between them.
+    """
+    energies = joint_energy(first[:, np.newaxis], second[np.newaxis], length)
+    best = joint_energy(first[:1], second[0].turned(TWISTS), length).min()
+    return energies, best
 
 
 def _overlap(ends: Sequence[_Placed], edge: EdgeEnds) -> NDArray[np.float64]:

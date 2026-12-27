@@ -195,7 +195,7 @@ class _Rows:
         worth = np.array(list(problem.pairs.values()), dtype=float)
         cost = np.array([cost for *_, cost in problem.counts])
         self.costs = np.concatenate([order - problem.value, cost, cost, -worth])
-        self.integrality = np.zeros(n + 2 * m + p)
+        self.integrality = np.zeros(n + 2 * m + p, dtype=int)
         self.integrality[:n] = 1
         self.upper = np.concatenate([np.ones(n), np.full(2 * m, n), np.ones(p)])
         self._entries: list[tuple[int, int, float]] = []

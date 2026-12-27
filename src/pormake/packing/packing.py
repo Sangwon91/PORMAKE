@@ -45,13 +45,14 @@ with these entries:
 """
 
 import math
-from typing import NamedTuple
+from typing import Literal, NamedTuple, get_args
 
 import numpy as np
 from numpy.typing import ArrayLike, NDArray
 
 from ..assembly.contacts import CLASH_FRACTION
 from ..assembly.framework import Framework
+from ..platform.ase_values import cell_of
 from ..platform.log import logger
 from .copying import (
     CopyPacking,
@@ -63,6 +64,7 @@ from .copying import (
 )
 from .interpenetration import Nets, explain_no_room
 from .stacked_layers import (
+    Layer,
     best_direction,
     explain_overlap,
     find_layer,
@@ -90,12 +92,35 @@ class MostCopies(NamedTuple):
     room: float
 
 
-STACKINGS = ("eclipsed", "inclined", "serrated", "staggered", "abc")
+#: What a packing consists of: layers on top of each other, or nets in each other.
+type PackingKind = Literal["layers", "interpenetration"]
+#: The ways to stack layers that have a name, see :func:`stack_layers`.
+type Stacking = Literal["eclipsed", "inclined", "serrated", "staggered", "abc"]
+
+STACKINGS: tuple[Stacking, ...] = get_args(Stacking.__value__)
+
+
+def has_slip(stacking: Stacking) -> bool:
+    """Tell whether a layer moves by a length that one can choose."""
+    match stacking:
+        case "inclined" | "serrated":
+            return True
+        case "eclipsed" | "staggered" | "abc":
+            return False
+
+
+def layers_per_cell(stacking: Stacking) -> int:
+    """Return how many layers it takes until they repeat."""
+    match stacking:
+        case "eclipsed" | "inclined" | "abc":
+            return 1
+        case "serrated" | "staggered":
+            return 2
 
 
 def stack_layers(
     framework: Framework,
-    stacking: str | ArrayLike,
+    stacking: Stacking | ArrayLike,
     *,
     slip: float = 1.7,
     direction: float | None = None,
@@ -163,8 +188,9 @@ def stack_layers(
     A warning tells if atoms of different layers overlap, and which spacing would
     give them room.
     """
-    steps = _given_steps(stacking)
-    if direction is not None and stacking not in ("inclined", "serrated"):
+    given = _read_stacking(stacking)
+    slips = isinstance(given, str) and has_slip(given)
+    if direction is not None and not slips:
         raise ValueError(
             "direction applies to 'inclined' and 'serrated' only; to move the "
             "layers in another way, pass their offsets as stacking"
@@ -178,20 +204,12 @@ def stack_layers(
 
     layer = find_layer(framework)
     spacing = layer.spacing if spacing is None else float(spacing)
-    angle: float | None = None
-    if steps is None:
-        if stacking == "eclipsed":
-            steps = np.zeros((1, 2))
-        elif stacking in ("inclined", "serrated"):
-            signs = [1] if stacking == "inclined" else [1, -1]
-            if direction is None:
-                direction = best_direction(layer, slip, signs, spacing)
-            angle = float(direction)
-            steps = np.outer(signs, layer.slipped(slip, angle))
-        else:
-            signs = [1] if stacking == "abc" else [1, -1]
-            steps = np.outer(signs, pore_offset(layer, signs, spacing))
-    name = stacking if isinstance(stacking, str) else "custom"
+    match given:
+        case str():
+            name = given
+            steps, angle = _choose_steps(given, layer, slip, direction, spacing)
+        case np.ndarray():
+            name, steps, angle = "custom", given, None
 
     n = len(steps)
     room = layer.room(steps, spacing)
@@ -304,7 +322,7 @@ def interpenetrate(
             raise ValueError(explain_no_room(nets, copies, inverted))
         shifts, room = found
 
-    cell = framework.atoms.cell.array
+    cell = cell_of(framework.atoms)
     signs = [-1 if inverted and k % 2 else 1 for k in range(copies)]
     summary = f"{copies} interpenetrating cop{'ies' if copies > 1 else 'y'}"
     if copies == 1:
@@ -383,17 +401,21 @@ def _count(value: float, name: str) -> int:
     return int(value)
 
 
-def _given_steps(stacking: str | ArrayLike) -> NDArray[np.float64] | None:
-    """Return the offsets that the user listed, ``None`` for a name."""
-    if isinstance(stacking, str):
-        if stacking not in STACKINGS:
+def _read_stacking(
+    stacking: Stacking | ArrayLike,
+) -> Stacking | NDArray[np.float64]:
+    """Return the name of a stacking, or the offsets that the user listed."""
+    match stacking:
+        case str():
+            if stacking in STACKINGS:
+                return stacking
             raise ValueError(
                 f"unknown stacking {stacking!r}; choose one of "
                 f"{', '.join(STACKINGS)}, or list the offset from each layer to "
                 "the next, for example [(0.5, 0), (-0.5, 0)]"
             )
-        return None
-    steps = np.array(stacking, dtype=float)
+        case _:
+            steps = np.array(stacking, dtype=float)
     if steps.ndim != 2 or steps.shape[1] != 2 or not len(steps):
         raise ValueError(
             "stacking must be a name or a list with one pair of numbers for "
@@ -404,20 +426,44 @@ def _given_steps(stacking: str | ArrayLike) -> NDArray[np.float64] | None:
     return steps
 
 
+def _choose_steps(
+    stacking: Stacking,
+    layer: Layer,
+    slip: float,
+    direction: float | None,
+    spacing: float,
+) -> tuple[NDArray[np.float64], float | None]:
+    """Return the offsets of a stacking with a name, and the direction of a slip."""
+    match stacking:
+        case "eclipsed":
+            return np.zeros((1, 2)), None
+        case "inclined" | "abc":
+            signs = [1]
+        case "serrated" | "staggered":
+            signs = [1, -1]
+    match stacking:
+        case "inclined" | "serrated":
+            if direction is None:
+                direction = best_direction(layer, slip, signs, spacing)
+            angle = float(direction)
+            return np.outer(signs, layer.slipped(slip, angle)), angle
+        case "staggered" | "abc":
+            return np.outer(signs, pore_offset(layer, signs, spacing)), None
+
+
 def _given_shifts(shift: ArrayLike, copies: int) -> NDArray[np.float64]:
     """Return the position of every copy, the first one at 0."""
-    shift = np.array(shift, dtype=float)
-    if not np.isfinite(shift).all():
+    given = np.array(shift, dtype=np.float64)
+    if not np.isfinite(given).all():
         raise ValueError("shift must consist of finite numbers")
-    if shift.shape == (3,):
-        multiples: NDArray[np.float64] = np.arange(copies)[:, None] * shift
-        return multiples
-    if shift.size == 0 and copies == 1:
+    if given.shape == (3,):
+        return np.arange(copies)[:, None] * given
+    if given.size == 0 and copies == 1:
         return np.zeros((1, 3))
-    if shift.shape != (copies - 1, 3):
+    if given.shape != (copies - 1, 3):
         raise ValueError(
             f"shift must be one vector of three numbers, or a list of "
             f"{copies - 1} such vectors for {copies} copies, not an array of "
-            f"shape {shift.shape}"
+            f"shape {given.shape}"
         )
-    return np.vstack([np.zeros(3), shift])
+    return np.vstack([np.zeros(3), given])

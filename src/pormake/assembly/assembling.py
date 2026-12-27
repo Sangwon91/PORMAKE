@@ -11,6 +11,7 @@ from numpy.typing import NDArray
 
 from ..blocks.building_block import BuildingBlock
 from ..nets.topology import Topology
+from ..platform.ase_values import cell_of
 from ..platform.local_structure import LocalStructure
 from .draft import Draft, connect, groups_of
 from .edge_ends import Blocks, EdgeEnds, Permutations, filled
@@ -81,7 +82,7 @@ def assemble(
             _close_gaps(net, edges, located_bbs, permutations)
         groups = groups_of(blocks, located_bbs)
         linkers = lay_linkers(
-            edges, net.atoms.cell[:], located_bbs, permutations, groups
+            edges, cell_of(net.atoms), located_bbs, permutations, groups
         )
         for slot, linker in linkers.items():
             groups[slot] = filled(groups, slot).moved(linker)
@@ -92,7 +93,7 @@ def assemble(
 
     for slot, linker in linkers.items():
         located_bbs[slot] = linker
-    pack(net, located_bbs, options.gap, topology.atoms.cell[:])
+    pack(net, located_bbs, options.gap, cell_of(topology.atoms))
 
     return Draft(
         blocks=blocks,
@@ -153,7 +154,7 @@ def _close_gaps(
     permutations : list
         Connection-point permutations by slot.
     """
-    cell = net.atoms.cell[:]
+    cell = cell_of(net.atoms)
     number = {int(slot): n for n, slot in enumerate(net.node_indices)}
     # The sum of all squared gaps is smallest where its gradient vanishes.
     # Moving all blocks together changes nothing, so a weak pull holds them.
@@ -217,7 +218,7 @@ def place_linkers(
             filled(bbs, node).connection_points[point]
             for node, point in edge.points(permutations)
         )
-        stop = stop + np.array(edge.image) @ net.atoms.cell[:]
+        stop = stop + np.array(edge.image) @ cell_of(net.atoms)
         target = LocalStructure(np.array([start, stop]), edge.nodes)
         located, _ = locator.locate_with_permutation(
             target, linker, filled(permutations, edge.slot)

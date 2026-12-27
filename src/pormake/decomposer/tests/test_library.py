@@ -106,6 +106,14 @@ def test_libraries_that_were_filled_at_the_same_time_become_one(
         whole.merge(tmp_path / "nowhere")
 
 
+def test_what_is_no_file_and_no_library_is_refused(tmp_path):
+    library = Library(tmp_path)
+    with pytest.raises(TypeError):
+        library.merge(5)
+    with pytest.raises(TypeError):
+        library.add(5)
+
+
 def test_interrupted_work_continues(library, cifs, tmp_path):
     lines = (library.folder / "index.jsonl").read_text().splitlines()
     text = "\n".join([*lines[:2], lines[2][:40]])

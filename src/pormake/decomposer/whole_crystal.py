@@ -18,7 +18,8 @@ from numpy.typing import NDArray
 from ..assembly.doubts import find_doubts
 from ..assembly.framework import Framework
 from ..assembly.resting_blocks import Newcomer, compare_ends
-from ..blocks.periodic_block import PeriodicBlock
+from ..blocks.periodic_block import Block, PeriodicBlock
+from ..platform.ase_values import cell_of
 from ..rods_sheets.block_framework import (
     Edge,
     Slots,
@@ -26,7 +27,7 @@ from ..rods_sheets.block_framework import (
     net_of_slots,
     slots_of,
 )
-from ..rods_sheets.block_net import Block, BlockNet, PeriodicBuildError
+from ..rods_sheets.block_net import BlockNet, PeriodicBuildError
 from ..rods_sheets.changed_net import Places, change
 from .any_directions import AtPlace, in_order, joints_of, rod_at
 from .crystal import Crystal
@@ -94,7 +95,7 @@ def build_in_crystal(
         If the blocks do not fit together, with the reason.
     """
     crystal = frameworks[0].crystal
-    cell = crystal.atoms.cell.array
+    cell = cell_of(crystal.atoms)
     basis, rank = _choose_cell(frameworks, cell, is_whole)
     to_cell = np.linalg.inv(basis)
 
@@ -227,7 +228,7 @@ def _own_rod(
     order = in_order(fragment, member, block)
     lattice = np.array(fragment.lattice, dtype=int)
     # The atoms in the order of the block, in the period in which it has them.
-    cell = crystal.atoms.cell.array
+    cell = cell_of(crystal.atoms)
     along = np.linalg.pinv(shape.lattice)
     start = block.atoms.positions - shape.positions[order]
     steps = np.rint((start - start[0]) @ along).astype(int)
@@ -400,7 +401,9 @@ def _short_pair(vectors: NDArray[np.float64]) -> NDArray[np.int64]:
     """Return the combinations of two vectors that make the shortest pair."""
     normal = np.cross(*vectors)
     _, combined = ase.geometry.minkowski_reduce(
-        np.vstack([vectors, normal]), pbc=[True, True, False]
+        np.vstack([vectors, normal]),
+        # ASE takes one value for each direction, too, but has no annotation.
+        pbc=[True, True, False],  # pyright: ignore[reportArgumentType]
     )
     pair: NDArray[np.int64] = np.asarray(combined)[:2, :2]
     return pair

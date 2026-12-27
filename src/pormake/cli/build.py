@@ -5,21 +5,27 @@ import sys
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from . import arguments
+from .arguments import (
+    Commands,
+    amount,
+    length,
+    position,
+    seed,
+    split_pairs,
+)
 from .build_report import print_report
 from .messages import UsageError, explain, show_only_warnings
 
 if TYPE_CHECKING:
     from ..assembly.framework import Framework
-    from ..blocks.building_block import BuildingBlock
-    from ..blocks.periodic_block import PeriodicBlock
+    from ..blocks.periodic_block import Block
     from ..nets.topology import Topology
     from ..web.defects import Defects, PlaceType
     from ..web.packings import Packing
     from ..web.selection import Selection
 
 
-def add_to(commands: arguments.Commands) -> None:
+def add_to(commands: Commands) -> None:
     """Describe ``pormake build`` and its options to the parser of the commands."""
     build = commands.add_parser(
         "build",
@@ -61,7 +67,7 @@ def add_to(commands: arguments.Commands) -> None:
     build.add_argument(
         "--max-enlarged-atoms",
         metavar="N",
-        type=arguments.seed,
+        type=seed,
         default=5000,
         help="repeat the cell as often as the blocks need it to arrange "
         "clearly better, unless it gets more atoms than this; 0 never does "
@@ -95,7 +101,7 @@ def add_to(commands: arguments.Commands) -> None:
     build.add_argument(
         "--seed",
         metavar="N",
-        type=arguments.seed,
+        type=seed,
         default=1,
         help="another number draws other linkers and nodes, the same one draws "
         "the same (default: %(default)s)",
@@ -130,7 +136,7 @@ def add_to(commands: arguments.Commands) -> None:
     packing.add_argument(
         "--slip",
         metavar="A",
-        type=arguments.length,
+        type=length,
         help="how far inclined and serrated move a layer in angstrom "
         "(default: 1.7)",
     )
@@ -144,14 +150,14 @@ def add_to(commands: arguments.Commands) -> None:
     packing.add_argument(
         "--spacing",
         metavar="A",
-        type=arguments.amount,
+        type=amount,
         help="distance from one layer to the next in angstrom (default: as "
         "built)",
     )
     packing.add_argument(
         "--interpenetrate",
         metavar="N",
-        type=arguments.position,
+        type=position,
         default=1,
         help="put N nets like this one into each other; if there is no room, "
         "the message says how many have it",
@@ -187,7 +193,7 @@ def add_to(commands: arguments.Commands) -> None:
     build.add_argument(
         "--arrangement",
         metavar="N",
-        type=arguments.position,
+        type=position,
         default=1,
         help="which of the ways to join rods or sheets to write, counted "
         "from the best (default: %(default)s)",
@@ -231,8 +237,8 @@ def run(args: argparse.Namespace) -> None:
     try:
         selection = s.Selection(
             nets.Net(args.topology, nets.parse_supercell(args.supercell)),
-            nodes=arguments.split_pairs(args.node, s.parse_node_type),
-            edges=arguments.split_pairs(args.edge, s.parse_edge_type),
+            nodes=split_pairs(args.node, s.parse_node_type),
+            edges=split_pairs(args.edge, s.parse_edge_type),
             options=s.Options(
                 settle=args.settle,
                 max_enlarged_atoms=args.max_enlarged_atoms,
@@ -267,13 +273,15 @@ def run(args: argparse.Namespace) -> None:
 
     if periodic:
         frameworks = _arrange(topology, bbs, selection)
-        if args.arrangement > len(frameworks):
+        n_found = len(frameworks)
+        if args.arrangement > n_found:
             raise UsageError(
                 f"arrangement {args.arrangement} does not exist, as the "
-                f"builder found only {len(frameworks)}"
+                f"builder found only {n_found}"
             )
         framework = frameworks[args.arrangement - 1]
     else:
+        n_found = 1
         framework = Builder().build(
             topology, bbs, **selection.builder_options()
         )
@@ -293,7 +301,7 @@ def run(args: argparse.Namespace) -> None:
         path=args.output,
         larger=larger,
         arrangement=args.arrangement,
-        n_found=len(frameworks) if periodic else 1,
+        n_found=n_found,
     )
 
 
@@ -308,8 +316,8 @@ def _read_defects(args: argparse.Namespace) -> "Defects":
         for text in item.split(",")
     ]
     amounts: dict[PlaceType, str] = {
-        **arguments.split_pairs(args.remove_nodes, parse_node_type, "AMOUNT"),
-        **arguments.split_pairs(args.remove_linkers, parse_edge_type, "AMOUNT"),
+        **split_pairs(args.remove_nodes, parse_node_type, "AMOUNT"),
+        **split_pairs(args.remove_linkers, parse_edge_type, "AMOUNT"),
     }
     return Defects(
         slots=tuple(slots),
@@ -347,7 +355,7 @@ def _pack(framework: "Framework", packing: "Packing") -> "Framework":
 
 def _arrange(
     topology: "Topology",
-    bbs: "list[BuildingBlock | PeriodicBlock | None]",
+    bbs: "list[Block | None]",
     selection: "Selection",
 ) -> "list[Framework]":
     """Join rods or sheets in every way that fits."""

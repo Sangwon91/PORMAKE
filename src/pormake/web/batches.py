@@ -14,17 +14,17 @@ import zipfile
 from collections import OrderedDict
 from collections.abc import Buffer, Iterable, Iterator, Mapping
 from pathlib import Path
-from typing import Any
+from typing import Any, override
 
 from ase.cell import Cell
 
+from ..blocks.periodic_block import Block
 from ..nets.topology import Topology
 from ..platform.log import logger
 from . import builds
-from .blocks import Block
 from .combinations import Combinations
 from .messages import BusyError, Failure, SelectionError
-from .nets import EdgeType
+from .nets import format_edge_type
 from .processes import Runner
 from .selection import Selection, resolve_blocks
 
@@ -208,7 +208,8 @@ class Batch:
             "id": self.id,
             "order": self._order,
             "places": [
-                [group, _key_text(key)] for group, key in combinations.places
+                [group, format_edge_type(key)]
+                for group, key in combinations.places
             ],
             "labels": combinations.labels,
             "combinations": [
@@ -265,7 +266,7 @@ class Batch:
             [
                 "name",
                 *(
-                    f"{group.removesuffix('s')} {_key_text(key)}"
+                    f"{group.removesuffix('s')} {format_edge_type(key)}"
                     for group, key in combinations.places
                 ),
                 "formula",
@@ -310,10 +311,12 @@ class _Sink(io.RawIOBase):
         super().__init__()
         self._parts: list[bytes] = []
 
+    @override
     def writable(self) -> bool:
         """Return that one can write here."""
         return True
 
+    @override
     def write(self, data: Buffer) -> int:
         """Keep a part until it is taken."""
         part = bytes(data)
@@ -324,13 +327,6 @@ class _Sink(io.RawIOBase):
         """Return what was written since the last time."""
         parts, self._parts = self._parts, []
         return b"".join(parts)
-
-
-def _key_text(key: EdgeType | int) -> str:
-    """Write the key of a place the way the page does."""
-    if isinstance(key, tuple):
-        return "-".join(map(str, key))
-    return str(key)
 
 
 def _harmless(text: str) -> str:
@@ -435,15 +431,15 @@ class Batches:
                 for event in events:
                     if batch.is_stopping:
                         return "stopped"
-                    if event is None:
-                        continue
-                    if isinstance(event, Failure):
-                        number, _ = jobs[n_done]
-                        event = {
-                            "number": number,
-                            "error": f"The build {event.what}.{event.advice}",
-                        }
-                    batch.add(event)
+                    match event:
+                        case None:
+                            continue
+                        case Failure(what=what, advice=advice):
+                            number, _ = jobs[n_done]
+                            error = f"The build {what}.{advice}"
+                            batch.add({"number": number, "error": error})
+                        case dict():
+                            batch.add(event)
                     n_done += 1
                     if batch.is_full:
                         return (

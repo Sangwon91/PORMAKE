@@ -11,15 +11,15 @@ from collections import Counter, defaultdict
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Unpack
+from typing import Any, Unpack, override
 
 import ase
 import numpy as np
 
 from ..assembly.framework import Framework
+from ..blocks.periodic_block import Block
 from ..database import Database
 from ..database.net_identity import default_database
-from ..rods_sheets.block_net import Block
 from .contents import Content, Inventory, take_stock, without
 from .crystal import Crystal, SetAside, read_crystal
 from .cutting import find_cuts
@@ -32,7 +32,16 @@ from .hydrogen import with_hydrogen
 from .hydrogen_bonds import find_hydrogen_bonds, with_hydrogen_bonds
 from .matching import Colors
 from .network import find_network
-from .options import CONVENTIONS, POINTS_OF_EXTENSION, check_options
+from .options import (
+    CONVENTIONS,
+    POINTS_OF_EXTENSION,
+    Ambiguous,
+    Bonds,
+    Convention,
+    Hydrogen,
+    Solvent,
+    check_options,
+)
 from .periods import with_shortest_periods
 from .proof import Proof, prove
 from .recognition import recognize, recognize_without_hydrogen
@@ -46,13 +55,13 @@ _WORTH_MENTIONING = 0.1
 def decompose(
     source: str | Path | ase.Atoms | Framework,
     *,
-    convention: str = "blocks",
+    convention: Convention = "blocks",
     block: str | int | None = None,
-    bonds: str = "auto",
-    solvent: str = "keep",
-    hydrogen: str = "report",
+    bonds: Bonds = "auto",
+    solvent: Solvent = "keep",
+    hydrogen: Hydrogen = "report",
     hydrogen_bonds: bool = False,
-    ambiguous: str = "raise",
+    ambiguous: Ambiguous = "raise",
     database: Database | None = None,
     name: str | None = None,
 ) -> "Decomposition":
@@ -132,19 +141,27 @@ def decompose(
     doubts = _judge_conflicts(crystal, stock, ambiguous)
     if doubts:
         stock = take_stock(crystal, certain=False)
-    if solvent == "remove" and stock.solvent:
-        crystal = without(
-            crystal, stock.solvent, "removed from the metal atoms"
-        )
-        stock = take_stock(crystal, certain=not doubts)
-    if hydrogen == "add" and stock.missing_hydrogen:
-        crystal = with_hydrogen(crystal, stock.missing_hydrogen)
-        stock = take_stock(crystal, certain=not doubts)
+    match solvent:
+        case "keep":
+            pass
+        case "remove":
+            if stock.solvent:
+                crystal = without(
+                    crystal, stock.solvent, "removed from the metal atoms"
+                )
+                stock = take_stock(crystal, certain=not doubts)
+    match hydrogen:
+        case "report":
+            pass
+        case "add":
+            if stock.missing_hydrogen:
+                crystal = with_hydrogen(crystal, stock.missing_hydrogen)
+                stock = take_stock(crystal, certain=not doubts)
     return _take_apart(crystal, stock, doubts, convention, database)
 
 
 def _judge_conflicts(
-    crystal: Crystal, stock: Inventory, ambiguous: str
+    crystal: Crystal, stock: Inventory, ambiguous: Ambiguous
 ) -> list[str]:
     """Refuse a framework whose atoms are not known, or say so.
 
@@ -158,15 +175,17 @@ def _judge_conflicts(
     for atoms, text in crystal.conflicts:
         if not members.intersection(atoms):
             crystal.notes.append(f"In the pores: {text}")
-        elif ambiguous == "raise":
-            raise DecompositionError(
-                f"The file does not tell which atoms the framework of "
-                f"{crystal.name} consists of. {text}",
-                options={"ambiguous": "accept"},
-                purpose="to take the most likely arrangement",
-            )
-        else:
-            warnings.append(text)
+            continue
+        match ambiguous:
+            case "raise":
+                raise DecompositionError(
+                    f"The file does not tell which atoms the framework of "
+                    f"{crystal.name} consists of. {text}",
+                    options={"ambiguous": "accept"},
+                    purpose="to take the most likely arrangement",
+                )
+            case "accept":
+                warnings.append(text)
     return warnings
 
 
@@ -177,13 +196,16 @@ def _find_name(unit: Unit, colors: Colors, with_rods: bool) -> None:
         best = known[0]
         # The unit stands for its mirror image, too, if the crystal contains both.
         has_both_hands = any(m.is_mirrored for m in unit.members)
-        if best.form == "same" or (best.form == "mirrored" and has_both_hands):
-            unit.known_as = best.name
-            unit.remark = "in another conformation" if best.is_turned else ""
-        elif best.form == "mirrored":
-            unit.remark = f"mirror image of {best.name}"
-        else:
-            unit.remark = f"same bonds as {best.name} in another form"
+        match best.form:
+            case "mirrored" if not has_both_hands:
+                unit.remark = f"mirror image of {best.name}"
+            case "same" | "mirrored":
+                unit.known_as = best.name
+                unit.remark = (
+                    "in another conformation" if best.is_turned else ""
+                )
+            case None:
+                unit.remark = f"same bonds as {best.name} in another form"
     elif near := recognize_without_hydrogen(unit.shape, colors):
         name, more = near[0]
         unit.remark = (
@@ -196,7 +218,7 @@ def _take_apart(
     crystal: Crystal,
     stock: Inventory,
     doubts: list[str],
-    convention: str,
+    convention: Convention,
     database: Database | None,
 ) -> "Decomposition":
     """Cut a crystal and describe its parts."""
@@ -225,7 +247,7 @@ def _take_apart(
         frameworks.append(
             FrameworkNet(
                 crystal,
-                find_network(part, [unit.kind == "node" for unit, _ in owned]),
+                find_network(part, [unit.is_node for unit, _ in owned]),
                 owned,
                 copies_per_cell(part.piece.lattice),
                 database,
@@ -256,7 +278,7 @@ def _signs_of_defects(units: Sequence[Unit]) -> list[str]:
         numbers = unit.block.atoms.numbers
         heavy = Counter(numbers[numbers > HYDROGEN].tolist())
         # Single metal atoms often have several coordination numbers.
-        if unit.kind == "node" and not unit.is_periodic and heavy.total() > 1:
+        if unit.is_node and not unit.is_periodic and heavy.total() > 1:
             alike[tuple(sorted(heavy.items()))].append(unit)
     found = []
     for group in alike.values():
@@ -339,7 +361,7 @@ class Decomposition:
     """
 
     crystal: Crystal
-    convention: str
+    convention: Convention
     units: list[Unit]
     frameworks: list[FrameworkNet]
     contents: list[Content]
@@ -355,12 +377,12 @@ class Decomposition:
     @property
     def nodes(self) -> list[Unit]:
         """list of Unit: The units on the vertices of the net."""
-        return [unit for unit in self.units if unit.kind == "node"]
+        return [unit for unit in self.units if unit.is_node]
 
     @property
     def linkers(self) -> list[Unit]:
         """list of Unit: The units that join two others."""
-        return [unit for unit in self.units if unit.kind == "linker"]
+        return [unit for unit in self.units if not unit.is_node]
 
     @property
     def net(self) -> FrameworkNet:
@@ -659,6 +681,7 @@ class Decomposition:
         )
         return files
 
+    @override
     def __repr__(self) -> str:
         """Return units and net in one line."""
         units = ", ".join(

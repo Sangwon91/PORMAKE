@@ -16,7 +16,7 @@ import functools
 import itertools
 from collections.abc import Iterable
 from pathlib import Path
-from typing import TYPE_CHECKING, Self
+from typing import TYPE_CHECKING, Any, Self, override
 
 import ase
 import ase.visualize
@@ -24,6 +24,7 @@ import numpy as np
 from ase.data import chemical_symbols
 from numpy.typing import NDArray
 
+from ..platform.ase_values import cell_of
 from ..platform.cif import Bond, cif_path, write_cif
 from ..platform.local_structure import Normalization
 from .cgd import format_cgd, read_cgd_nets
@@ -132,7 +133,8 @@ class Topology(NetSlots):
                 f"{cgd_file} holds {len(nets)} nets; read it with "
                 "pormake.nets.cgd.read_cgd_nets and pick one for Topology.from_net"
             )
-        self._build(_with_copies(nets[0], copies), local_structure_func)
+        self.net: NetDescription | None = _with_copies(nets[0], copies)
+        super().__init__(*_slots_of(self.net), local_structure_func)
 
     @classmethod
     def from_net(
@@ -164,54 +166,11 @@ class Topology(NetSlots):
             If the description is not consistent.
         """
         topology = cls.__new__(cls)
-        topology._build(_with_copies(net, copies), local_structure_func)
-        return topology
-
-    def _build(
-        self, net: NetDescription, local_structure_func: Normalization | None
-    ) -> None:
-        """Expand ``net`` into slots and neighbors and cache properties."""
-        expanded = expand(net)
-        ends = expanded.ends
-        vectors = expanded.edge_vectors
-        centers = expanded.positions[ends[:, 0]] + 0.5 * vectors
-        n_nodes, n_edges = len(expanded.positions), len(ends)
-        fractional = wrap(np.vstack([expanded.positions, centers]))
-
-        self.net: NetDescription | None = net
-        self.local_structure_func = local_structure_func
-        self.atoms = ase.Atoms(
-            symbols=["C"] * n_nodes + ["O"] * n_edges,
-            scaled_positions=fractional,
-            cell=expanded.cell,
-            tags=np.concatenate(
-                [expanded.node_types, -1 - expanded.edge_types]
-            ),
-            pbc=True,
-            info={
-                "spacegroup": net.space_group,
-                "name": net.name,
-                "cn": [
-                    *expanded.coordination_numbers.tolist(),
-                    *[2] * n_edges,
-                ],
-            },
+        topology.net = _with_copies(net, copies)
+        NetSlots.__init__(
+            topology, *_slots_of(topology.net), local_structure_func
         )
-
-        _lift_from_faces(self.atoms)
-
-        half = 0.5 * vectors @ expanded.cell
-        records: list[list[tuple[int, NDArray[np.float64]]]] = [
-            [] for _ in range(n_nodes + n_edges)
-        ]
-        for e, ((i, j), d) in enumerate(
-            zip(ends.tolist(), half, strict=True), start=n_nodes
-        ):
-            records[e] = [(i, -d), (j, d)]
-            records[i].append((e, d))
-            records[j].append((e, -d))
-        self.neighbor_list = NeighborList(records)
-        self.update_properties()
+        return topology
 
     @property
     def periodicity(self) -> int:
@@ -243,7 +202,7 @@ class Topology(NetSlots):
         return copy.deepcopy(self)
 
     def view(
-        self, show_edge_centers: bool = True, *args: object, **kwargs: object
+        self, show_edge_centers: bool = True, *args: Any, **kwargs: Any
     ) -> None:
         """Open an interactive ASE viewer of the net.
 
@@ -276,11 +235,12 @@ class Topology(NetSlots):
 
         # Expand cell for the visualization.
         s = atoms.get_scaled_positions()
-        atoms.set_cell(atoms.cell * scale)
+        atoms.set_cell(cell_of(atoms) * scale)
         atoms.set_positions(s @ atoms.cell)
 
         ase.visualize.view(atoms, *args, **kwargs)
 
+    @override
     def __repr__(self) -> str:
         """Return a one-line summary naming the net, its CNs, and edge types.
 
@@ -397,8 +357,8 @@ class Topology(NetSlots):
             self.name,
             self.atoms.cell.cellpar(),
             self.atoms.get_scaled_positions(wrap=False)[self.node_indices],
-            [(numbers[i], numbers[j]) for i, j, _ in edges],
-            [image for *_, image in edges],
+            np.array([[numbers[i], numbers[j]] for i, j, _ in edges]),
+            np.array([image for *_, image in edges]),
             self.periodicity,
         )
         path = Path(filename)
@@ -478,7 +438,7 @@ class Topology(NetSlots):
         self, m: int | np.integer | Iterable[int]
     ) -> NDArray[np.int64]:
         """Return the three numbers by which a net is multiplied."""
-        repeats = [m] * 3 if isinstance(m, int | np.integer) else list(m)
+        repeats = _as_list(m)
         if len(repeats) == self.periodicity == 2:
             repeats = [*repeats, 1]
         elif len(repeats) == self.periodicity == 1:
@@ -617,6 +577,46 @@ class Topology(NetSlots):
         p("=" * 79)
 
 
+def _slots_of(net: NetDescription) -> tuple[ase.Atoms, NeighborList]:
+    """Expand a net into its slots and their neighbors."""
+    expanded = expand(net)
+    ends = expanded.ends
+    vectors = expanded.edge_vectors
+    centers = expanded.positions[ends[:, 0]] + 0.5 * vectors
+    n_nodes, n_edges = len(expanded.positions), len(ends)
+    fractional = wrap(np.vstack([expanded.positions, centers]))
+
+    atoms = ase.Atoms(
+        symbols=["C"] * n_nodes + ["O"] * n_edges,
+        scaled_positions=fractional,
+        cell=expanded.cell,
+        tags=np.concatenate([expanded.node_types, -1 - expanded.edge_types]),
+        pbc=True,
+        info={
+            "spacegroup": net.space_group,
+            "name": net.name,
+            "cn": [
+                *expanded.coordination_numbers.tolist(),
+                *[2] * n_edges,
+            ],
+        },
+    )
+
+    _lift_from_faces(atoms)
+
+    half = 0.5 * vectors @ expanded.cell
+    records: list[list[tuple[int, NDArray[np.float64]]]] = [
+        [] for _ in range(n_nodes + n_edges)
+    ]
+    for e, ((i, j), d) in enumerate(
+        zip(ends.tolist(), half, strict=True), start=n_nodes
+    ):
+        records[e] = [(i, -d), (j, d)]
+        records[i].append((e, d))
+        records[j].append((e, -d))
+    return atoms, NeighborList(records)
+
+
 def _with_copies(net: NetDescription, copies: int | None) -> NetDescription:
     """Return ``net`` with the number of copies, if one is given."""
     if copies is None:
@@ -624,6 +624,19 @@ def _with_copies(net: NetDescription, copies: int | None) -> NetDescription:
     if isinstance(copies, bool) or copies != int(copies) or copies < 1:
         raise ValueError(f"copies must be a positive integer, not {copies!r}")
     return dataclasses.replace(net, copies=int(copies))
+
+
+def _as_list(
+    m: int | np.integer | Iterable[int],
+) -> list[int] | list[int | np.integer]:
+    """Return one number for every direction, or the numbers that are given."""
+    match m:
+        case int() | np.integer():
+            return [m] * 3
+        case Iterable():
+            pass
+    # This refuses whatever holds no numbers.
+    return list(m)
 
 
 def _lift_from_faces(atoms: ase.Atoms) -> None:

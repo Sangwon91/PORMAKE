@@ -111,6 +111,14 @@ def is_metal(number: int | np.integer) -> bool:
 _WITHOUT_DONORS = {*_COVALENT, "Ge", "Sb", "Te", "Sn", "Pb", "Bi", "Po", "Hg"}
 
 
+def is_element(symbol: str) -> bool:
+    """Return whether a symbol is that of an element, which ``X`` is not.
+
+    ASE knows ``X`` as well, with the atomic number 0.
+    """
+    return atomic_numbers.get(symbol, 0) > 0
+
+
 def needs_donor(symbol: str) -> bool:
     """Return whether an element is one whose ions bind donor atoms, such as Zn.
 
