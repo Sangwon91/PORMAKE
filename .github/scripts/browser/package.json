@@ -1,0 +1,7 @@
+{
+  "name": "pormake-browser-tests",
+  "private": true,
+  "dependencies": {
+    "pyodide": "314.0.8"
+  }
+}

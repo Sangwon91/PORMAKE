@@ -108,7 +108,19 @@ and `dev`:
 | `build` | The wheel works in a clean environment, away from the sources |
 | `test` | The tests pass on Python 3.12, 3.13 and 3.14 on Ubuntu, on Python 3.14 on Windows and, once a pull request is merged and before a release, on Python 3.14 on macOS |
 | `lowest-dependencies` | The tests pass with the oldest allowed versions |
+| `browser` | `make test-browser` checks calculations in Pyodide, where NumPy defaults to 32-bit integers |
 | `all-checks` | All jobs above succeeded. Require this one in the branch rules, so that the list there never has to change |
+
+The [browser check](verification.md#integers-in-a-browser) runs separately on Ubuntu.
+It needs Node with npm and a network connection. Pyodide supplies Python, so a fresh
+checkout needs no `make setup` for this check. The job has five minutes. A second Node
+process stops Pyodide after four minutes or if one test takes more than 30 seconds.
+
+To change Pyodide, update the exact version and npm lock together in
+`.github/scripts/browser/`. The npm lock pins the interpreter and its package list.
+`.github/scripts/browser/run.mjs` reads the wheel names and SHA-256 hashes from that
+list and checks each download before unpacking it. ASE is absent from the list.
+Update its wheel URL and hash together from PyPI.
 
 The tests are divided among three machines, because all of them take 10 to 20 minutes on
 one: `--part 2/3` takes every third test, beginning with the second. The option is in

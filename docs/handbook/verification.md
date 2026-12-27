@@ -33,6 +33,31 @@ make test TESTS=src/pormake/packing
 make test TESTS=src/pormake/packing ARGS="-x -k supercell"   # options of pytest
 ```
 
+## Integers in a browser
+
+Run `make test-browser` after changing lattice arithmetic or how integers identify
+atoms, slots or places. It runs Python in WebAssembly under Node. The check of
+constants in `tests/test_small_integers.py` cannot see an overflow in a product
+of two variables. Pyodide runs those products with the same 32-bit default integers
+as in a browser. For example, a large number meant to keep a zero from becoming
+the divisor in `_cell_along` became zero itself and the search never ended.
+
+`.github/scripts/browser/suite.py` selects whole files so that new cases run too.
+It checks how lattice translations, graph components and neighbours survive a change
+of cell, how atoms and bonds repeat in supercells, and whether distinct places and
+pairs get distinct numbers. It also checks hash collisions, how blocks take the
+places of others, the cells of UiO-66 and UiO-67, rods and sheets in larger cells,
+and the atoms left around a defect. In three expensive files it selects just
+the stacks of layers in whole crystals, the numbers of atom pairs in rigid blocks
+and caps next to periodic copies.
+
+Choose files that run offline in one interpreter. Tests that need threads, processes,
+sockets, signals, files of 4 GB or libraries absent from the browser such as spglib
+and pymatgen stay in the ordinary suite. The `network` marker also excludes a test
+from this run. No exception is used to decide what to skip. Missing imports,
+runtime warnings and errors fail the check. Only passed tests count towards the
+minimum in the script. Check the selection before changing that minimum.
+
 ## Types
 
 `make types` compares the annotations with the code, using basedpyright. It checks the whole

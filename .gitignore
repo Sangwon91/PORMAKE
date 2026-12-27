@@ -9,3 +9,4 @@ dist
 .coverage*
 coverage.xml
 .venv
+/.github/scripts/browser/node_modules/

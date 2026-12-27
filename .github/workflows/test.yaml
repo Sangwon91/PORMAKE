@@ -129,11 +129,21 @@ jobs:
       - run: make install-lowest
       - run: make test PART=${{ matrix.part }}/3 ARGS=--durations=10
 
+  # Node and npm are already on the runner. Pyodide supplies its own Python.
+  browser:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: make test-browser
+
   # The one check to require in the branch protection of main. A skipped or
   # cancelled job counts as a failure, which GitHub itself would not do.
   all-checks:
     if: always()
-    needs: [lint, build, test, lowest-dependencies]
+    needs: [lint, build, test, lowest-dependencies, browser]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
