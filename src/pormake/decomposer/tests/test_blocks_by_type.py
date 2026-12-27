@@ -7,7 +7,10 @@ import pytest
 from net_tools import DATA
 
 import pormake as pm
+from pormake.database.edge_matching import match_edges
+from pormake.database.graph_isomorphism import isomorphisms
 from pormake.decomposer import DecompositionError
+from pormake.nets.periodic_graph import PeriodicGraph, components
 
 CRYSTALS = DATA / "crystals"
 
@@ -122,3 +125,29 @@ def test_one_point_per_neighbor(name, degree, width):
     assert built.atoms.cell.volume == pytest.approx(
         scale * parts.net.copies * crystal.atoms.cell.volume, rel=0.05
     )
+    if name == "CFA-7":
+        # One edge type stands for two different shapes of the linker.
+        # Rebuilding in the crystal keeps both and their exact partners.
+        assert len(choice.replaced) == 1
+        assert_same_bonds(crystal, parts.build())
+    else:
+        assert_same_bonds(crystal, built)
+
+
+def assert_same_bonds(crystal, built):
+    """Match the atoms of one net and every bond, including its image."""
+
+    def framework(structure):
+        graph = PeriodicGraph(
+            len(structure.atoms), structure.bonds, structure.bond_images
+        )
+        return next(piece for piece in components(graph) if piece.periodicity)
+
+    first, second = framework(crystal), framework(built)
+    expected = crystal.atoms.numbers[first.vertices]
+    found = built.atoms.numbers[second.vertices]
+    for match in isomorphisms(first, second):
+        if np.array_equal(expected[match.first], found[match.second]):
+            match_edges(first.graph, second.graph, match)
+            return
+    pytest.fail("No match preserves the elements and bonds of the crystal")

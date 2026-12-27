@@ -44,7 +44,8 @@ def test_the_ligands_of_a_phosphate_are_units(phosphate):
     (oxalate,) = [unit for unit in phosphate.units if "C" in unit.formula]
 
     assert oxalate.formula == "C2O4"
-    assert oxalate.n_connection_points == 4
+    assert oxalate.n_connection_points == 2
+    assert [len(atoms) for atoms in oxalate.block.holders] == [2, 2]
     built = phosphate.build()
     assert len(built.atoms) == len(phosphate.crystal.atoms)
     assert not pm.find_doubts(built)
