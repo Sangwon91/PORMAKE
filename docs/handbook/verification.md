@@ -108,6 +108,7 @@ of them:
 | A module or function that grows | `tests/test_folders.py`, `make lint` | No module has more than 1,000 lines, and no function more branches than ruff allows (`C901`) |
 | Which module inside of a folder uses which, the limits and weights in [numerics.md](numerics.md), or a document that names a file, a test or a heading | `tests/test_handbook.py` | Modules use only their own group and those above it, every constant that is explained has the value given there, and every link, file and test exists |
 | Which libraries the package needs | `tests/test_libraries.py` | It imports exactly those that `pyproject.toml` declares |
+| A number of ten digits or more in the code | `tests/test_small_integers.py` | It is an `np.int64`, or never comes near an array |
 | Which script of the page uses which | `src/pormake/web/tests/test_page_modules.py` | None depends on itself, and the page uses the 3D view through `viewer.js` only |
 | What a value can be: a new class in a union, a new word in a `Literal`, a new member of an enumeration | `make types`, `tests/test_choices.py` | Every `match` names the new kind, and nothing tells kinds apart without a `match` |
 | Files, clock, network or processes in a calculation | `tests/test_outside_world.py` | Every module that touches them is listed with its reason, and random numbers have a seed |

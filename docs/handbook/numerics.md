@@ -15,6 +15,9 @@
 - Integers that number pairs or places are made with 64 bits, `np.int64`. The default integer
   of NumPy has 32 bits in web browsers (Pyodide), where the number of a pair of atoms
   overflowed without an error. Overlaps went unnoticed, and blocks settled elsewhere.
+  The same goes for a number that shall be larger than all others: take
+  `np.iinfo(array.dtype).max`. In a browser, `1 << 60` is 0 in an array of default integers, and
+  a search for the smallest entry never ended. `tests/test_small_integers.py` finds such numbers.
 - NumPy has no fast linear algebra in web browsers, but SciPy has: a product of two full
   matrices takes ten times as long there with `@` as with `scipy.linalg.blas`.
 - No result depends on `hash()`. Python has other hashes in a browser, in another order, so
