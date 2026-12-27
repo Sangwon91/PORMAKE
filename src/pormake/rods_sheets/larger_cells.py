@@ -20,16 +20,24 @@ from functools import cached_property
 import numpy as np
 from numpy.typing import ArrayLike, NDArray
 
+from ..assembly.contacts import CLASH_FRACTION
 from ..assembly.edge_ends import Image
 from ..assembly.net_symmetry import symmetry_of
 from ..blocks.periodic_block import Block
 from ..nets.repeats import fold_by, number_blocks
 from ..nets.topology import Topology
 from ..platform.log import logger, only_messages_from
-from .arrangements import arrange_in_cell, find_arrangements, suits
+from .arrangements import (
+    arrange_in_cell,
+    find_arrangements,
+    suits,
+    try_more_turns,
+)
 from .block_net import PeriodicBuildError
+from .copies import distinct
 from .junctions import largest_bend
 from .layouts import Solution
+from .making_room import find_contact
 from .parallel_task import ParallelTask, make_task
 from .small_cell import fold_task, unfold
 
@@ -73,6 +81,22 @@ class Arranged:
         limit = WORTH * misfit * math.prod(self.cells)
         free = [solution for solution in self.free if solution.misfit <= limit]
         return replace(self, free=free, overlapping=[])
+
+    def with_more_turns(self) -> "Arranged":
+        """Give the original cell one more try if larger cells did not help."""
+        best = (self.free or self.overlapping)[0]
+        try:
+            other = try_more_turns(self.task, best)
+            if other is None:
+                return self
+            if find_contact(self.task, other) >= CLASH_FRACTION:
+                free = distinct(self.task, [other, *self.free])
+                return replace(self, free=free)
+            tight = distinct(self.task, [other, *self.overlapping])
+            return replace(self, overlapping=tight)
+        except PeriodicBuildError:
+            # Keep the best already found if time runs out.
+            return self
 
 
 def arrange(
@@ -127,7 +151,7 @@ def arrange(
     if larger is not None:
         larger = larger.only_better_than(found.misfit)
     if larger is None or not larger.free:
-        return [found]
+        return [found.with_more_turns()]
     if found.free:
         bends = [
             largest_bend(each.task, each.free[0]) for each in (found, larger)

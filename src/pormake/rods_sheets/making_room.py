@@ -11,7 +11,7 @@ import numpy as np
 from ..assembly.contacts import CLASH_FRACTION, has_room
 from ..assembly.twist import CLASH_WEIGHT, STRETCH_WEIGHT
 from .fusing import Crowd, closest, contacts, fuse
-from .junctions import is_joined
+from .junctions import is_joined, largest_bend
 from .layouts import (
     SCORE_TOLERANCE,
     LaidLink,
@@ -105,6 +105,31 @@ def make_room(
             bent.append(found)
             overlapping = [s for s in overlapping if s is not turned]
     return bent, overlapping
+
+
+def better_turn(
+    task: ParallelTask, best: Solution, alternatives: Sequence[Solution]
+) -> Solution | None:
+    """Keep a second try only if the worst bend, room and strain all improve."""
+    bend = largest_bend(task, best)
+    room = find_contact(task, best)
+    strain = _strain(task, best)
+    better = []
+    for solution in alternatives:
+        if not is_joined(task, solution):
+            continue
+        turned = without_overlap(task, solution)
+        if (
+            largest_bend(task, turned) < bend
+            and find_contact(task, turned) > room + SAME_CONTACT
+            and _strain(task, turned) < strain
+        ):
+            better.append(turned)
+    if not better:
+        return None
+    return ranked_by_room(
+        task, better, (lambda s: _strain(task, s), SCORE_TOLERANCE)
+    )[0]
 
 
 def find_contact(task: ParallelTask, solution: Solution) -> float:

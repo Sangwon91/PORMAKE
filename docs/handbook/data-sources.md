@@ -237,7 +237,7 @@ Two things to know before you use one:
 A crystal with a rod, a net and a linker does not mean that these three make a structure. It can have a second linker,
 or the rod is bent there in another way. So `make data-combinations` builds each rod and sheet on each of its nets
 with each of its linkers, and writes those that leave no [doubts](verification.md) into the column
-`combinations`: 469 of 714. `find_periodic_blocks` puts them first if it is asked for a net or a linker.
+`combinations`. This gives 470 of 714 pairs. `find_periodic_blocks` puts them first if it is asked for a net or a linker.
 A combination that is not in the column can still be right for you: `PeriodicBuilder` says what is wrong with it.
 
 `make data-rods` keeps the column. Run `make data-combinations ARGS="NAME..."` for new blocks, and without names after a change of

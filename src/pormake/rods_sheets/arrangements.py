@@ -1,5 +1,7 @@
 """Find every arrangement of parallel rods or sheets on a net, the best first."""
 
+from dataclasses import replace
+
 import numpy as np
 
 from ..assembly.contacts import CLASH_FRACTION
@@ -11,6 +13,7 @@ from .joint_doubts import LARGE_BEND
 from .junctions import is_joined, largest_bend, refuse
 from .layouts import SCORE_TOLERANCE, Solution
 from .making_room import (
+    better_turn,
     find_contact,
     make_room,
     ranked_by_room,
@@ -18,8 +21,9 @@ from .making_room import (
 )
 from .overlays import SAME_MISFIT
 from .parallel_task import ParallelTask
-from .periodic_joints import ranked
+from .periodic_joints import NO_LINKER, ranked
 from .refinement import refine
+from .shared import Shared
 from .small_cell import fold_task, unfold
 
 
@@ -80,21 +84,46 @@ def suits(task: ParallelTask, solution: Solution) -> bool:
     return largest_bend(task, solution) <= LARGE_BEND
 
 
-def arrange_in_cell(
-    task: ParallelTask,
-) -> tuple[list[Solution], list[Solution]]:
-    """Do the work of :func:`find_arrangements` in the cell as it is."""
+def _refined(task: ParallelTask) -> list[Solution]:
+    """Return different arrangements, before turning linkers to make room."""
     starts = search(task)
     if any(linker.has_offset for linker in task.linkers.values()):
         # What prefers to be coplanar may have no room there.
         starts += search(task, crosswise=True)
-    solutions = distinct(
+    return distinct(
         task,
         ranked(
             refine(task, starts),
             (lambda solution: solution.score, SAME_MISFIT),
         ),
     )
+
+
+def try_more_turns(task: ParallelTask, best: Solution) -> Solution | None:
+    """Try the turns left out of the first search if its best fit is poor."""
+    if not any(
+        linker.sites is not NO_LINKER
+        and (linker.has_offset or linker.has_equal_ends)
+        for linker in task.linkers.values()
+    ):
+        return None
+    # The stored joints were made with only one order for equal ends.
+    other = replace(
+        task,
+        linkers={
+            slot: replace(linker, more_turns=True)
+            for slot, linker in task.linkers.items()
+        },
+        shared=Shared(),
+    )
+    return better_turn(other, best, _refined(other))
+
+
+def arrange_in_cell(
+    task: ParallelTask,
+) -> tuple[list[Solution], list[Solution]]:
+    """Do the work of :func:`find_arrangements` in the cell as it is."""
+    solutions = _refined(task)
     if not solutions:
         raise PeriodicBuildError(
             f"the blocks do not fit together on {task.topology.name}: "

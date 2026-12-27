@@ -482,7 +482,7 @@ chooses what is built, and then the strain decides.
 | `MAX_BEND` | 30.0 | `src/pormake/rods_sheets/block_net.py` | The same for the bend |
 | `LARGE_BEND` | 10.0 | `src/pormake/rods_sheets/joint_doubts.py` | A smaller bend disappears when the structure is relaxed. With a larger one, larger cells are tried, and there is a warning if it stays |
 | `WORTH` | 0.5 | `src/pormake/rods_sheets/larger_cells.py` | A larger cell is taken if at most this much of the misfit is left for each cell of the net. Where neighbours differ in the crystal, almost nothing is left (SBMOF-1: bends of 3 and not 25 degrees). The rod of MIL-53(Al), whose crystal has one kind, gains nothing |
-| `EQUAL_ENDS` | 1e-3 | `src/pormake/rods_sheets/periodic_joints.py` | A linker whose ends can be exchanged this well (ångström, or parts of a unit vector) is tried in one direction only. 65 of the 235 bundled linkers with two ends are, and far larger gaps are left in every joint of a real crystal |
+| `EQUAL_ENDS` | 1e-3 | `src/pormake/rods_sheets/periodic_joints.py` | A linker whose ends can be exchanged this well (ångström, or parts of a unit vector) is tried in one direction on the first search. 65 of the 235 bundled linkers with two ends qualify. Gaps in a crystal are much larger |
 | `BEAM_WIDTH` | 300 | `src/pormake/rods_sheets/combining.py` | Partial arrangements kept during the search. In 114 builds, a search four times wider found nothing better |
 | `N_REFINED` | 48 | `src/pormake/rods_sheets/combining.py` | Arrangements that are refined afterwards, and the most that `build_all` returns. 16 are too few when each straight linker can turn in several ways |
 | `MAX_STEPS` | 300 | `src/pormake/rods_sheets/refinement.py` | Steps of one refinement. Most take 5 to 20, and the longest known one 114. It follows a linker whose ends are nearly in line while it turns about that line. An arrangement that is not finished looks worse than it is |
@@ -509,6 +509,22 @@ chooses what is built, and then the strain decides.
 | `SAME_MISFIT` | 1e-6 | `src/pormake/rods_sheets/overlays.py` | Two linkers fit equally well within this (square ångström). The first one is then taken, and not the one that rounding errors prefer |
 | `PORT_TOLERANCE` | 0.3 | `src/pormake/rods_sheets/pairings.py` | How well the distances between connection points must agree when a linker has several at one end |
 | `LINKERS_AT_ONCE` | 10_000 | `src/pormake/rods_sheets/pairings.py` | Linkers that are laid onto connection points together. This limits the memory: each takes about 3 kB for the moment |
+
+A ring between two groups without planes, such as the phosphonates of YAYPAR, has
+no preferred twist. Even a small departure from a straight line in its bonds can
+turn it far during refinement. So `refinement.py` also lays these linkers on the
+refined cell with the turns they had at the start. The same search for room is
+made from both sets of turns. In YAYPAR the eight rings have room after a quarter
+turn together. With the sheet of OVUCOY the separate turns fit better.
+
+If atoms still overlap or a bend exceeds `LARGE_BEND` and a larger cell has
+not helped, the builder tries the original cell again. It exchanges even
+equal ends. In the cage of `E43`, for example, this can put the three bridges
+in the spaces between their former places. For a linker with an offset it
+starts with the turn found before closing the cell and uses `START_WEIGHT`
+in place of `HOLD_WEIGHT`, so the cell can move with the linker. This second
+fit is kept only if the largest bend and the strain both fall and the closest
+contact improves by more than `SAME_CONTACT`.
 
 ### Blocks whose bonds are known
 
