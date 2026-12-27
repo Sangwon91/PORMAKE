@@ -92,7 +92,6 @@ def test_every_module_is_in_a_group():
         folder: {p.stem for p in _files() if p.parts[0] == folder}
         - {"__init__"}
         for folder in USES
-        if folder != "experimental"
     }
     listed = {
         folder: {*own} - {"__init__"} for folder, own in _groups().items()

@@ -11,7 +11,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 Apart from the eight nets below, slot numbers are the same as in 0.2.3, so
 `bbs[33] = block` still means the same slot. The names of the public classes and
-methods are the same as well. Please check these points:
+methods are the same as well, but for the older decomposer. Please check these points:
 
 - **Building blocks that you extracted with the decomposer can be wrong.** In a crystal
   whose cell angles are not all 90°, `pormake.experimental.decomposer` put the
@@ -19,7 +19,10 @@ methods are the same as well. Please check these points:
   blocks, the error was 0.4 Å in the median and up to 1.2 Å. In any crystal, an atom with
   several cut bonds got only one `X`, and a metal cluster that is bonded directly to its
   own copy in the next cell got none for these bonds. PORMAKE cannot correct your files.
-  *What to do:* extract these blocks again, and build again what you built from them.
+  *What to do:* extract these blocks again with `pormake.decompose`, and build again what
+  you built from them.
+- **`pormake.experimental` is gone.** `pormake.decompose` does what its `MOFDecomposer` did.
+  *What to do:* change the script as [below](#removed).
 - **A framework can have several cells of the net.** The blocks of MOF-5 and others only
   suit each other if neighbors alternate, which one cell of `pcu` cannot hold. `Builder` then
   builds on a doubled cell as well and returns that structure if it is clearly less
@@ -560,12 +563,26 @@ methods are the same as well. Please check these points:
 
 ### Removed
 
+- `pormake.experimental.decomposer`, the older decomposer. `pormake.decompose` also finds the
+  net, handles rods and disorder, and proves its answer. Importing the old module fails with a
+  message that says so. In a script:
+
+  | Before | Now |
+  | --- | --- |
+  | `d = MOFDecomposer(cif="a.cif")` | `parts = pormake.decompose("a.cif")` |
+  | `d.cleanup()` | Not needed: solvent is set aside, and interpenetrating frameworks are `parts.frameworks` |
+  | `d.building_blocks`, a list of `ase.Atoms` with every copy | `[unit.block.atoms for unit in parts.units]`, one of each kind; `unit.count` copies |
+  | `hash_atoms(atoms)` to find equal blocks | Not needed: equal blocks are one unit |
+  | `estimate_atoms_dimension(atoms)` | `unit.is_periodic` for rods and sheets |
+
+- The dependency on networkx, which only the older decomposer used. With this and the next
+  two points, a new environment holds 14 packages instead of 45, and
+  193 MB instead of 568 MB (Python 3.12 on macOS); a web browser (Pyodide) loads 30 MB.
 - The dependency on JAX.
 - The dependency on pymatgen, which was used only for the symmetry operations of the space
   groups. They are in a table of the package now, in the same order, so all nets are the same
-  to the last digit. A new environment holds 15 packages instead of 41, and 216 MB instead
-  of 363 MB; a web browser (Pyodide) loads 32 MB instead of 61 MB. If your own script imports
-  pymatgen or spglib, which came with it, install it yourself. ([#36])
+  to the last digit. If your own script imports pymatgen or spglib, which came with it,
+  install it yourself. ([#36])
 - The extra `pormake[web]` with Streamlit. The web page is part of the package.
 - `pillow` and `soupsieve` as direct dependencies; PORMAKE does not import them.
 

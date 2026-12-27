@@ -7,13 +7,12 @@ from pathlib import Path
 
 import pytest
 
-# Every module of version 0.2.3, and where it is now. Written down here once more,
-# so that an address that disappears from the package fails a test.
+# Every module of version 0.2.3 but the older decomposer, and where it is now. Written
+# down here once more, so that an address that disappears from the package fails a test.
 RELEASED = {
     "builder": "pormake.assembly.builder",
     "building_block": "pormake.blocks.building_block",
     "database": "pormake.database",
-    "experimental.decomposer": "pormake.experimental.decomposer",
     "framework": "pormake.assembly.framework",
     "local_structure": "pormake.platform.local_structure",
     "locator": "pormake.assembly.locator",
@@ -28,7 +27,6 @@ NAME_IN = {
     "builder": "Builder",
     "building_block": "BuildingBlock",
     "database": "Database",
-    "experimental.decomposer": "MOFDecomposer",
     "framework": "Framework",
     "local_structure": "LocalStructure",
     "locator": "Locator",
@@ -44,7 +42,7 @@ FORMS = {
     "import": "import pormake.{old}; found = sys.modules['pormake.{old}']",
     "import as": "import pormake.{old} as found",
     "from the module": "from pormake.{old} import {name} as found",
-    "from the package": "from pormake{parent} import {last} as found",
+    "from the package": "from pormake import {old} as found",
     "import_module": "found = importlib.import_module('pormake.{old}')",
     "attribute": "import pormake; found = pormake.{old}",
     "pickle": "found = pickle.loads(b'cpormake.{old}\\n{name}\\n.')",
@@ -70,18 +68,7 @@ def test_old_addresses_are_the_same_modules(form):
     """
     code = ["results = {}"]
     for old, new in RELEASED.items():
-        parent, _, last = old.rpartition(".")
-        # The attribute of a namespace package is there only after an import.
-        if form == "attribute" and parent:
-            continue
-        code.append(
-            FORMS[form].format(
-                old=old,
-                name=NAME_IN[old],
-                last=last,
-                parent=f".{parent}" if parent else "",
-            )
-        )
+        code.append(FORMS[form].format(old=old, name=NAME_IN[old]))
         code.append(
             f"new = importlib.import_module({new!r})\n"
             f"if {form in ('from the module', 'pickle')}:\n"
@@ -89,7 +76,7 @@ def test_old_addresses_are_the_same_modules(form):
             f"results[{old!r}] = found is new"
         )
     results = run("\n".join([*code, "print(json.dumps(results))"]))
-    assert len(results) >= len(RELEASED) - 1
+    assert len(results) == len(RELEASED)
     assert [old for old, same in results.items() if not same] == []
 
 
@@ -121,7 +108,7 @@ def test_a_script_can_look_for_an_old_module_without_loading_it():
         f"""
 import importlib.util
 import pormake
-names = ["pormake." + old for old in {list(RELEASED)} if "." not in old]
+names = ["pormake." + old for old in {list(RELEASED)}]
 missing = [name for name in names if importlib.util.find_spec(name) is None]
 loaded = [name for name in {list(RELEASED.values())} if name in sys.modules]
 for name in names:
@@ -148,6 +135,28 @@ def test_the_import_of_pormake_loads_next_to_nothing():
         "pormake.platform",
         "pormake.platform.version",
     }
+
+
+@pytest.mark.parametrize(
+    "statement",
+    [
+        "from pormake.experimental.decomposer import MOFDecomposer",
+        "import pormake.experimental.decomposer",
+        "from pormake import experimental",
+    ],
+)
+def test_the_older_decomposer_names_its_successor(statement):
+    """A script for version 0.2 has to be told what to use instead."""
+    message = run(
+        f"""
+try:
+    {statement}
+except ImportError as error:
+    print(json.dumps(str(error)))
+"""
+    )
+    assert "removed in version 1.0" in message
+    assert "pormake.decompose" in message
 
 
 def test_reloading_does_not_install_the_addresses_twice():

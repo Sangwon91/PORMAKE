@@ -94,8 +94,7 @@ names of space groups, `PlacedAtoms` in `src/pormake/assembly/atom_symmetry.py` 
 of placed atoms, and `space_group_settings` in `src/pormake/nets/space_groups.py` what a name in
 a CIF file stands for.
 
-`networkx` is used only by the older decomposer in `src/pormake/experimental/`. It stays
-because old scripts may need it, and its 8 MB have no dependencies of their own.
+`networkx` is there for the same reason: tests compare graphs with it.
 
 ## Checks on GitHub
 
