@@ -1392,6 +1392,10 @@ Some options for real crystals:
 
 Read `parts.warnings` before you use a result. `decompose` refuses a crystal with a reason when it finds no answer, for example a crystal of separate molecules.
 
+In phosphates and dense oxides, the metal atoms are joined through single atoms in every direction, so there are no clusters, rods or sheets to cut out. Every metal atom becomes a unit then, as with `convention="ligand"`, and a warning says so. The inorganic part of such a crystal is rigid. Its ligands can only be exchanged for others of about the same size.
+
+If atoms overlap in what `build` returns, `framework.info["crystal_contact"]` is the closest contact in the crystal before any exchange. An overlap that was there before is an error of the file or disorder that it does not resolve.
+
 A `Library` takes many files apart and collects their distinct blocks. It works in a folder, remembers which file each block came from, and goes on where it stopped. A file is read again if its content, the options or the version of PORMAKE changed, and one that cannot be read is entered with the reason:
 
 ```python

@@ -11,6 +11,7 @@ import ase
 import numpy as np
 from numpy.typing import NDArray
 
+from .cells import SAME_CONTACT
 from .contacts import (
     CLASH_FRACTION,
     ClosePair,
@@ -82,6 +83,8 @@ def describe_overlap(framework: Framework) -> str:
         f"Atoms overlap: the closest are at {100 * framework.info['min_contact']:.0f}% "
         "of their van der Waals distance."
     )
+    if _is_of_crystal(framework):
+        text += " The crystal that it was made from has atoms as close as that."
     owners = find_owners(framework)
     pair = None if owners is None else _find_closest(framework, owners)
     if owners is None or pair is None:
@@ -100,6 +103,14 @@ def describe_overlap(framework: Framework) -> str:
     if _may_be_hydrogen_bond(framework, pair):
         text += " It can be a hydrogen bond, which needs no more room."
     return text
+
+
+def _is_of_crystal(framework: Framework) -> bool:
+    """Tell whether the crystal had such close atoms before anything was exchanged."""
+    contact = framework.info["min_contact"]
+    return bool(
+        framework.info.get("crystal_contact", 1.0) <= contact + SAME_CONTACT
+    )
 
 
 def measure_contact(framework: Framework) -> float:

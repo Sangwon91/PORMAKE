@@ -535,6 +535,20 @@ def test_what_looks_wrong_is_said_of_new_materials_only(caplog):
     assert not caplog.records
 
 
+def test_overlaps_that_the_crystal_has_are_told_from_new_ones(database):
+    old = "The crystal that it was made from has atoms as close"
+
+    (of_crystal, *_) = pm.find_doubts(taken_apart("qtz-Zn-mIm2").build())
+    (of_linker, *_) = pm.find_doubts(
+        with_linker("COF-300", database.get_bb("E14")).build()
+    )
+
+    assert "Atoms overlap" in of_crystal
+    assert old in of_crystal
+    assert "Atoms overlap" in of_linker
+    assert old not in of_linker
+
+
 def test_the_options_of_build_are_checked():
     parts = taken_apart("MOF-5")
     with pytest.raises(ValueError, match="'crystal' or 'ideal'"):

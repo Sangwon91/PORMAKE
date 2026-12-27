@@ -117,6 +117,15 @@ def test_usual_bonds_are_sound():
     assert not is_sound(6, 6, 1.85)
 
 
+def test_double_bonds_of_metal_atoms_to_oxygen_are_sound():
+    # Uranyl, tungstate and vanadyl. Lanthanides have no such bonds.
+    assert is_sound(92, 8, 1.77)
+    assert is_sound(8, 74, 1.72)
+    assert is_sound(23, 8, 1.59)
+    assert not is_sound(66, 8, 1.77)
+    assert not is_sound(92, 7, 1.77)
+
+
 # --- All bundled blocks ----------------------------------------------------
 
 

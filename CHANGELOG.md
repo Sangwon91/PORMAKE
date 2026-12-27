@@ -357,6 +357,9 @@ methods are the same as well. Please check these points:
   `Builder.build_by_type`. Tests compare the nets and units of 35 crystals with the publications.
   The web page does the same under "Crystal to blocks", where a crystal can also be cut by
   hand. It works in a web browser (Pyodide), too.
+- Phosphates, dense oxides and other frameworks whose metal atoms are joined through single
+  atoms in every direction can be taken apart, too. Every metal atom is a unit of theirs, and
+  whole ligands can be exchanged for others of about the same size.
 - `build`, `replace` and `verify` of a crystal that was taken apart work for all rods and sheets, whatever
   is between them and in whichever directions they run. Of 410 such crystals of CoRE MOF 2019 that were
   not used in the development, 407 are built with the right bonds, and 378 with all atoms but hydrogen

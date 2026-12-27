@@ -1,13 +1,14 @@
-# Crystals in which rods or sheets meet other units
+# Crystals that PORMAKE could not take apart or build at first
 
-Four crystals of the CoRE MOF 2019 database (all solvent removed, "ASR"), as they are
-there. They hold what PORMAKE could not build before it knew nets of blocks: rods or
-sheets next to units that do not repeat, and rods in different directions.
+Eight crystals of the CoRE MOF 2019 database (all solvent removed, "ASR"), as they are
+there. In the first four, rods or sheets meet units that do not repeat, or rods run in
+different directions. In the next two, single oxygen atoms join the metal atoms in all
+directions. The last two list two positions of a linker as if both were always there.
 
 Source: Y. G. Chung et al., *J. Chem. Eng. Data* 2019, 64, 5985,
 [10.1021/acs.jced.9b00835](https://doi.org/10.1021/acs.jced.9b00835), licence CC BY 4.0.
 The names are the reference codes of the Cambridge Structural Database. The table of
-the database has no DOI of the original papers for these four.
+the database has no DOI of the original papers for the first four.
 
 | File | In the database | What it has |
 |---|---|---|
@@ -15,3 +16,7 @@ the database has no DOI of the original papers for these four.
 | `IYOQAQ.cif` | `IYOQAQ_clean` | Parallel zinc rods and benzene-1,3,5-tricarboxylate, a linker with three ends |
 | `HADYAP.cif` | `HADYAP_clean` | Sheets and a benzene ring with six ends |
 | `EHODOV.cif` | `EHODOV_SL` | Indium rods along two directions and a bent linker with two ends |
+| `YULBAJ.cif` | `YULBAJ_clean` | An aluminophosphate with the net of the zeolite GIS |
+| `TIQFIJ.cif` | `TIQFIJ_clean` | A gallium phosphate with oxalate between its gallium atoms |
+| `KINMUR.cif` | `KINMUR_clean` | Copper and a ring with four nitrile groups and four fluorine atoms (TCNQF₄), turned in two ways |
+| `QUQQOJ.cif` | `QUQQOJ_clean` | Zinc, nitrile groups and pyridine rings, each ring in two positions |

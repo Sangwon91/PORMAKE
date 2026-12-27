@@ -293,9 +293,44 @@ def test_formates_in_three_directions_are_linkers():
     assert all(second == "Mg1" or first == "Mg1" for first, second in pairs)
 
 
-def test_an_oxide_cannot_be_taken_apart():
-    with pytest.raises(DecompositionError, match="joined through single atoms"):
-        Sketch("Mg1 O1, O1 Mg1+a, O1 Mg1+b, O1 Mg1+c").cut()
+OXIDE = "Mg1 O1, O1 Mg1+a, O1 Mg1+b, O1 Mg1+c"
+
+
+def test_metal_atoms_that_are_joined_in_all_directions_are_units():
+    pairs, (warning,) = Sketch(OXIDE).cut()
+
+    assert pairs == {("Mg1", "O1")}
+    assert "joined through single atoms" in warning
+    assert Sketch(OXIDE).cut("ligand") == (pairs, ())
+
+
+def test_ligands_of_metal_atoms_that_are_joined_stay_whole():
+    ligand = f"Mg1 O2, O2 C2, {RING}, C5 O3, O3 Mg1+a"
+
+    pairs, _ = Sketch(f"{OXIDE}, {ligand}").cut()
+
+    assert pairs == {("Mg1", "O1"), ("Mg1", "O2"), ("Mg1", "O3")}
+
+
+SILICA = "Si1 O1, O1 Si2, Si1 O2, O2 Si2+a, Si1 O3, O3 Si2+b, Si1 O4, O4 Si2+c"
+
+
+@pytest.mark.parametrize("convention", ["blocks", "single-node", "ligand"])
+def test_a_framework_that_needs_no_metal_atoms_is_cut_with_cations(convention):
+    # The sodium atom takes its two oxygen atoms and holds nothing together.
+    pairs, warnings = Sketch(f"{SILICA}, Na1 O1, Na1 O2+a").cut(convention)
+
+    silica, _ = Sketch(SILICA).cut()
+    assert pairs == silica
+    assert not warnings
+
+
+def test_a_row_of_units_that_comes_back_hangs_on_its_node():
+    row = "Mg1 O2, O2 Zn1, Zn1 O3, O3 Zn2, Zn2 O4, O4 Mg1"
+
+    pairs, _ = Sketch(f"{OXIDE}, {row}").cut()
+
+    assert pairs == {("Mg1", "O1")}
 
 
 def test_a_covalent_framework_is_cut_at_its_branch_points():

@@ -114,6 +114,7 @@ of them:
 | An address that scripts for 0.2 use, or what `import pormake` loads | `src/pormake/compat/tests/test_old_addresses.py`, `tests/test_import.py` | Every way to import gives the module itself under its own name, and nothing is loaded before somebody asks for it |
 | The decomposer | `src/pormake/decomposer/tests/`; `test_roundtrip.py` there for a change of bonds, cuts or units | Frameworks that PORMAKE builds come apart into the same blocks, numbers and net, whatever their cell, origin and order of atoms, and `verify` puts every atom back |
 | The decomposer, with real crystals | `src/pormake/decomposer/tests/test_crystals_nets.py`, `test_crystals_units.py` and `test_crystals_rebuilt.py`, which can run side by side | 35 crystals have the nets, units and connections of the publications in `tests/data/crystals/answers.json`. What is not solved is marked as an expected failure with the reason. Never change an answer to agree with the code |
+| Crystals whose metal atoms are joined through single atoms in every direction | `src/pormake/decomposer/tests/test_joined_metals.py`, `src/pormake/decomposer/tests/test_cutting.py` | Zinc blende is `dia`, with a proof, and an aluminophosphate has the net of its zeolite, `gis`. The oxalate of a gallium phosphate can be exchanged for a ligand of about the same size |
 | New blocks in a crystal | `src/pormake/decomposer/tests/test_whole_crystal.py` | Without an exchange, all 35 crystals come out atom for atom. With each block exchanged for its own, 33 of them do so up to the difference between the copies of a unit. With the linker of another crystal that has the same cluster and net, the cell is that of the other one: UiO-66, UiO-67 and MOF-801 agree within 0.02 Å |
 | Which arrangement of a disordered crystal is taken | `src/pormake/decomposer/tests/test_disorder.py`, `src/pormake/decomposer/tests/test_common_symmetry.py` | spglib, which does not know the search, finds the largest subgroup that the disorder allows, I23 for ZIF-8 with all hydrogen atoms; another order, origin or cell gives the same crystal. Compare the numbers of atoms, the warnings and the space groups of all 35 crystals before and after a change |
 | Names of nets | `src/pormake/database/tests/test_net_identity.py` | A name is given only with a proof |
@@ -252,8 +253,25 @@ are bent by more than 30 degrees, and one repeats in two directions only. In the
 measurement a fourth one failed, because two rods that wind around each other had the same middle. This
 was corrected, and it is counted here.
 
-These shares are for crystals that were taken apart. The 942 of 11,660 that `decompose` refuses are not
-among them.
+These shares are for crystals that were taken apart. The 942 of 11,660 that `decompose` refused at that
+time are not among them.
+
+### Which crystals cannot be built
+
+On 2026-12-27, 2,500 crystals of CoRE MOF 2019 were taken apart and built again with
+`Decomposition.build`. They were chosen at random from those that are in no sample and have no other
+measurement of their compound there. They served the development, so they say what is possible and not how
+well the rules hold for others.
+
+| | Before | After |
+| --- | --- | --- |
+| Built | 2,428 | 2,499 |
+| Refused: metal atoms joined through single atoms in every direction | 61 | 0 |
+| Refused: nothing but molecules, or pieces that disorder left over | 11 | 1 |
+
+The last one consists of molecules. Of the 2,499, 154 need `ambiguous="accept"`, because the file does
+not say which positions belong together. In 215, atoms overlap that already do so in the file. The table
+above was measured before this change, and its samples have not been measured again.
 
 ## Check the ranking of nets
 
