@@ -496,6 +496,13 @@ methods are the same as well. Please check these points:
 
 ### Fixed
 
+- `PeriodicBuilder` could cancel opposite rod periods while choosing the first
+  bonds. It now also matches all bonds of a finite block to rods together
+  when choosing them one at a time fails. Copies can sit at different heights,
+  and a mixed layer can double along one or both axes. `max_enlarged_atoms=0`
+  keeps one cell. `mirror=False` also keeps the hand of each finite block.
+- `Builder` can pair two bonds from one atom with two different atoms even
+  when that requires reversing a linker.
 - 40 bundled nets that could not be loaded, for example `ddy`, `roa` and `tcb`. Two of
   them, `llw-z` and `mhq`, had wrong coordinates in their files. ([#27])
 - CIF files lost bonds when two atoms were bonded through several cell boundaries, as

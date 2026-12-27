@@ -85,6 +85,36 @@ mixed_arrangement
 block_framework  bonds, slots and atoms of the Framework
 ```
 
+Every rod contributes to the common period even before its first bond is
+chosen. Use its first turn for that equation, since the lattice vector of
+the block can point backwards. The search counts the entries it would
+need for the next batch of joint equations and keeps completed drafts
+when it reaches its [work limit](numerics.md).
+
+If neither search finds a fit on a layer of rods, `rod_patterns.py` takes
+two bonds of a finite block and finds pairs of rod sites with the same
+angle between them. That fixes the turn of the block up to reflection.
+Each of its remaining bonds must then point back along a rod bond. The
+positions of the points determine which bonds reach the same rod image.
+`rod_neighbors.py` chooses groups that cover every rod point once and
+every slot at least once. It solves for the centres and cell vectors,
+then checks that the other joints close to whole periods.
+
+Two copies of the same finite block can differ slightly in a crystal.
+When the directions do not match closely enough, a second pass uses
+nearby directions to propose partners. Once the images are known,
+least squares shares the errors around each cycle. The usual refinement
+of rigid blocks and the same tests of the joints follow. A layer can
+double along both axes if turning the rods through half a turn and
+reversing their axes alternate independently. All these choices use
+only the net and the blocks.
+
+For finite blocks with several bonds per point, `arranging.py` can retry a
+refused pairing by choosing bond counts for all neighbours together. It
+tries to match each repeated atom to distinct partners, respecting given
+orders. A linker can need its wider end at either node. With the counts
+fixed, the usual choice of orientations and check of atom pairs still apply.
+
 Crystals are built again in two ways, for two purposes. `verify` tests whether the parts determine the
 crystal, so it takes as little as possible from it: the bonds are known, `decomposer/any_directions.py`
 begins at `block_net`, and `regular_start` finds a first cell from the bonds alone. `build` makes new
@@ -286,7 +316,7 @@ needs a place here:
 | | 9. Finished frameworks | `whole_framework.py`, `defects.py`, `framework_draws.py` | Which bonds end where a block is missing; take blocks out and put caps there; choose blocks at random by name |
 | `rods_sheets/` | 1. Joints | `joint_lengths.py`, `sites.py`, `overlays.py`, `periodic_joints.py`, `pairings.py`, `block_net.py`, `changed_net.py`, `new_block_starts.py`, `joint_doubts.py` | How long a bond between two blocks is; the connection points of a block; linkers laid onto them, thousands at once; how rods and sheets meet a linker; which of their connection points can belong together; the arrangement of least strain for blocks whose bonds are known; the same for some new blocks in a crystal, and from which starts it is looked for; warnings about bonds |
 | | 2. One block, one choice | `given_time.py`, `common_period.py`, `poses.py`, `wiring.py`, `block_framework.py` | Give up after a while; one period for all blocks; good ways to turn a rod; which connection points meet; a `Framework` from the result |
-| | 3. All nets | `small_net.py`, `strand_choices.py`, `mixed_arrangement.py`, `arranger.py`, `along_rods.py`, `on_strands.py`, `mixed_nets.py` | The cell in which a net is arranged and its strands; which strands rods can take; from joined blocks to a `Framework`; join the blocks of any net; finite blocks next to parallel rods and sheets; rods on strands; choose between these two |
+| | 3. All nets | `small_net.py`, `strand_choices.py`, `mixed_arrangement.py`, `arranger.py`, `along_rods.py`, `on_strands.py`, `rod_patterns.py`, `rod_neighbors.py`, `mixed_nets.py` | The cell in which a net is arranged and its strands, finite blocks next to parallel rods and sheets, groups of bonds that meet the same rod, rods on strands, and a `Framework` from the joined blocks |
 | | 4. Parallel rods or sheets: search | `shared.py`, `parallel_task.py`, `layouts.py`, `copies.py`, `refinement.py`, `combining.py`, `small_cell.py` | What equal nodes and edges have in common; what stays the same during a build; blocks in a cell and how well they meet; which arrangements are one crystal; least squares; combine the orientations of all blocks; from the net to its smallest cell and back |
 | | 5. Parallel rods or sheets: atoms | `placed_blocks.py`, `junctions.py`, `fusing.py`, `making_room.py`, `arrangements.py`, `larger_cells.py`, `parallel_framework.py` | Blocks in their slots; the fit of every bond; one crystal and its closest contact; turn linkers away from each other; all arrangements in order; the same on more cells of the net; the `Framework` |
 | | 6. Entrance | `periodic_builder.py` | Choose the path by the net, and run it |
@@ -354,7 +384,8 @@ of a `Topology`.
 | **Without new blocks, a rebuilt crystal is the crystal.** `build` has all of its nets and layers, atom for atom. New blocks move the others only by pushing or pulling them. | The packing, the turn of every ring and the distance of layers follow from no part. Whoever exchanges a linker wants the rest as it was measured. | `src/pormake/decomposer/tests/test_whole_crystal.py`, `src/pormake/assembly/tests/test_resting_blocks.py`, `src/pormake/rods_sheets/tests/test_changed_net.py` |
 | **Chance draws linkers, not types.** Each linker has one lot, which depends only on the seed and its slot, and counts for one type only: its class, if that is drawn from, else its type of edges. A share is rounded for all types that have it together. | The number that is reported is the number that is missing, whatever the symmetry and the order of the choices, and the draws of two types are independent. | `src/pormake/web/tests/test_web_defects.py::test_no_linker_is_drawn_twice`, `src/pormake/web/tests/test_web_defects.py::test_classes_are_drawn_independently`, `src/pormake/web/tests/test_web_defects.py::test_shares_stay_when_the_symmetry_is_lowered` |
 | **Every draw of nodes can be taken out.** A rod or sheet has one lot for all of its periods, and nodes that `remove_nodes` would refuse are passed over. | A draw by chance must not end in an error. | `src/pormake/rods_sheets/tests/test_periodic_defects.py::test_rods_that_can_be_missing_together_are_drawn`, `src/pormake/assembly/tests/test_draws.py::test_the_last_node_is_never_drawn` |
-| **One joint joins two copies of units.** With finite blocks a point holds every bond to one neighbour. | The number of neighbours gives the slot. Counting bonds would turn a chelating linker into a node. | `src/pormake/decomposer/tests/test_blocks_by_type.py::test_one_point_per_neighbor`, `src/pormake/assembly/tests/test_several_bonds.py`, `src/pormake/blocks/tests/test_joint_bonds.py` |
+| **One joint joins two copies of units.** With finite blocks a point holds every bond to one neighbour. | The number of neighbours gives the slot. Counting bonds would turn a chelating linker into a node. | `src/pormake/decomposer/tests/test_blocks_by_type.py::test_one_point_per_neighbor`, `src/pormake/assembly/tests/test_several_bonds.py`, `src/pormake/blocks/tests/test_joint_bonds.py`, `src/pormake/assembly/tests/test_crystal_joints.py` |
+| **Each connection point on a rod is used once**, even if several point towards one neighbour. | A turn of the next rod may need a second cell. | `src/pormake/rods_sheets/tests/test_rod_neighbors.py` |
 | **A saved type keeps its slots.** The order of nodes and edges within each list stays fixed. | Exchanging a linker must affect the same edges after reading the file. | `src/pormake/nets/tests/test_topology.py::test_write_cgd`, `src/pormake/decomposer/tests/test_blocks_by_type.py::test_a_linker_and_a_direct_bond_on_one_pair` |
 | **An open end has no bond.** `BuildingBlock.anchors` holds -1 there, which must be tested for before it is used as an index. | -1 would mean the last atom, and a wrong bond would follow without an error. | `src/pormake/assembly/tests/test_build_open_ends.py`, `src/pormake/blocks/tests/test_building_block.py` |
 | **A bond carries the lattice image it leads to**, from the slot to the CIF file. Folding atoms into the cell moves them by whole lattice vectors only. | The nearest copy of an atom is the wrong one when a bond is stretched, and a shifted atom changes bond lengths. | `src/pormake/assembly/tests/test_build_orientation.py::TestJoints::test_bonds_lead_to_the_copies_that_the_net_joins`, `src/pormake/assembly/tests/test_framework.py::test_wrap_changes_no_distance` |
