@@ -76,11 +76,13 @@ def test_the_lattice_of_a_skewed_cell_gets_a_short_basis():
     assert np.abs(steps).sum(axis=1).tolist() == [1, 1, 1]
 
 
+# In a web browser, integers have 32 bits unless a dtype says otherwise.
+@pytest.mark.parametrize("dtype", [np.int32, np.int64])
 @pytest.mark.parametrize("rank", [1, 2, 3])
-def test_coordinates_are_exact(rank):
+def test_coordinates_are_exact(rank, dtype):
     basis = SKEWED[:rank]
     given = np.random.default_rng(3).integers(-9, 9, (20, rank))
-    found = coordinates(given @ basis, basis)
+    found = coordinates((given @ basis).astype(dtype), basis.astype(dtype))
     assert found.tolist() == given.tolist()
 
 

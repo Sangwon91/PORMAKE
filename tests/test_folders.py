@@ -50,6 +50,7 @@ USES = {
         "blocks": "with the shapes of blocks",
         "database": "it finds the nets that are possible",
         "assembly": "only a structure tells whether a net suits the blocks",
+        "rods_sheets": "it tries rods on layers and sheets on a chain",
         "platform": "it writes no messages about the structures it tries",
     },
     "decomposer": {

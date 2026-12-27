@@ -218,6 +218,21 @@ def test_nets_name_the_file_of_a_block(few_nets, capsys, tmp_path):
 
 
 @pytest.mark.parametrize(
+    ("block", "linker", "net"),
+    [("Zn-MOF-74", "dobdc-ring", "hcb"), ("Zn2-bdc2", "dabco", "stack")],
+)
+def test_build_the_first_periodic_net(
+    layers, block, linker, net, capsys, monkeypatch, tmp_path
+):
+    monkeypatch.chdir(tmp_path)
+    assert cli.main(["nets", block, "--linker", linker]) == 0
+    lines = capsys.readouterr().out.splitlines()
+    assert lines[2].split()[0] == net
+    assert cli.main(lines[-1].split()[1:]) == 0
+    assert (tmp_path / f"{net}.cif").is_file()
+
+
+@pytest.mark.parametrize(
     ("args", "message"),
     [
         (["N16", "3"], "the names of all blocks, or the number"),
@@ -225,7 +240,8 @@ def test_nets_name_the_file_of_a_block(few_nets, capsys, tmp_path):
         (["0"], "'0' is not a number from 1"),
         (["E14"], "E14 is a linker"),
         (["N16", "--linker", "N10"], "N10 is no linker"),
-        (["Zn-MOF-74"], "is a rod or a sheet"),
+        (["Zn-MOF-74"], "layers of RCSR"),
+        (["N16", "--linker", "Zn-MOF-74"], "does not go on an edge"),
         (["N9999"], "no building block called 'N9999'"),
         (["N419"], "there is no net"),
     ],

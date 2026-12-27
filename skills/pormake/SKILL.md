@@ -62,6 +62,8 @@ python -c "import pormake as pm; print(hasattr(pm, 'rank_nets'))"
    ```
 
    `fit.strain` and `fit.contact` are the `strain` and `min_contact` of step 5. `fit.rmsd` says how far the arms miss the directions of the edges, and it is all that is known of the nets further down, which were not built. Several nets often fit equally well, and the one that forms depends on the synthesis. Of equal ones prefer that of a known material with the same metal unit and a similar acid, then the one with the fewest kinds of nodes. Tell the user the others. `database.find_topologies([3, 4])` lists at once all nets whose nodes have these numbers of arms.
+
+   For one rod or sheet, use the same search with the block itself and an optional linker. Build the result with `pm.PeriodicBuilder()`. See [Rods and sheets](references/special-cases.md#rods-and-sheets).
 5. **Check the result**, every time and for each structure of a set. `pm.find_doubts(framework)` says in words what speaks against it, for example which two atoms are closest and whether this can be a hydrogen bond. An empty list means that nothing was found, not that the structure is right, so read the numbers as well:
 
    | `framework.info[...]` | Good | If not |

@@ -116,7 +116,7 @@ of them:
 | How equivalent linkers or nodes are made alike | `src/pormake/assembly/tests/test_build_alike.py`, `src/pormake/assembly/tests/test_equivalence.py`, `src/pormake/assembly/tests/test_regular_nodes.py`, `src/pormake/assembly/tests/test_net_symmetry.py`, `src/pormake/assembly/tests/test_methyl.py`, `src/pormake/assembly/tests/test_build_descriptions.py` | spglib, which knows neither net nor blocks, finds the listed space groups in the finished atoms; the drawing of a linker makes no difference; permutations of the user and directions between different nodes stay; nothing gets more strain without a gain in symmetry; a net without space group and with other lattice vectors gives the same structures |
 | How methyl groups turn | `src/pormake/assembly/tests/test_methyl.py`, `src/pormake/assembly/tests/test_methyl_symmetry.py`, `src/pormake/assembly/tests/test_atom_symmetry.py`, `src/pormake/assembly/tests/test_build_methyls.py` | spglib finds the listed space groups with all hydrogen atoms, I-43m for ZIF-8; no other atom moves; the drawing of a group, errors of 1e-5 ångström and the description of the net make no difference; crowded groups come no closer. Compare `info["min_contact"]` of some crowded structures before and after a change |
 | The exact symmetry of blocks | `src/pormake/blocks/tests/test_block_symmetry.py`, `src/pormake/assembly/tests/test_build_symmetrized.py`, `src/pormake/assembly/tests/test_build_hkust1.py` | Molecules drawn with 25 point groups are recognised with errors of 0.02 ångström and come out closer to the drawing; twisted rings keep their twist; HKUST-1 has the space group Fm-3m of the crystal within 0.001 ångström |
-| Which nets suit blocks | `src/pormake/ranking/tests/test_nets.py`, then the crystals [below](#check-the-ranking-of-nets) | The net of the crystal is at the top for HKUST-1, MOF-5, UiO-66 and ZIF-8, and stays near it for the others |
+| Which nets suit blocks | `src/pormake/ranking/tests/test_nets.py`, `src/pormake/ranking/tests/test_periodic_nets.py`, then the crystals [below](#check-the-ranking-of-nets) | The net of the crystal is at the top for HKUST-1, MOF-5, UiO-66, ZIF-8, MOF-74, MIL-53 and a pillared layer |
 | Which blocks suit a place in a crystal | `src/pormake/decomposer/tests/test_exchanges.py`, `src/pormake/web/tests/test_web_decompositions.py` | The own block of a crystal is among the best. Linkers with another angle are refused or have doubts in MIL-53. The bend of a linker is half of the difference of the angles, and the strain is that of the regular net |
 | Nodes of one atom | `src/pormake/blocks/tests/test_single_atoms.py` | The angles are those of the ideal polyhedra, the bonds are as long as the sums of the radii by Shannon within 0.06 ångström, and a file of the same name comes first |
 | Fitting or orientation of blocks | `src/pormake/assembly/tests/test_orientation.py`, `src/pormake/assembly/tests/test_build_mof5.py`, `src/pormake/assembly/tests/test_build_orientation.py` | MOF-5, built from blocks that were cut from its crystal, has every atom within 0.03 ångström of the crystal, in space group Fm-3m; atoms and bonds of the other builds stay the same, and their fit gets worse by no more than the limits in [numerics.md](numerics.md#placing-nodes-and-scaling) |
@@ -320,8 +320,38 @@ print(parts.net.name, names.index(parts.net.name) + 1)
 | 2 | DMA-Zn-formate, after `acs`; MOF-808, after `spn-z` |
 | 3 | NU-1000, after `scu`, which is the net of NU-901 from the same blocks, and `sqc` |
 
-MIL-100 is too large to try. The other crystals there have rods, several linkers, or linkers with
-more than two ends, and cannot be ranked.
+MIL-100 is too large to try. Leave out crystals that need several linkers or mixed nodes.
+
+For periodic blocks use the `nets` and `linkers` columns of the [index](data-sources.md#what-can-be-built).
+Rank each block with each of its linkers and look for each of its nets in the answer.
+The two columns list observations separately. A particular pair may need another linker
+or may come from two different crystals. The `combinations` column tells which builds
+left no doubts. It is never an input to the ranking.
+
+On 2026-12-27 the index had 626 rods and sheets with both columns filled. Shuffle their names
+in index order with `random.Random(2718).shuffle` and take the first half. For these 313 blocks,
+356 searches with the default limits gave 361 comparisons, since a block can have several nets.
+The first three include the first.
+
+| Indexed net and linker | Compared | First | First three | Missing |
+| --- | ---: | ---: | ---: | ---: |
+| Rods | 318 | 274 | 286 | 32 |
+| Sheets | 43 | 35 | 35 | 8 |
+| All | 361 | 309 | 321 | 40 |
+| Of these, pairs that built without doubts in the index | 234 | 231 | 233 | 1 |
+
+Of the 40 missing, 24 were refused for gaps or bends and two for lack of matching partners.
+For instance, the best bend on `hxl` for `R1483` with `E151` was 51 degrees. Seven rods had
+too few points for the linker. In GEVXAI, `R516` has six points per period. Joining four
+neighbors on `sql` with `dobdc-ring` alone takes at least eight. The index also lists `E180`.
+Two more rods could not point at all neighbors in the drawing. The build limit left out five
+nets, including `cem` for `R843` with `E34`, the only miss among the pairs without doubts.
+The index does not tell whether guests or other nets explain a difference.
+
+With four searches at a time on a shared computer, the median was 12 seconds for rods and
+0.4 seconds for sheets. The slowest rod took 187 seconds. Tried one at a time with RCSR in
+the cache, Zn-MOF-74 with its ring took 3.1 seconds, Al-MIL-53 with `E14` took 2.2 seconds
+and `Zn2-bdc2` with `dabco` took 0.015 seconds.
 
 ## Check all nets of RCSR
 

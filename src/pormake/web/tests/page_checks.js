@@ -65,10 +65,10 @@ function describeNet({ topology: name, supercell = "1x1x1", symmetry }) {
     kind: "rod", classes: [type], node_types: [...new Set(types)], strands: Array.from({ length: cells }, (_, i) => [5 * i, 5 * i + 1]),
   }));
   return {
-    name, spacegroup: "P1", periodicity: name.startsWith("layer") ? 2 : 3, warnings: [], strands,
+    name, spacegroup: "P1", periodicity: name === "stack" ? 1 : name.startsWith("layer") ? 2 : 3, warnings: [], strands,
     n_nodes: 2 * cells, n_edges: 3 * cells, cell: [[1, 0, 0], [0, 1, 0], [0, 0, 1]],
     entries: name.endsWith(".cgd") ? ["first", "second"] : [], steps: symmetry ? symmetry.split(".") : [],
-    node_types: [...new Set(types)].map((type) => ({ type, connections: 3, count: 2 * cells / new Set(types).size })),
+    node_types: [...new Set(types)].map((type) => ({ type, connections: name === "stack" ? 2 : 3, count: 2 * cells / new Set(types).size })),
     edge_types: lastPair === pair ? [{ type: pair, count: 3 * cells, classes }]
       : [pair, lastPair].map((type, i) => ({ type, count: classes[i].count, classes: [classes[i]] })),
     nodes: slots(0, 2).map((slot) => ({ slot, type: types[slot % 5], position })),
@@ -144,8 +144,9 @@ function normalAnswer({ path, body }) {
   }
   if (path.startsWith("/api/topologies/ranking")) {
     if (body.blocks.includes("N9")) return [{ error: "The search failed." }];
+    const periodic = { R6: "layer", "sheet.xyz": "stack" }[body.blocks[0]];
     return [{
-      nets: [["two", 0.04], ["one", 1.5]].map(([name, strain]) => ({
+      nets: (periodic ? [[periodic, 0.01]] : [["two", 0.04], ["one", 1.5]]).map(([name, strain]) => ({
         name, strain, contact: 0.876, overlaps: name === "one", rmsd: 0.1, nodes: { 0: body.blocks.at(-1) }, edges: ["0-0"],
       })),
       is_complete: true,
@@ -159,6 +160,9 @@ function normalAnswer({ path, body }) {
   }
   if (path === "/api/building-blocks" && body.filename.startsWith("rod")) {
     return { ...describeRod(body.filename, 6), atoms: [], bonds: [], repeats: 3, open_bonds: [], fits: {} };
+  }
+  if (path === "/api/building-blocks" && body.filename === "sheet.xyz") {
+    return { ...describe(body.filename, 2), kind: "sheet", periods: [9, 9], atoms: [], bonds: [], fits: {} };
   }
   if (path === "/api/building-blocks" && body.filename.startsWith("cap")) {
     return { ...describe(body.filename, 1), atoms: [], bonds: [], fits: {} };
@@ -864,6 +868,25 @@ const CHECKS = {
     $("blocks-form").requestSubmit();
     await until(() => $("found-note").textContent === "The search failed.", "the reason");
     equal($("found-nets").childElementCount, 0, "no nets");
+  },
+
+  async nets_for_rods_and_sheets_open_with_their_linkers() {
+    $("blocks-wanted").value = "R6";
+    $("linker-wanted").value = "K4";
+    $("blocks-form").requestSubmit();
+    await until(() => $("found-nets").textContent === "layer 0.01", "the layer");
+    $("found-nets").firstElementChild.click();
+    await until(() => requests.some(({ path }) => path === "/api/code"), "the blocks on the layer");
+    equal(text([lastCode().nodes, lastCode().edges]), '[{"0":"R6"},{"0-0":"K4"}]', "the rod and linker");
+    $("blocks-wanted").value = "";
+    $("linker-wanted").value = "K2";
+    upload("sheet.xyz", "wanted-files-input");
+    await until(() => $("blocks-wanted").value === "sheet.xyz", "the sheet with two arms");
+    $("blocks-form").requestSubmit();
+    await until(() => $("found-nets").textContent === "stack 0.01", "the stack");
+    $("found-nets").firstElementChild.click();
+    await until(() => lastCode().topology === "stack", "the blocks on the stack");
+    equal(text([lastCode().nodes, lastCode().edges]), '[{"0":"sheet.xyz"},{"0-0":"K2"}]', "the sheet and pillar");
   },
 
   async nets_are_found_for_files_without_an_open_net() {

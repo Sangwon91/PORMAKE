@@ -120,7 +120,9 @@ class NetSlots:
     ) -> NDArray[np.int64]:
         """Describe undirected edges by comparable integer columns."""
         weight = 1 << 20
-        direction = cells @ np.array([weight * weight, weight, 1])
+        direction = cells @ np.array(
+            [weight * weight, weight, 1], dtype=np.int64
+        )
         flip = (i > j) | ((i == j) & (direction < 0))
         return np.vstack(
             [

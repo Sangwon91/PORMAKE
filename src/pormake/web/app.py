@@ -75,7 +75,7 @@ from .nets import (
 )
 from .processes import Runner
 from .python_code import python_code, python_code_of_all, write_database
-from .rankings import check_wanted, rank
+from .rankings import check_wanted, for_ranking, rank
 from .request_body import (
     Body,
     read_combinations,
@@ -438,7 +438,7 @@ class Application:
                 rank,
                 blocks,
                 linker,
-                known_nets(self._catalog.database),
+                for_ranking(self._catalog.database, blocks),
                 periodicity,
             )
         except BusyError:
