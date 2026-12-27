@@ -185,6 +185,12 @@ bends must leave only a common translation free. Otherwise the ordinary
 search decides. Two collinear bonds leave a ring free to turn, as checked
 in `src/pormake/assembly/tests/test_matching_halves.py`.
 
+The same fit can also give a starting place for the ordinary search.
+Two side groups that belong on opposite sides of each other can pass
+while only the joints count. The full strain then decides whether the
+blocks fit better there. The test with a short cell in the same file
+checks this even when the two halves disagree in length.
+
 Stage 5 exists because methyl groups that turn one by one follow no symmetry. In stage 3 they
 do so, to tell which arrangements have room. In the end, `atom_symmetry.py` finds the operations
 that map all other atoms onto each other, whatever net and blocks they came from, and

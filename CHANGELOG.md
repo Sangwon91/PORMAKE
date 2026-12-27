@@ -104,7 +104,9 @@ methods are the same as well. Please check these points:
   also checks whether joining them exactly fixes the whole structure.
   In that case it can keep a ring tilted even when neighbouring groups
   would prefer it flat. A ring free to turn on two collinear bonds still
-  takes its angle from the surrounding atoms.
+  takes its angle from the surrounding atoms. Letting the joints close
+  first can also put two side groups on the right sides of one another
+  when the initial cell was too short.
 - **`Builder` raises `ValueError` for blocks that cannot belong to the net:** a block with
   the wrong number of connection points, a missing node block, a linker for a type of edge
   that the net does not have, or a permutation that is not an order of the connection

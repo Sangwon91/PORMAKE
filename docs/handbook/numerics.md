@@ -343,6 +343,13 @@ that leaves out only rule 1. One, zinc benzimidazolate on `rho`, ended with less
 
 ### Which of two arrangements is taken
 
+For a three-dimensional framework without hinges, the fit of the joints
+alone gives another start. This costs at most `MAX_STEPS` for the joints
+and as many with all interactions, only for models within `MAX_DENSE`.
+The extra start enters the comparison only if it beats even the least
+strain found so far by more than the uncertainty in rule 1. A small
+difference gives no reason to give up a turn chosen by symmetry.
+
 1. The square root of the strain is linear in the errors of the shapes. So blocks that are
    known no better than `SAME_STRAIN` can explain a difference of these roots of up to the root
    of `SAME_STRAIN`. A symmetry may cost that much, because crystals are symmetric and blocks

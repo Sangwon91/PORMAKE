@@ -63,3 +63,33 @@ def test_collinear_bonds_leave_the_ring_free_to_turn(tmp_path):
     positions = np.vstack([b.atoms.positions for b in result.blocks])
     target = np.vstack([b.atoms.positions for b in (node, linker)])
     assert np.max(np.abs(pdist(positions) - pdist(target))) > 0.5
+
+
+def test_overlapping_atoms_can_pass_before_the_joints_close(tmp_path):
+    """A short cell puts the two side groups behind one another."""
+    # X on each axis at +/- 5 fixes all three lengths at 10. Two
+    # unbonded atoms 7 apart in the block then have 3 to the next copy.
+    atoms = []
+    bonds = []
+    for axis in np.eye(3):
+        for length, sign in ((4.2, 1), (4.3, -1)):
+            i = len(atoms)
+            atoms.extend(
+                [("X", *(sign * 5 * axis)), ("C", *(sign * length * axis))]
+            )
+            bonds.append((i, i + 1))
+    for anchor, x in ((3, -3.5), (1, 3.5)):
+        for y in (-3, 3):
+            for z in (-3, 3):
+                bonds.append((anchor, len(atoms)))
+                atoms.append(("C", x, y, z))
+    block = make_block(tmp_path, "branches", atoms, bonds)
+    joints = [
+        (0, 0, 0, 1, 1, 0, 0),
+        (0, 2, 0, 3, 0, 1, 0),
+        (0, 4, 0, 5, 0, 0, 1),
+    ]
+    result = settle([block], joints, np.diag([6, 10, 10]))
+    np.testing.assert_allclose(
+        np.linalg.norm(result.cell, axis=1), 10, atol=1e-4
+    )

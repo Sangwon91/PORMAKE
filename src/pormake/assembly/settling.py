@@ -303,17 +303,18 @@ def settle(
         if keep_volume
         else given.symmetry.min_volume(model.placed.cell)
     )
-    if not keep_cell and not any(b.has_several_bonds for b in blocks):
-        exact = _join_halves(model, before - same)
-        if exact is not None:
-            return _result(
-                frame, model, exact, before, model.strain(exact), "P1"
-            )
+    fit, rigid = _join_halves(given, keep_cell, blocks)
+    if rigid and fit is not None:
+        strain = model.strain(fit)
+        if strain < before - same and not is_relinked(model, fit):
+            return _result(frame, model, fit, before, strain, "P1")
     leaning = (model.bent | model.stepped).any()
     candidates = settle_bends(given, same) if leaning else []
     if not any(c.strain <= same for c in candidates):
         candidates += _settle_as_placed(given, freely=not candidates)
         candidates = _leave_ridges(given, candidates, same)
+        if fit is not None:
+            candidates += _from_joints(given, fit, candidates, same)
     candidates += _with_hidden_symmetry(given, candidates, same)
     chosen = _choose_improvement(given, candidates, before, same)
     if chosen is None:
@@ -377,41 +378,67 @@ def _same_lengths(model: RigidBlocks) -> bool:
     )
 
 
-def _join_halves(model: RigidBlocks, limit: float) -> Arrangement | None:
-    """Keep a rigid fit of matching half bonds if it also lowers strain.
+def _join_halves(
+    given: Given, keep_cell: bool, blocks: Sequence[BuildingBlock]
+) -> tuple[Arrangement | None, bool]:
+    """Fit just the joints and tell whether they fix the whole structure.
 
     A joint fixes three coordinates and two angles. Three common translations
     are free. The cell moves by symmetric strains, so a common rotation is
     already excluded. Check the rank only for small dense systems.
     """
-    free = model.n_motions - 3
+    model = given.model
     if (
-        model.n_motions > MAX_DENSE
-        or 5 * len(model.first) < free
+        keep_cell
+        or len(given.symmetry.layers)
+        or model.n_motions > MAX_DENSE
         or model.hinges.any()
-        or not _same_lengths(model)
     ):
-        return None
+        return None, False
     joints = np.column_stack([model.first, model.second, model.images])
     halves = _Halves(model.blocks, joints, model.placed.cell)
     halves.clearance = 0.0
     fit, cost = halves.relax(halves.placed)
     if (
-        cost > JOINT_PRECISION**2
-        or abs(np.linalg.det(fit.cell)) < model.min_volume
+        abs(np.linalg.det(fit.cell)) < model.min_volume
+        or model.closest(fit) < 1
     ):
-        return None
+        return None, False
+    free = model.n_motions - 3
+    if (
+        cost > JOINT_PRECISION**2
+        or 5 * len(model.first) < free
+        or any(b.has_several_bonds for b in blocks)
+        or not _same_lengths(model)
+    ):
+        return fit, False
     # Fix the first centre. Any remaining freedom, including a free twist
     # about two collinear bonds, leaves the choice to the ordinary search.
     _, jacobian = halves.residuals(fit)
     fixed = np.linalg.matrix_rank(
         jacobian[:, 3:].toarray(), tol=JOINT_PRECISION
     )
-    if fixed < free:
-        return None
-    if model.closest(fit) < 1.0 or model.strain(fit) >= limit:
-        return None
-    return None if is_relinked(model, fit) else fit
+    return fit, bool(fixed == free)
+
+
+def _from_joints(
+    given: Given, fit: Arrangement, candidates: list[Candidate], same: float
+) -> list[Candidate]:
+    """Try the far side of an obstacle, with the full strain restored.
+
+    A contact or a preference for flat groups can hold the structure in
+    another minimum. Keep the new start only if it saves more than errors
+    in the blocks can explain, even against the best existing candidate.
+    """
+    least = min((c.strain for c in candidates), default=np.inf)
+    if least <= same:
+        return []
+    relaxed = given.model.relax(fit)
+    if tolerated(relaxed[1], same) >= least:
+        return []
+    identity = np.array([0], dtype=np.int64)
+    action = given.symmetry.action(identity, fit.cell)
+    return [make_candidate(given, identity, action, relaxed)]
 
 
 def _in_fixed_cell(
