@@ -148,6 +148,8 @@ INTERNAL_MODULES = {
     "arranger": "joins the blocks of a mixed net for PeriodicBuilder",
     "along_rods": "joins blocks to parallel rods for PeriodicBuilder",
     "on_strands": "lays rods on strands for PeriodicBuilder",
+    "rod_neighbors": "joins finite blocks to several rods for PeriodicBuilder",
+    "rod_patterns": "finds bonds that fit one rod together for rod_neighbors",
     "web": "the page itself",
     "version": "knows the version of the package for the command and Library",
 }
@@ -325,6 +327,7 @@ NOT_NEEDED = {
     "build_on_net(seconds)": "PeriodicBuilder calls it",
     "build_on_net(wrap)": "PeriodicBuilder calls it",
     "is_mixed": "PeriodicBuilder calls it",
+    "try_groups": "PeriodicBuilder calls it",
     "check_blocks": "rank_nets calls it",
     "find_defect": _CHECK,
     "refuse_defects": _CHECK,
