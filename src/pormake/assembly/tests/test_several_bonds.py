@@ -169,3 +169,48 @@ def test_an_atom_with_two_partners_does_not_get_the_same_bond_twice():
     assert set(join(block, 0, block, 0, shift)) == {(0, 0), (0, 1), (1, 0)}
     with pytest.raises(ValueError, match="same atoms twice"):
         join(block, 0, octahedron(1.5), 0, shift)
+
+
+@pytest.mark.parametrize(
+    "node, metal, a, length",
+    [
+        # In-plane repeats from diffraction, in angstrom.
+        ("hexaiminotriphenylene", "Ni", 21.75, 1.84),  # 10.1021/ja502765n
+        (
+            "hexaoxidotriphenylene",
+            "Cu",
+            21.2,
+            1.95,
+        ),  # 10.1038/s41467-019-12857-4
+        ("hexaiminobenzene", "Ni", 13.5, 1.90),  # 10.1021/jacs.7b07234
+        ("hexaoxidobenzene", "Cu", 13.1, 1.95),  # 10.1021/acs.nanolett.3c04125
+        ("hexathiolatotriphenylene", "Ni", None, 2.2),
+    ],
+)
+def test_conductive_layers(layers, node, metal, a, length):
+    database = pm.Database()
+    ligand = database.get_bb("N_" + node)
+    atom = database.get_bb("N_bischelate_" + metal)
+    layer = pm.Builder().build_by_type(
+        database.get_topo("hcb"), {0: ligand}, {(0, 0): atom}
+    )
+    atoms = layer.atoms
+    i, j = layer.bonds.T
+    is_metal = atoms.symbols == metal
+    lengths = np.linalg.norm(
+        atoms.positions[j]
+        - atoms.positions[i]
+        + layer.bond_images @ atoms.cell[:],
+        axis=1,
+    )
+    bonds = lengths[is_metal[i] | is_metal[j]]
+    assert not pm.find_doubts(layer)
+    assert atom.holders == [[0, 0], [0, 0]]
+    assert [len(group) for group in ligand.holders] == [2, 2, 2]
+    assert atoms.cell.angles()[2] == pytest.approx(120, abs=0.01)
+    assert is_metal.sum() == 3
+    assert (np.bincount(layer.bonds.ravel())[is_metal] == 4).all()
+    assert np.ptp(atoms.positions[:, 2]) < 1e-3
+    np.testing.assert_allclose(bonds, length, atol=0.10)
+    if a is not None:
+        np.testing.assert_allclose(atoms.cell.lengths()[:2], a, rtol=0.02)

@@ -1,4 +1,4 @@
-"""Single atoms as nodes, of any element and in the usual coordinations.
+"""Single atoms as nodes or linkers, of any element and in the usual coordinations.
 
 A name says what to make: ``N_octahedral_Fe`` is an iron atom with six
 connection points at the corners of an octahedron.
@@ -46,6 +46,10 @@ def _ring(
     return [(radius * np.cos(a), radius * np.sin(a), height) for a in angles]
 
 
+_BISCHELATE = "bischelate"
+# Low-spin Ni-N measures 1.84 A (10.1021/acscatal.7b02647).
+_CHELATE_ARMS = {"Ni": 1.84 - 0.71}
+
 _POLES = [(0.0, 0.0, 1.0), (0.0, 0.0, -1.0)]
 # All edges of the prism are equally long.
 _PRISM = np.sqrt(3 / 7)
@@ -54,6 +58,7 @@ _ANTIPRISM = 1 / np.sqrt(1 + 2 * np.sqrt(2))
 
 GEOMETRIES: dict[str, Sequence[ArrayLike]] = {
     "linear": _POLES,
+    _BISCHELATE: _POLES,
     "trigonal": _ring(3),
     "tetrahedral": [(1, 1, 1), (1, -1, -1), (-1, 1, -1), (-1, -1, 1)],
     "square": _ring(4),
@@ -95,6 +100,8 @@ def single_atom(
         The element.
     geometry : str
         Where the connection points are: one of :data:`GEOMETRIES`.
+        With ``bischelate`` the atom goes on an edge between two pairs of
+        donors in a square plane, with one point for each pair.
     arm : float, optional
         Distance in angstrom of the connection points from the atom. By
         default it is that of :func:`usual_arm`.
@@ -127,10 +134,13 @@ def single_atom(
     points = np.array(GEOMETRIES[geometry], dtype=float)
     points *= arm / np.linalg.norm(points, axis=1, keepdims=True)
     n = len(points)
+    pairs = geometry == _BISCHELATE
+    bonds = [[0, i] for i in range(1, n + 1)]
     return BuildingBlock.from_atoms(
         ase.Atoms([symbol] + ["X"] * n, np.vstack([np.zeros(3), points])),
         f"N_{geometry}_{symbol}",
-        bonds=np.array([[0, i] for i in range(1, n + 1)]),
+        bonds=np.array(bonds * 2 if pairs else bonds),
+        joint_bonds=pairs,
     )
 
 
@@ -152,7 +162,12 @@ def usual_arm(symbol: str, geometry: str) -> float:
         atom it adds up to a bond. If both are known, it is the mean of what
         follows from them, which differs from either by 0.05 at most in 56 of 66 cases.
         For an element without measured bonds, it is its covalent radius.
+        For a bischelate the distance is projected onto the bisector of
+        two bonds in a square.
     """
+    if geometry == _BISCHELATE:
+        arm = _CHELATE_ARMS.get(symbol) or usual_arm(symbol, "square")
+        return float(arm / np.sqrt(2))
     known = BONDS.get(symbol)
     if not known:
         return float(covalent_radii[atomic_numbers[symbol]])

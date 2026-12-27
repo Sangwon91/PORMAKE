@@ -99,7 +99,7 @@ def test_linkers_for_single_metal_atoms_end_on_nitrogen(
 
 
 def test_all_blocks_are_checked(blocks):
-    assert len(blocks) == 898
+    assert len(blocks) == 903
 
 
 @pytest.mark.parametrize(

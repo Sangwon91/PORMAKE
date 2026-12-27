@@ -747,7 +747,7 @@ def test_blocks_are_compared_with_a_node_type(client, database, locator):
     """Each block of the right size gets the RMSD of the locator."""
     fits = client.post(*FITS).lines
     names = {fit["name"] for fit in fits}
-    assert len(fits) == len(names) == 79
+    assert len(fits) == len(names) == 84
     assert "N409" not in names
     target = database.get_topo("tbo").unique_local_structures[0]
     expected = locator.calculate_rmsd(target, database.get_bb("N10"))
@@ -778,8 +778,8 @@ def test_comparison_goes_on_where_it_was_left(database, monkeypatch):
         for _ in range(4):
             next(chunks)
         body.close()
-    assert len(client.post(*FITS).lines) == 79
-    assert len(compared) == 79
+    assert len(client.post(*FITS).lines) == 84
+    assert len(compared) == 84
 
 
 def test_too_many_comparisons_are_refused(client):
@@ -788,7 +788,7 @@ def test_too_many_comparisons_are_refused(client):
     assert_refused(client.post(*FITS), 503, "Try again")
     for body in running:
         body.close()
-    assert len(client.post(*FITS).lines) == 79
+    assert len(client.post(*FITS).lines) == 84
 
 
 def test_unknown_node_type_is_refused(client):
@@ -1984,3 +1984,13 @@ def test_exchange_for_large_blocks_is_limited(client, cells, expected):
         ("H", None),
     )
     assert f"about {expected} atoms" in answer["error"]
+
+
+def test_a_square_metal_can_go_between_two_pairs_of_donors(layer_client):
+    body = {
+        "topology": "hcb",
+        "nodes": {"0": "N_hexaiminotriphenylene"},
+        "edges": {"0-0": "N_bischelate_Ni"},
+    }
+    [result] = layer_client.post("/api/builds", body).lines
+    assert result["n_atoms"] == 75

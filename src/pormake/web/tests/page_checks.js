@@ -155,7 +155,7 @@ function normalAnswer({ path, body }) {
   if (path === "/api/building-blocks" && !body) {
     return {
       blocks: [...Object.entries(FACTS).map(([name, n]) => describe(name, n)), ...SPECIAL],
-      elements: ["H", "Li", "F"], geometries: { trigonal: 3, pyramidal: 3, octahedral: 6 },
+      elements: ["H", "Li", "F", "Ni"], geometries: { bischelate: 2, trigonal: 3, pyramidal: 3, octahedral: 6 },
     };
   }
   if (path === "/api/building-blocks" && body.filename.startsWith("rod")) {
@@ -758,8 +758,13 @@ const CHECKS = {
     shapes()[0].click();
     equal(chosenFor("node-0"), "N_trigonal_Li and 1 more", "several atoms");
     equal(location.search.endsWith("node.0=N_trigonal_Li&slot.1=N1&node.0=N_pyramidal_F"), true, "the address");
+    area("one").click();
     $("slot-edge-0-0").click();
-    equal($("atom").hidden, true, "absence of atoms for an edge");
+    equal($("atom").hidden, false, "single atoms on an edge");
+    $("element").value = "Ni";
+    equal(shapes()[0].textContent, "bischelate", "one point per donor pair");
+    shapes()[0].click();
+    equal(chosenFor("edge-0-0"), "N_bischelate_Ni", "atom between two nodes");
   },
 
   async address_keeps_single_atoms() {
