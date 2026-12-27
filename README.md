@@ -8,7 +8,7 @@
 PORMAKE builds crystal structures of porous materials such as MOFs and COFs. You choose a topology (a net such as `tbo`) and a building block for each kind of node and edge. PORMAKE scales the net to the size of the blocks, places the blocks, joins them, and writes a CIF file.
 
 - **Topologies**: 2404 nets come with the package. Nearly all others that [RCSR](http://rcsr.net) lists, including layers for 2D COFs, are downloaded when you ask for them.
-- **Building blocks**: 656 nodes and 235 linkers come with the package. A single atom of any element can be a node, in 14 coordinations. You can add your own as XYZ files.
+- **Building blocks**: 661 nodes and 241 linkers come with the package. A single atom of any element can be a node or linker, in 15 geometries. You can add your own as XYZ files.
 - **Orientation**: linkers and nodes are turned to suit their neighbors. A carboxylate lies in the plane of the benzene ring next to it, and two rings are twisted against each other. Linkers that the net makes equivalent are turned alike, so the structure is as regular as its blocks allow.
 - **Bent linkers**: blocks and cell settle together until the bonds between them are right. The cells of ZIF-8, ZIF-7 and faujasite come out within 1 % of the crystals.
 - **Defects**: linkers and nodes can be left out, and caps such as hydrogen atoms close what they leave open.
@@ -154,19 +154,19 @@ The end of the output names the best blocks for each node type:
 ...
 Best fitting building blocks (RMSD, good below 0.3)
 -------------------------------------------------------------------------------
-Node type: 0, CN: 3, 78 building blocks
-  N639     0.000
-  N682     0.000
-  N495     0.000
-  N440     0.000
-  N20      0.000
+Node type: 0, CN: 3, 83 building blocks
+  N639                     0.000
+  N682                     0.000
+  N495                     0.000
+  N440                     0.000
+  N_hexaoxidotriphenylene  0.000
 Node type: 1, CN: 4, 187 building blocks
-  N710     0.017
-  N259     0.018
-  N376     0.019
-  N90      0.022
-  N665     0.023
-Edge types: any of 235 linkers, or none
+  N710  0.017
+  N259  0.018
+  N376  0.019
+  N90   0.022
+  N665  0.023
+Edge types: any of 241 linkers, or none
 ```
 
 Then build. `-n` gives the block of a node type, `-e` the linker of an edge type, and `-s` repeats the cell of the net:
@@ -1269,7 +1269,7 @@ I-43m
 
 The crystal has a cell length of 17.01 Å and the space group I-43m ([Wong-Ng et al., *Powder Diffr.* 2011, 26, 234](https://doi.org/10.1154/1.3625701)). A crystal with cobalt on half of the metal sites has 17.10 Å, with 1.99 Å from metal to nitrogen ([COD 7236367](https://www.crystallography.net/cod/7236367.html)). Blocks that fit already stay where they are, such as those of MOF-5 and UiO-66.
 
-`N_tetrahedral_Zn` is one zinc atom. The same name with another element or coordination works too, although no such file exists: `N_octahedral_Fe`, `N_square_Cu`, `N_trigonal_prismatic_Mo`. The connection points are where the bonds of that metal atom end in crystals, so that a linker or a water molecule gets a usual distance; `pm.single_atom("Zr", "cubic", arm=1.4)` sets another one. A wrong name raises an error that lists the 14 coordinations.
+`N_tetrahedral_Zn` is one zinc atom. The same name with another element or coordination works too, although no such file exists: `N_octahedral_Fe`, `N_square_Cu`, `N_trigonal_prismatic_Mo`. The connection points are where the bonds of that metal atom end in crystals, so that a linker or a water molecule gets a usual distance; `pm.single_atom("Zr", "cubic", arm=1.4)` sets another one. A wrong name raises an error that lists the 15 geometries.
 
 The nodes `N_tetrahedral_...` with the linkers `E_oxide` and `E_...imidazolate` build zeolites and ZIFs. Some nets have several shapes without any strain, and the crystal may have another one than PORMAKE finds, as ZIF-4 does. If `info["folded"]` is true, the blocks do not determine the volume at all.
 

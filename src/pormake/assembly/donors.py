@@ -46,7 +46,7 @@ def describe_carbon_on_metals(
         and not _binds_metals(carbon, symbols, neighbors)
     ]
     if not metals:
-        return ""
+        return _chelate_on_carbon(symbols, neighbors, pairs)
     return (
         f"{len(metals)} bonds between building blocks join "
         f"{', '.join(sorted(set(metals)))} to carbon atoms that do not bind metal "
@@ -54,6 +54,37 @@ def describe_carbon_on_metals(
         "Choose linkers that end in nitrogen or oxygen, such as E_pyrazine or "
         "E_bipyridine."
     )
+
+
+_CARBON_DONOR = {("C", "N"), ("C", "O"), ("C", "S")}
+
+
+def _chelate_on_carbon(
+    symbols: Sequence[str],
+    neighbors: dict[int, list[int]],
+    pairs: list[tuple[int, int]],
+) -> str:
+    """Find carboxylate carbon atoms given two more donor bonds."""
+    donors: defaultdict[int, list[int]] = defaultdict(list)
+    for i, j in pairs:
+        for c, d in ((i, j), (j, i)):
+            if (symbols[c], symbols[d]) in _CARBON_DONOR:
+                donors[c].append(d)
+    for carbon, ends in donors.items():
+        if len(set(ends)) != 2:
+            continue
+        others = [i for i in neighbors[carbon] if i not in ends]
+        if len(others) == 2 and all(
+            symbols[o] == "O"
+            and any(needs_donor(symbols[j]) for j in neighbors[o])
+            for o in others
+        ):
+            return (
+                "A chelating group binds to carboxylate carbon atoms. "
+                "Use a node with exposed metal atoms, or a linker that "
+                "ends in carbon, such as E14."
+            )
+    return ""
 
 
 def _binds_metals(

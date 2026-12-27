@@ -66,3 +66,68 @@ def test_a_ligand_of_a_phosphate_is_exchanged(phosphate):
     assert (count["S"], count["C"]) == (4, 2)
     before = phosphate.crystal.atoms.cell.cellpar()
     assert np.abs(built.atoms.cell.cellpar() / before - 1.0).max() < 0.1
+
+
+def test_oxalate_has_longer_relatives(phosphate):
+    [linker] = phosphate.linkers
+    assert linker.known_as == "E_oxalate"
+    fits = phosphate.rank_blocks("E_oxalate", n_built=0)
+    assert {
+        "E_dioxidobenzoquinone",
+        "E_fluoranilate",
+        "E_chloranilate",
+        "E_bromanilate",
+        "E_bipyrimidine",
+    } <= {fit.name for fit in fits}
+
+
+@pytest.mark.parametrize("linker", ["E_dioxidobenzoquinone", "E_chloranilate"])
+def test_praseodymium_keeps_its_coordination_distance(database, linker):
+    # Pr-O around 2.53 A in DUQCAU, including the chelating oxalates.
+    parts = pm.decompose(CRYSTALS / "DUQCAU.cif")
+    built = parts.replace({"E_oxalate": database.get_bb(linker)}).build()
+    atoms = built.atoms
+    i, j = built.bonds.T
+    vectors = atoms.positions[j] - atoms.positions[i]
+    lengths = np.linalg.norm(
+        vectors + built.bond_images @ atoms.cell[:], axis=1
+    )
+    pr = atoms.symbols == "Pr"
+    bonds = lengths[pr[i] | pr[j]]
+    assert len(bonds) == 28
+    np.testing.assert_allclose(bonds, 2.53, atol=0.12)
+
+
+def test_the_point_of_a_new_chelate_does_not_change_the_bonds(database):
+    """Linkers of other crystals and of users have it somewhere else."""
+    parts = pm.decompose(CRYSTALS / "DUQCAU.cif")
+    linker = database.get_bb("E_dioxidobenzoquinone")
+    farther = linker.copy()
+    points = linker.connection_point_indices
+    farther.atoms.positions[points] *= 1.1
+    expected, built = (
+        parts.replace({"E_oxalate": block}).build().atoms.cell.cellpar()
+        for block in (linker, farther)
+    )
+    np.testing.assert_allclose(built, expected, atol=0.01)
+
+
+def test_copper_bipyrimidine_bonds_match_another_crystal(database):
+    """DEQFOU has 2.052 to 2.071 Å between Cu and bipyrimidine N."""
+    parts = pm.decompose(CRYSTALS / "KIRFIA.cif")
+    linker = database.get_bb("E_bipyrimidine")
+    built = parts.replace({"E_oxalate": linker}).build()
+    assert not pm.find_doubts(built)
+    atoms = built.atoms
+    i, j = built.bonds.T
+    copper = atoms.symbols == "Cu"
+    nitrogen = atoms.symbols == "N"
+    pairs = (copper[i] & nitrogen[j]) | (nitrogen[i] & copper[j])
+    assert pairs.sum() == 6 * copper.sum() > 0
+    steps = (
+        atoms.positions[j]
+        - atoms.positions[i]
+        + built.bond_images @ atoms.cell[:]
+    )
+    lengths = np.linalg.norm(steps[pairs], axis=1)
+    np.testing.assert_allclose(lengths, 2.06, atol=0.08)

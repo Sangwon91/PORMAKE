@@ -448,7 +448,7 @@ class BuildingBlock:
 
         Assign a list of atoms for every connection point to say that its neighbor
         is bonded to all of them, as a metal atom to both oxygen atoms of a
-        catecholate. The point then lies in the middle of these bonds. If both
+        catecholate. The point averages the cuts on these bonds. If both
         blocks at a joint have several atoms, each entry gets one partner.
         An atom with two different partners appears twice.
 

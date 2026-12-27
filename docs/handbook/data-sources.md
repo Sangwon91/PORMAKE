@@ -11,7 +11,7 @@
 | Data | Place | Amount | Format |
 | --- | --- | --- | --- |
 | Nets | `src/pormake/database/topologies/` | 2404 | Systre `.cgd`, one net per file, named by its symbol |
-| Node blocks and linkers | `src/pormake/database/bbs/` | 656 and 235 | XYZ with `X` atoms and a bond list |
+| Node blocks and linkers | `src/pormake/database/bbs/` | 661 and 241, plus one cap | XYZ with `X` atoms and a bond list |
 | Older files of 53 of them | `src/pormake/database/bbs_before_repair/` | 53 | The same, see [below](#blocks-that-lacked-atoms) |
 | Rods, sheets and three linkers for them | `src/pormake/database/periodic_bbs/` | 1,695 rods, 406 sheets | The same, rods and sheets as extended XYZ with a lattice, and `index.tsv`, see [below](#rods-and-sheets-from-crystals) |
 | Symmetry operations | `src/pormake/nets/space_groups.txt` | 755 settings of the 230 space groups | One setting per line: its symbols, a tab, its operations |
@@ -293,7 +293,7 @@ How good the rules are was measured with mistakes put into blocks that are right
 | No hydrogen on NH2 | 10 of 21 |
 | Nitrogen in the place of CH in a ring | 0 of 191 |
 
-Among the 891 ordinary blocks, nine are refused. Six of them are [doubtful](#blocks-that-are-doubtful). The
+Of the 891 ordinary blocks tested then, nine were refused. Six of them are [doubtful](#blocks-that-are-doubtful). The
 others, `E131`, `N210` and `N546`, have the right atoms, a little farther off than the rules allow.
 If all hydrogen on C, N and P is taken from the 865 blocks that have it, 664 get it back completely,
 half of them within 0.02 ångström and 95 of 100 within 0.27. No block gets too much.
@@ -334,6 +334,81 @@ The blocks `N_tetrahedral_...`, `E_oxide` and `E_...imidazolate` are for zeolite
 They were made from the mean bond lengths and angles of several crystals, which the comment
 line of each file names. Only their shape is given. The angle between two nodes, and so the
 cell, follows when the blocks settle.
+
+### Two donors at one point
+
+Each of these linkers holds two metal atoms. Two donors hold each metal.
+The molecules are planar with D₂h symmetry. The bite is the distance
+between donors at one end. The last column gives the distance from the
+centre of the linker to either X. Both are in ångström.
+
+| Linker | Formula | Geometry | Bite | Centre to X |
+| --- | --- | --- | ---: | ---: |
+| `E_oxalate` | C₂O₄ | CUNQOT, DUQCAU, TIQFIJ | 2.676 | 1.626 |
+| `E_dioxidobenzoquinone` | C₆H₂O₄ | Mn and Cd salts | 2.633 | 2.860 |
+| `E_fluoranilate` | C₆F₂O₄ | La fluoranilate and the two Ba salts | 2.658 | 2.880 |
+| `E_chloranilate` | C₆Cl₂O₄ | Ba chloranilate | 2.644 | 2.867 |
+| `E_bromanilate` | C₆Br₂O₄ | Ba bromanilate | 2.669 | 2.881 |
+| `E_bipyrimidine` | C₈H₆N₄ | DEQFOU, POYPAW | 2.672 | 1.734 |
+
+The six-letter codes are crystals in [CoRE MOF 2019](https://doi.org/10.1021/acs.jced.9b00835).
+In the three oxalates the C–C bonds measure 1.554, 1.550 and 1.532 Å.
+In 2,2′-bipyrimidine the rings are 1.462 and 1.480 Å apart at the central bond.
+The drawings average equivalent atoms on both sides. C–H is 0.96 Å.
+
+The dianion of 2,5-dihydroxy-1,4-benzoquinone has two short chains of
+delocalised bonds joined by two long single bonds. Table IV for the
+[Mn and Cd salts](https://doi.org/10.1515/znb-1986-1204) gives 1.523 and
+1.531 Å for the long bonds. Table IV for the
+[Ba salts](https://doi.org/10.1515/znb-1986-1203) gives 1.516 and 1.547 Å.
+Each drawing uses the mean of equivalent lengths and angles. For fluoranilate the
+long bond (1.527 Å) and mean C–O (1.269 Å) come from a
+[La fluoranilate](https://doi.org/10.26434/chemrxiv-2024-dhs71). Its angles and
+short C–C bonds use the average of the two Ba salts. The C–F length of 1.336 Å
+is the middle of the range in
+[decafluorobenzophenone at 100 K](https://journals.iucr.org/c/issues/2025/10/00/op3037/).
+
+For a metal on the symmetry axis, mark each bond at the covalent radius
+of its donor, 0.66 Å from O or 0.71 Å from N. X is the mean of the two
+marks. The reference lengths of 2.10 Å for M–O and 2.12 Å for M–N are
+typical of six-coordinate metals. A change of metal can change the bite angle.
+
+In a crystal, `decompose` puts X at the mean of the actual bond midpoints, so
+the arm of the metal atom is half of its distance to the middle of the two donors.
+A linker that takes the place of another one there gets the same distance, wherever
+its own X lies: `find_moves` in `src/pormake/rods_sheets/block_net.py` moves its X
+for the search. This applies when both bonds go to the same metal atom, and to
+linkers of other crystals and of users as well.
+
+With oxalate exchanged for 2,2′-bipyrimidine in KIRFIA, Cu–N is 2.05–2.13 Å
+(2.05–2.07 in DEQFOU). With `E_dioxidobenzoquinone` in WECBOX, Mn–O at the new ligand
+is about 2.18 Å (2.168 in Table V for the Mn salt). The latter build has
+an overlap elsewhere. Agreement of bond lengths alone cannot rule that out.
+
+### Three chelates in a layer
+
+On `hcb`, put one of the following nodes on each vertex and one metal
+on each edge. The metal has two connection points, each bonded twice
+to the same atom. `N_bischelate_Cu` projects the arms of `N_square_Cu`
+onto the bisectors of two opposite pairs of bonds, multiplying their length
+by cos(45°). For `N_bischelate_Ni` the starting length is the
+[Ni–N distance of 1.84 Å in Ni₃(HITP)₂](https://doi.org/10.1021/acscatal.7b02647)
+less the nitrogen radius. Ordinary square nickel sites in the database
+include octahedra that lost two solvent molecules.
+
+These are ideal planar models. The benzene rings have C–C of 1.40–1.44 Å.
+The C–N, C–O and C–S lengths are 1.36–1.37, 1.30 and 1.74 Å, and the
+N–H length is 0.86 Å. The points use the same construction as the linkers
+with reference lengths of 1.84, 1.95 and 2.20 Å and a sulfur radius of 1.05 Å.
+The comparison is of the repeat in the plane. It says nothing about stacking.
+
+| Node | Metal | Built a (Å) | Published a (Å) |
+| --- | --- | ---: | ---: |
+| `N_hexaiminotriphenylene` (HITP) | Ni | 21.57 | [21.75](https://doi.org/10.1021/ja502765n) |
+| `N_hexaoxidotriphenylene` (HHTP) | Cu | 21.43 | [21.2](https://doi.org/10.1038/s41467-019-12857-4) |
+| `N_hexaiminobenzene` (HIB) | Ni | 13.28 | [13.5(2)](https://doi.org/10.1021/jacs.7b07234) |
+| `N_hexaoxidobenzene` (HHB) | Cu | 12.96 | [13.1](https://doi.org/10.1021/acs.nanolett.3c04125) |
+| `N_hexathiolatotriphenylene` (HTTP) | Ni | 23.20 | No comparison |
 
 ### Nodes of one atom
 
@@ -414,7 +489,7 @@ hydrogen atoms gets no block name, and the unit has the remark `N419 with 4 hydr
 
 ### Blocks that are doubtful
 
-`src/pormake/blocks/tests/test_block_data.py` checks bond lengths and directions of all 892
+`src/pormake/blocks/tests/test_block_data.py` checks bond lengths and directions of all 903
 blocks and names the exceptions. In the following ones something is wrong or
 missing, but the file does not tell what the right structure is, so they are left as
 they are. Do not take a composition or a charge from them.

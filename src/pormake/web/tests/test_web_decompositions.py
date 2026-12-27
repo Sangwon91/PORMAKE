@@ -644,3 +644,13 @@ def test_the_page_opens_the_projected_layer(ask, name):
         },
     )
     assert built["arrangements"][0]["cif"]
+
+
+def test_replace_oxalate_on_the_page(ask):
+    path = DATA / "core_mof_2019" / "DUQCAU.cif"
+    body = {"filename": path.name, "text": path.read_text(), "seconds": 0}
+    parts = ask("/api/decompositions", body)[0]
+    [unit] = [u for u in parts["units"] if u["known_as"] == "E_oxalate"]
+    body["blocks"] = {unit["name"]: "E_chloranilate"}
+    [result] = ask("/api/decompositions/builds", body)
+    assert "Cl" in best_of(result)["cif"]

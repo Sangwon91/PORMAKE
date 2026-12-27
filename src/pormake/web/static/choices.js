@@ -80,10 +80,11 @@ function describeAtom(name) {
   return { name, connection_points: state.geometries.get(geometry), formula: element };
 }
 
-// The shapes that an atom on a node can have, best fit first.
+// On an edge a single atom joins two neighbours. Only nodes have fits.
 export function shapesFor(place) {
   const measure = (shape) => fitOf(place, shape) ?? Infinity;
-  return [...state.geometries].filter(([, n]) => place.kind === "node" && n === place.connections && takesShapes(place))
+  const allowed = place.kind === "node" ? takesShapes(place) : !repeatingKind();
+  return [...state.geometries].filter(([, n]) => allowed && n === place.connections)
     .map(([geometry]) => `N_${geometry}_*`).sort((a, b) => measure(a) - measure(b) || 0);
 }
 

@@ -15,6 +15,7 @@ from pormake.database import BuildingBlockNotFoundError
 # Number of connection points and the smallest angle between two of them.
 SHAPES = {
     "linear": (2, 180.0),
+    "bischelate": (2, 180.0),
     "trigonal": (3, 120.0),
     "tetrahedral": (4, 109.47),
     "square": (4, 90.0),
@@ -49,10 +50,12 @@ def test_shape(geometry):
     assert block.n_connection_points == n
     assert angles(block).min() == pytest.approx(smallest, abs=0.01)
     arms = np.linalg.norm(block.connection_points, axis=1)
-    assert arms == pytest.approx([1.36] * n)
-    assert sorted(map(tuple, block.bonds.tolist())) == [
-        (0, i) for i in range(1, n + 1)
-    ]
+    arm = 1.36 / np.sqrt(2) if geometry == "bischelate" else 1.36
+    assert arms == pytest.approx([arm] * n)
+    bonds = [(0, i) for i in range(1, n + 1)]
+    if geometry == "bischelate":
+        bonds *= 2
+    assert sorted(map(tuple, block.bonds.tolist())) == sorted(bonds)
 
 
 @pytest.mark.parametrize(

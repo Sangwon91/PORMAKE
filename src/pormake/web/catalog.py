@@ -427,7 +427,19 @@ def _find_dense_lattice(text: str) -> str:
 _ZIF = "for ZIFs"
 _ZEOLITE = "for zeolites"
 _SILICA = "for zeolites and silica (SiO2)"
+_CHELATE = "chelating linker, holds each metal atom with two {} atoms"
 USES = {
+    "N_hexaoxidotriphenylene": "HHTP, on hcb with N_bischelate_Cu",
+    "N_hexaiminotriphenylene": "HITP, on hcb with N_bischelate_Ni",
+    "N_hexathiolatotriphenylene": "HTTP, on hcb with N_bischelate_Ni",
+    "N_hexaiminobenzene": "HIB, on hcb with N_bischelate_Ni",
+    "N_hexaoxidobenzene": "HHB, on hcb with N_bischelate_Cu",
+    "E_oxalate": _CHELATE.format("oxygen"),
+    "E_dioxidobenzoquinone": "DHBQ, " + _CHELATE.format("oxygen"),
+    "E_fluoranilate": _CHELATE.format("oxygen"),
+    "E_chloranilate": _CHELATE.format("oxygen"),
+    "E_bromanilate": _CHELATE.format("oxygen"),
+    "E_bipyrimidine": "2,2'-bipyrimidine, " + _CHELATE.format("nitrogen"),
     "C_water": "cap for metal atoms",
     "N_tetrahedral_Zn": f"single atom, {_ZIF}",
     "N_tetrahedral_Co": f"single atom, {_ZIF}",
