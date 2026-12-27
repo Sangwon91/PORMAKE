@@ -6,7 +6,8 @@ is bounded by the size of the program and the number of branches, never by a tim
 that the answer does not depend on the speed of the computer.
 """
 
-from collections.abc import Iterable
+from collections import defaultdict
+from collections.abc import Hashable, Iterable
 from dataclasses import dataclass, field
 
 import numpy as np
@@ -16,12 +17,19 @@ from scipy.sparse import coo_matrix
 
 # Conditions in the largest problem that is solved exactly.
 _MAX_CONDITIONS = 20_000
+# Rows times columns for a dense problem. The first branch alone can take
+# minutes when each thing occurs in many pairs. Four pairs per thing means
+# eight partners on average, enough for two sets of four neighbors.
+_MAX_TABLE = 10_000_000
+_PAIRS_PER_THING = 4
 # The work for one problem: branches times conditions, and the most branches. Most
 # problems need one branch.
 _MAX_WORK = 500_000
 _MAX_BRANCHES = 2000
 # Of equally good selections the one with the first things is taken.
 _FIRST = 1e-3
+# Ignore floating point noise in copies of the same geometry.
+_DIGITS = 8
 
 
 @dataclass(eq=False)
@@ -57,6 +65,36 @@ class Problem:
     )
     needs: list[tuple[int, list[int]]] = field(default_factory=list)
 
+    def key(self, order: NDArray[np.int64]) -> Hashable:
+        """Return all the costs and conditions in the given order.
+
+        The inverse permutation renumbers each occurrence, including repeats
+        in counts and limits. Only the costs can have roundoff errors.
+        """
+        index = order.argsort().tolist()
+
+        def indices(things: Iterable[int]) -> tuple[int, ...]:
+            return tuple(sorted(index[i] for i in things))
+
+        return (
+            tuple(self.value[order].round(_DIGITS).tolist()),
+            tuple(sorted((indices(js), n, c) for js, n, c in self.counts)),
+            tuple(
+                sorted(
+                    (indices(pair), round(c, _DIGITS))
+                    for pair, c in self.pairs.items()
+                )
+            ),
+            tuple(sorted(indices(js) for js in self.clashes)),
+            tuple(
+                sorted(
+                    (-1 if i is None else index[i], indices(js), n)
+                    for i, js, n in self.limits
+                )
+            ),
+            tuple(sorted((index[i], indices(js)) for i, js in self.needs)),
+        )
+
 
 def select(problem: Problem) -> tuple[NDArray[np.bool_], bool]:
     """Return the best selection.
@@ -76,7 +114,10 @@ def select(problem: Problem) -> tuple[NDArray[np.bool_], bool]:
     """
     n = len(problem.value)
     rows = _Rows(problem)
-    if len(rows) > _MAX_CONDITIONS:
+    dense = len(problem.pairs) > _PAIRS_PER_THING * n
+    if len(rows) > _MAX_CONDITIONS or (
+        dense and len(rows) * len(rows.costs) > _MAX_TABLE
+    ):
         return _one_by_one(problem), False
     result = milp(
         rows.costs,
@@ -250,42 +291,67 @@ class _Rows:
         return LinearConstraint(table, self._low, self._high)
 
 
+class PartialSelection:
+    """Check additions against just the conditions that they can break."""
+
+    def __init__(self, problem: Problem) -> None:
+        self.problem = problem
+        self.clashes: defaultdict[int, list[set[int]]] = defaultdict(list)
+        self.limits: defaultdict[
+            int, list[tuple[int | None, list[int], int]]
+        ] = defaultdict(list)
+        for clash in problem.clashes:
+            for i in clash:
+                self.clashes[i].append(set(clash) - {i})
+        for first, others, limit in problem.limits:
+            for j in others if first is None else [first, *others]:
+                self.limits[j].append((first, others, limit))
+
+    def fits(self, i: int, chosen: set[int]) -> bool:
+        """Check clashes and upper limits. A need can still be met later."""
+        if any(clash <= chosen for clash in self.clashes[i]):
+            return False
+        return all(
+            (first is not None and first != i and first not in chosen)
+            or sum(j == i or j in chosen for j in others) <= limit
+            for first, others, limit in self.limits[i]
+        )
+
+    def finish(self, chosen: set[int]) -> None:
+        """Remove things whose needs are unmet, including chains of them."""
+        dependents: defaultdict[int, list[int]] = defaultdict(list)
+        missing: list[int] = []
+        for k, (i, others) in enumerate(self.problem.needs):
+            if i in chosen:
+                if chosen.isdisjoint(others):
+                    missing.append(i)
+                for j in others:
+                    dependents[j].append(k)
+        while missing:
+            j = missing.pop()
+            if j in chosen:
+                chosen.remove(j)
+                for k in dependents[j]:
+                    i, others = self.problem.needs[k]
+                    if i in chosen and chosen.isdisjoint(others):
+                        missing.append(i)
+
+
 def _one_by_one(problem: Problem) -> NDArray[np.bool_]:
     """Take one thing after the other as long as nothing collides."""
     n = len(problem.value)
-    chosen = np.zeros(n, dtype=bool)
+    selection = PartialSelection(problem)
+    chosen: set[int] = set()
     most: list[list[tuple[list[int], float]]] = [[] for _ in range(n)]
     for things, expected, _ in problem.counts:
         for i in things:
             most[i].append((things, expected))
-    clashes: list[list[list[int]]] = [[] for _ in range(n)]
-    for clash in problem.clashes:
-        for i in clash:
-            clashes[i].append([j for j in clash if j != i])
-    limits: list[list[tuple[int | None, list[int], int]]] = [
-        [] for _ in range(n)
-    ]
-    for first, others, limit in problem.limits:
-        for j in [*others] if first is None else [first, *others]:
-            limits[j].append((first, others, limit))
-
-    def fits(i: int) -> bool:
-        """Return whether a thing can be added."""
-        if any(chosen[others].all() for others in clashes[i]):
-            return False
-        chosen[i] = True
-        within = all(
-            (first is not None and not chosen[first])
-            or chosen[others].sum() <= limit
-            for first, others, limit in limits[i]
-        )
-        chosen[i] = False
-        return within
-
     for i in range(n):
         wanted = all(
-            chosen[things].sum() <= expected - 0.5
+            sum(j in chosen for j in things) <= expected - 0.5
             for things, expected in most[i]
         )
-        chosen[i] = wanted and fits(i)
-    return chosen
+        if wanted and selection.fits(i, chosen):
+            chosen.add(i)
+    selection.finish(chosen)
+    return np.array([i in chosen for i in range(n)], dtype=bool)

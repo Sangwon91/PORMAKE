@@ -113,3 +113,53 @@ def test_costs_and_things_that_come_together(seed):
 
         assert cost_of(problem, chosen) == pytest.approx(wanted)
         assert cost_of(merged, np.array(some)) == pytest.approx(wanted)
+
+
+def test_a_search_that_is_given_up_leaves_no_unmet_needs(monkeypatch):
+    # The last choice is impossible and the first two depend on it.
+    monkeypatch.setattr(selection, "_MAX_CONDITIONS", 1)
+    problem = Problem(np.ones(4), clashes=[(2,)], needs=[(0, [1]), (1, [2])])
+
+    chosen, best = select(problem)
+
+    assert not best
+    assert chosen.tolist() == [False, False, False, True]
+
+
+def test_even_one_branch_can_be_too_large(monkeypatch):
+    monkeypatch.setattr(selection, "_MAX_TABLE", 10)
+    problem = Problem(np.ones(10), clashes=[(0, 1), (2, 3), (3, 4)])
+    # Many positions alone are no reason to give up on an easy problem.
+    assert select(problem)[1]
+    problem.pairs = dict.fromkeys(itertools.combinations(range(10), 2), 1.0)
+
+    chosen, best = select(problem)
+
+    assert not best
+    assert cost(problem, chosen) is not None
+
+
+def test_equal_selections_can_be_reused_in_another_order():
+    first = Problem(
+        np.array([1.0, 2.0, 3.0]),
+        counts=[([0, 1], 1.0, 1.0)],
+        pairs={(0, 2): 3.0},
+        clashes=[(1, 2)],
+        limits=[(1, [0, 0, 2], 2)],
+        needs=[(0, [1, 2])],
+    )
+    # (A, B, C) is now (B, C, A).
+    second = Problem(
+        np.array([2.0, 3.0, 1.0]),
+        counts=[([0, 2], 1.0, 1.0)],
+        pairs={(1, 2): 3.0},
+        clashes=[(0, 1)],
+        limits=[(0, [1, 2, 2], 2)],
+        needs=[(2, [0, 1])],
+    )
+    key = first.key(np.arange(3))
+    order = np.array([2, 0, 1])
+
+    assert second.key(order) == key
+    second.limits = [(0, [1, 2], 2)]
+    assert second.key(order) != key

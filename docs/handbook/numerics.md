@@ -576,6 +576,10 @@ module. They are at the top of the modules, each with its reason.
 | `_APART`, `_APART_CH`, `_APART_HH` | 2.05, 1.7, 1.2 | `positions.py` | Atoms that are not bonded are at least this far apart. Two positions that are closer exclude each other below `_AVERAGED` = 0.85 of it, in between it speaks against having both |
 | `FULL` | 0.99 | `positions.py` | An atom with this occupancy is always there |
 | `_MAX_BRANCHES`, `_MAX_WORK`, `_MAX_CONDITIONS` | 2000, 500,000, 20,000 | `selection.py` | Limits of the search for one disordered place: branches, branches times conditions, and conditions of the program. They count work instead of time, so the answer does not depend on the speed of the computer. In 435 crystals the longest search took 135 branches, and the one with the most unknowns, 362, took one. Atoms at random places in a box reach the limit after some seconds. A warning tells when a search was given up |
+| `_MAX_TABLE`, `_PAIRS_PER_THING` | 10,000,000, 4 | `selection.py` | Rows times columns of a crowded program. Each pair adds a column and each clash a row. When there are more than four pairs per position, each has more than eight partners on average, enough for two sets of four neighbors. Above both limits even the first branch can take minutes. Take positions one by one and remove those whose required neighbors are missing. Large sparse programs can still be easy |
+| `_DIGITS` | 8 | `selection.py` | Decimal places of costs compared between copies of a region. Roundoff in distances can change the last digits. Even over 20,000 terms the difference stays below 0.001, the range of the preference for earlier positions |
+| `_MAX_REGION` | 256 | `connecting.py` | Most heavy positions in one region and most bonds crossing its boundary for a second choice along paths. Every boundary atom can start a search, and each bond back out can finish one path per start. At most 65,536 paths need sorting. Hydrogen atoms can end a chain but never extend one, so they are added last |
+| `_BOND`, `_STEP` | 0.95, 0.005 | `connecting.py` | Each bond on a path costs the square of its departure from 0.95 times the sum of the covalent radii, between aromatic and single bonds, plus 0.005. An extra bond thus costs as much as a C–C bond off by about 0.1 Å |
 | `_SAME_COST` | 0.01 | `common_symmetry.py` | Selections whose costs differ by less agree equally well with the file. In the 35 test crystals, a symmetric selection costs either the same as the best one or at least 0.5 more |
 | `_MAX_SUBGROUPS`, `_MAX_SEARCHES` | 400, 300 | `common_symmetry.py` | Subgroups that are looked at, and selections that are searched for, before every place is chosen by itself. The test crystals need at most 27 searches |
 | `_MAX_COMBINATIONS` | 4096 | `common_symmetry.py` | Equally symmetric combinations that are all compared. Beyond it, one place after the other is improved |
@@ -627,7 +631,17 @@ none that exclude each other, and as many of every site as its occupancy says. T
 `_COST_COUNT`, `_COST_AROUND`, `_COST_CLOSE` and `_GAIN_BOND` in `puzzle.py` have to stay
 in this order, so that the number of atoms counts more than the comfort of any one. If the
 number still disagrees by more than 0.6 atoms and 15 %, the file does not tell which atoms
-there are, and `decompose` refuses the framework.
+there are, and `decompose` refuses the framework by default.
+
+If this choice leaves only molecules, try joining the atoms on the boundary of
+each region, starting with metals and branch points. A hydrogen atom that would
+exclude a position has to be considered even beyond bonding distance. A short
+bond beside a split site can itself be a triple bond. Between full positions,
+the higher lower bound of 0.82 then applies only if both have close alternatives.
+The search takes compatible paths in order of cost, then adds the other positions
+that fit. It preserves the number of each element at partially occupied sites.
+A path across a cell face alone proves nothing. The final bonds must join an
+atom to a translated copy of itself.
 
 ## Bonds and output
 
