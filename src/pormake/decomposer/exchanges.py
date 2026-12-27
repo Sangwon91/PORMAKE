@@ -5,8 +5,8 @@ says nothing about that. So blocks are compared with the unit in two steps:
 
 1. Each block is turned until its bonds leave as nearly as possible in the directions of
    those of the unit. This takes a millisecond, and some hundredths of a second for a
-   rod. In UiO-66, UiO-67 and MOF-801 almost every linker whose bonds miss them by up to
-   5 degrees fits, and none from 15 degrees on.
+   rod. In UiO-66, UiO-67 and MOF-801, 38 of 73 linkers fit whose bonds miss them by less
+   than 5 degrees, and none of 42 from 10 degrees on.
 2. The best ones are built in the crystal. Only this tells whether the atoms have room, and
    how far the crystal gives way: ZIF-8 and MOF-5 take linkers with other angles, too.
 

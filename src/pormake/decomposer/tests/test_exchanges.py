@@ -5,6 +5,7 @@ import logging
 import numpy as np
 import pytest
 
+from pormake.assembly.builder import Builder
 from pormake.assembly.contacts import CLASH_FRACTION
 from pormake.blocks.building_block import BuildingBlock
 from pormake.blocks.periodic_index import load_periodic_block
@@ -196,4 +197,17 @@ def test_the_linkers_of_crystals_with_rods_are_known_where_there_are_rods(
     assert names[0] < names[1]
     assert all(
         isinstance(database.get_bb(name), BuildingBlock) for name in names[1]
+    )
+
+
+def test_strain_is_that_of_an_average_bond(database, blocks):
+    """Fluorine beside a carboxylate is in the way at every bond of any net."""
+    zinc, ring = blocks("N16", "E228")
+    crystal = taken_apart("MOF-5").replace({"linker1": ring}).build()
+    regular = Builder().build_by_type(
+        database.get_topology("pcu"), {0: zinc}, {(0, 0): ring}
+    )
+    assert regular.info["strain"] > 1
+    assert crystal.info["strain"] == pytest.approx(
+        regular.info["strain"], rel=0.25
     )

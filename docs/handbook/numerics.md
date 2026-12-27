@@ -398,7 +398,8 @@ A net that can fold up keeps the volume that the scaler gave it. For all others 
 of the largest volume that the lengths of the joints allow: sound frameworks with bent linkers
 keep more, and several nets have to shrink to it before their strain is small.
 
-`info["strain"]` and `info["strain_before"]` are the values of this model per joint. They
+`info["strain"]` and `info["strain_before"]` are the values of this model per joint, also where blocks
+are exchanged in a crystal. They
 include what no arrangement avoids, such as hydrogen atoms that touch across a joint. A
 sound framework need not have 0: HKUST-1 has 0.44 and UiO-66 0.58. `max_rmsd`, `mean_rmsd`
 and `relax_obj` are those of the scaled net, before anything settled. After it, they would
@@ -427,6 +428,30 @@ the blocks have settled, it has the least strain of all.
 Some nets are not tried. Different blocks must alternate, so a net is left out if that is impossible on
 it: `tfz` came first for copper paddle wheels and BTC, with paddle wheels bonded to each other. Nets that
 consist of several separate ones and names with `-b` whose plain name is found are left out, too.
+
+## Which blocks suit a place in a crystal
+
+`rank_blocks` turns every block until its bonds miss those of the unit as little as possible, and builds
+the best in the crystal, see `src/pormake/decomposer/exchanges.py`. All constants are there.
+
+| Constant | Value | Meaning and reason |
+| --- | --- | --- |
+| `n_built` | 20 | So many blocks are built. One takes 0.1 to 0.7 seconds in most crystals |
+| `_BEND_STEP` | 5.0 | Bends are compared in steps of this many degrees, and within a step the block comes first whose size is closer to that of the unit. The bonds of blocks in real crystals are up to 11 degrees away from those of the same bundled block. With steps of 1 degree, `N409`, `E34` and `R49` were not among the 20 in a crystal that consists of them. The block that the unit was recognized as is built in any case |
+| `_SAME_STRAIN` | 0.1 | Strains that differ by less decide nothing, as for nets |
+
+The bend says much in a rigid crystal. In UiO-66, UiO-67 and MOF-801, these are the linkers of the
+database that were built in place of the own one:
+
+| Bend (degrees) | Built | Without doubts |
+| --- | --- | --- |
+| 0 to 2 | 55 | 33 |
+| 2 to 5 | 18 | 5 |
+| 5 to 10 | 5 | 2 |
+| more than 10 | 42 | 0 |
+
+ZIF-8, MOF-5 and zinc formate give way, and take linkers whose bonds miss by more than that. So the bend only
+chooses what is built, and then the strain decides.
 
 ## Caps and open ends
 

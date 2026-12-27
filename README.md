@@ -208,7 +208,7 @@ Click a node or an edge in the 3D view to give it a block of its own, to turn it
 
 **Many structures** builds every combination of the blocks that you tick. A table shows the numbers of each structure and why one failed. You can sort and filter it, look at each structure, and download the table (CSV) and the CIF files (ZIP).
 
-**Crystal to blocks** takes the CIF file of a known structure apart, see [this example](#14-taking-a-crystal-apart). It shows the net, the building blocks and what is in the pores, and then builds the crystal again as a proof. You can exchange a block and build, repeat the cell and leave blocks out under **Larger cell and defects**, or go on with net and blocks under **One structure**. With **Cut by hand** you click the bonds between the units yourself.
+**Crystal to blocks** takes the CIF file of a known structure apart, see [this example](#14-taking-a-crystal-apart). It shows the net, the building blocks and what is in the pores, and then builds the crystal again as a proof. You can exchange a block and build, let **Find the best** sort the blocks that could take the place of a unit, repeat the cell and leave blocks out under **Larger cell and defects**, or go on with net and blocks under **One structure**. With **Cut by hand** you click the bonds between the units yourself.
 
 **Save work** writes all your choices and files to one file, which **Open work** reads again.
 
@@ -1307,6 +1307,23 @@ parts.write("MOF-5")
 The new material is the crystal with other blocks in it. Every unit that stays keeps its shape and its turn, interpenetrating nets keep their places in each other, and layers keep their distance. Nothing moves that a new block does not push or pull, so `parts.build()` without an exchange gives the crystal itself, without what was in its pores. With the linker of UiO-67 in UiO-66, the cell gets 26.84 Å long; that of the published UiO-67 is 26.83 Å.
 
 The new block is turned like the one that was there: its bonds, planes and atoms lie where the old ones were, as far as that is possible. If the crystal has mirror images of a unit, the same places get mirror images of the new block, unless it has a stereocenter. `info["mirrored"]` lists their slots.
+
+`rank_blocks` finds the blocks that suit the place of a unit. It compares the shapes of all that have as many connection points, builds the best 20 in the crystal, and sorts them by what is wrong with the structures. For most crystals this takes 2 to 20 seconds, and `n_built=0` only compares the shapes:
+
+```python
+for fit in parts.rank_blocks("linker1")[:4]:
+    formula = fit.block.atoms.get_chemical_formula()
+    print(f"{fit.name:4} {formula:9} {fit.bend:.0f}° {fit.size:.2f} {fit.strain:.2f}")
+```
+
+```text
+E14  C6H4X2    0° 1.00 0.00
+E151 C6H10X2   2° 1.00 0.01
+E166 C5H3NX2   2° 0.98 0.02
+E18  C8H6X2    0° 0.98 0.00
+```
+
+`bend` is the angle by which the bonds of the block miss those of the unit, `size` is 1 if it is as large, and `strain` is that of an average bond in the structure. A linker with another length fits as well if nothing is in its way, but it comes later. To compare only those that you have in mind, pass them as the second argument. Blocks whose ends are of other elements come after all others, because they need other chemistry. `fit.doubts` says what is wrong with a structure, and `fit.refusal` why there is none. `rank_blocks` knows shapes and not charges: in ZIF-8, a neutral pyrimidine comes out as well as an imidazolate.
 
 The cell is that of the file, with two exceptions. If the crystal has rods or sheets, it is the primitive one, which for MIL-53 is half of the centered cell in the file. And layers always repeat along the first two vectors, chains along the last one.
 

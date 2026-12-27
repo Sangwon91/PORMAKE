@@ -70,7 +70,7 @@ const makeGroup = (label, options) => (options.length ? make("optgroup", { label
 function tell({ strain, bend, has_same_ends: hasSameEnds, refusal, is_built: wasBuilt }) {
   if (refusal) return "";
   const ends = hasSameEnds ? "" : ", ends in other elements";
-  if (wasBuilt) return (strain === null ? ", no room" : `, strain ${strain.toFixed(1)}`) + ends;
+  if (wasBuilt) return (strain === null ? ", no room" : `, strain ${strain.toFixed(2)}`) + ends;
   return `, bonds ${Math.round(bend)}° off${ends}`;
 }
 

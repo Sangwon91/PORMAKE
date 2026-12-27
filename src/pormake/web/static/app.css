@@ -159,6 +159,9 @@ details > * + * { margin-top: 0.4rem; }
 .kinds label input { min-height: 0; margin: 0; accent-color: var(--accent); }
 .kinds .detail { display: block; color: var(--muted); font-size: 0.86rem; }
 .kinds .row { margin-top: 0.4rem; }
+/* The names of the blocks need the width more than the buttons do. */
+#found-units .row { flex-wrap: wrap; }
+#found-units .row > select { flex: 1 1 10rem; min-width: 0; }
 .kinds sub { line-height: 0; }
 .kinds select { flex: 1; min-width: 0; }
 .kinds select.changed { border-color: var(--accent); background: var(--selected); }

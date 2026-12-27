@@ -65,7 +65,7 @@ class PeriodicInfo(TypedDict):
 
 
 class StrainedInfo(PeriodicInfo):
-    """The same for one of any blocks, which has the ``strain`` that was left."""
+    """The same for one of any blocks, with the ``strain`` of an average joint."""
 
     strain: float
 
@@ -501,7 +501,8 @@ def merge(
     Framework
         Its atoms are in the order of the pieces. ``info`` has the entries that
         :meth:`~pormake.rods_sheets.periodic_builder.PeriodicBuilder.build`
-        describes, and the ``strain`` that was left.
+        describes, and the ``strain`` that was left at an average joint, as that of
+        :meth:`Builder.build <pormake.assembly.builder.Builder.build>`.
     """
     net = solution.net
     atoms = ase.Atoms(cell=cells.vectors @ solution.cell, pbc=True)
@@ -692,7 +693,7 @@ def _describe(
         "relax_obj": float(misfit) * len({piece.step for piece in pieces}),
         "max_rmsd": max(rmsds, default=0.0),
         "mean_rmsd": float(np.mean(rmsds or [0.0])),
-        "strain": solution.strain,
+        "strain": solution.strain / max(len(solution.net.joints), 1),
         "doubts": describe_doubts(junctions, joined.symbols, joined.bonds),
         "supercell": (1, 1, 1),
     }

@@ -1344,7 +1344,7 @@ const CHECKS = {
     first.end();
     await until(() => search.textContent === "Find the best", "the end");
     equal(note(), "1 of the 2 that were tried fit. The list has the best first.", "the result");
-    equal(groups().replaceAll(/ \([^)]*\)/g, ""), "Fit in the crystal: L2, strain 0.0 | Cannot be built: L1 | Not compared: P2", "the groups");
+    equal(groups().replaceAll(/ \([^)]*\)/g, ""), "Fit in the crystal: L2, strain 0.04 | Cannot be built: L1 | Not compared: P2", "the groups");
     enter(list, "L1");
     equal(note(), "L1 is 1.50 times as large as linker1, and its bonds miss those by up to 2°. Too short", "what is known of a block");
     // What is left, if the search is stopped, is what was known until then.

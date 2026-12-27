@@ -129,6 +129,8 @@ print(parts.verify().is_reproduced)  # built again from its parts and compared
 new = parts.replace({"E14": database.get_bb("E34")}).build()
 ```
 
+`parts.rank_blocks("linker1")` finds the blocks that suit the place of a unit, the best first: `fits[0].block` goes into `replace`. It builds 20 of them, which takes seconds. Look at `fit.is_sound`, `fit.doubts` and `fit.refusal`, and at `fit.has_same_ends`: it is false if the block binds with other elements. Charges are not compared.
+
 `build` changes the crystal itself: all interpenetrating nets and layers are there, and what stays keeps its place and turn. `build(framework=0)` gives one net alone, `build(net="ideal")` the regular geometry of the net. `new.info["units"]` names the unit whose place it is for every slot.
 
 `solvent="remove"`, `hydrogen="add"` (on carbon only) and `hydrogen_bonds=True` help with files from databases. If a file can be read in several ways, the error names the options.
