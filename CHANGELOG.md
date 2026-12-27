@@ -105,8 +105,9 @@ methods are the same as well. Please check these points:
   In that case it can keep a ring tilted even when neighbouring groups
   would prefer it flat. The same fit can determine a smaller cell when
   the connection points alone left its volume free.
-  A ring free to turn on two collinear bonds still
-  takes its angle from the surrounding atoms. Letting the joints close
+  When two rigid fits are found, the one with less strain wins.
+  A ring free to turn on two collinear bonds still takes its angle
+  from the surrounding atoms. Letting the joints close
   first can also put two side groups on the right sides of one another
   when the initial cell was too short.
 - **`Builder` raises `ValueError` for blocks that cannot belong to the net:** a block with

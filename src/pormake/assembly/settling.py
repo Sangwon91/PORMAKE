@@ -300,27 +300,26 @@ def settle(
         return unchanged
 
     given = Given(model)
-    fit, rigid = _join_halves(given, keep_cell, blocks)
-    if rigid and fit is not None:
-        strain = model.strain(fit)
-        if strain < before - same and not is_relinked(model, fit):
-            return _result(
-                frame, model, fit, before, strain, "P1", fixed_by_joints=True
-            )
+    fit, rigid = _join_halves(given, keep_cell, model.placed)
     model.min_volume = (
         abs(np.linalg.det(model.placed.cell))
         if keep_volume
         else given.symmetry.min_volume(model.placed.cell)
     )
-    leaning = (model.bent | model.stepped).any()
-    candidates = settle_bends(given, same) if leaning else []
-    if not any(c.strain <= same for c in candidates):
-        candidates += _settle_as_placed(given, freely=not candidates)
-        candidates = _leave_ridges(given, candidates, same)
-        if fit is not None:
-            candidates += _from_joints(given, fit, candidates, same)
-    candidates += _with_hidden_symmetry(given, candidates, same)
-    chosen = _choose_improvement(given, candidates, before, same)
+    chosen = _search(given, before, same, None if rigid else fit)
+    if rigid and fit is not None:
+        exact = _best_fit(given, fit, chosen, before - same)
+        if exact is not None:
+            arrangement, strain = exact
+            return _result(
+                frame,
+                model,
+                arrangement,
+                before,
+                strain,
+                "P1",
+                fixed_by_joints=True,
+            )
     if chosen is None:
         return unchanged
     best, arrangement, strain = chosen
@@ -332,6 +331,22 @@ def settle(
             return unchanged
     symbol = "" if keep_cell else best.space_group
     return _result(frame, model, arrangement, before, strain, symbol)
+
+
+def _search(
+    given: Given, before: float, same: float, fit: Arrangement | None
+) -> tuple[Candidate, Arrangement, float] | None:
+    """Compare the ways linkers can lean and the minima they lead to."""
+    model = given.model
+    leaning = (model.bent | model.stepped).any()
+    candidates = settle_bends(given, same) if leaning else []
+    if not any(c.strain <= same for c in candidates):
+        candidates += _settle_as_placed(given, freely=not candidates)
+        candidates = _leave_ridges(given, candidates, same)
+        if fit is not None:
+            candidates += _from_joints(given, fit, candidates, same)
+    candidates += _with_hidden_symmetry(given, candidates, same)
+    return _choose_improvement(given, candidates, before, same)
 
 
 def _result(
@@ -356,7 +371,8 @@ def _result(
         before,
         strain,
         symbol,
-        bool(abs(np.linalg.det(arrangement.cell)) < model.min_volume),
+        not fixed_by_joints
+        and bool(abs(np.linalg.det(arrangement.cell)) < model.min_volume),
         fixed_by_joints,
     )
 
@@ -386,7 +402,7 @@ def _same_lengths(model: RigidBlocks) -> bool:
 
 
 def _join_halves(
-    given: Given, keep_cell: bool, blocks: Sequence[BuildingBlock]
+    given: Given, keep_cell: bool, start: Arrangement
 ) -> tuple[Arrangement | None, bool]:
     """Fit just the joints and tell whether they fix the whole structure.
 
@@ -405,14 +421,14 @@ def _join_halves(
     joints = np.column_stack([model.first, model.second, model.images])
     halves = _Halves(model.blocks, joints, model.placed.cell)
     halves.clearance = 0.0
-    fit, cost = halves.relax(halves.placed)
+    fit, cost = halves.relax(start)
     if model.closest(fit) < 1:
         return None, False
     free = model.n_motions - 3
     if (
         cost > JOINT_PRECISION**2
         or 5 * len(model.first) < free
-        or any(b.has_several_bonds for b in blocks)
+        or any(b.has_several_bonds for b in model.blocks)
         or not _same_lengths(model)
     ):
         return fit, False
@@ -423,6 +439,34 @@ def _join_halves(
         jacobian[:, 3:].toarray(), tol=JOINT_PRECISION
     )
     return fit, bool(fixed == free)
+
+
+def _best_fit(
+    given: Given,
+    fit: Arrangement,
+    chosen: tuple[Candidate, Arrangement, float] | None,
+    limit: float,
+) -> tuple[Arrangement, float] | None:
+    """The joints can close in more than one isolated arrangement.
+
+    Try closing them from the best turn of the linkers too. Compare
+    contacts and twists without a volume penalty for either rigid fit.
+    """
+    model = given.model
+    fits = [fit]
+    if chosen is not None:
+        other, rigid = _join_halves(given, False, chosen[1])
+        if rigid and other is not None:
+            fits.append(other)
+    minimum, model.min_volume = model.min_volume, 0.0
+    best = None
+    for arrangement in fits:
+        strain = model.strain(arrangement)
+        if strain < limit and not is_relinked(model, arrangement):
+            best = arrangement, strain
+            limit = strain
+    model.min_volume = minimum
+    return best
 
 
 def _from_joints(

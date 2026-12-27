@@ -310,10 +310,11 @@ motions, of which three translate the structure. Fix the first centre
 and check that all remaining columns of the Jacobian are independent.
 This tests local rigidity. There could still be a separate solution.
 
-This check uses at most `MAX_STEPS` and the dense solver limit
-`MAX_DENSE`. It leaves out fixed cells, hinges and joints with several
-bonds, where one direction need not describe what was cut. There must
-be room for every atom and the volume must meet its usual lower bound.
+Each fit uses at most `MAX_STEPS` and the dense solver limit
+`MAX_DENSE`. The rigidity check leaves out layers, fixed cells,
+hinges and joints with several bonds, where one direction need not
+describe what was cut. There must be room for every atom. A rigid
+fit determines the [volume](#volume-and-strain) too.
 The full strain must fall by more than `SAME_STRAIN` per joint from
 the initial placement. It still includes contacts and twist, so it can
 exceed that of a structure with bent bonds. No symmetry is imposed.
@@ -349,6 +350,9 @@ and as many with all interactions, only for models within `MAX_DENSE`.
 The extra start enters the comparison only if it beats even the least
 strain found so far by more than the uncertainty in rule 1. A small
 difference gives no reason to give up a turn chosen by symmetry.
+When the first fit is exact and rigid, the second set of `MAX_STEPS`
+is used to close the joints from the result of the ordinary search
+instead. Of two rigid fits the one with less strain is taken.
 
 1. The square root of the strain is linear in the errors of the shapes. So blocks that are
    known no better than `SAME_STRAIN` can explain a difference of these roots of up to the root

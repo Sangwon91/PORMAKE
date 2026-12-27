@@ -185,7 +185,11 @@ bends must leave only a common translation free. Such a fit fixes even
 a volume that was arbitrary for the scaler. `settled_draft.py` then
 clears the warning about the cell. Otherwise the ordinary search
 decides. Two collinear bonds leave a ring free to turn, as checked
-in `src/pormake/assembly/tests/test_matching_halves.py`.
+in `src/pormake/assembly/tests/test_matching_halves.py`. The same
+test file gives two stepped rings that fit exactly in either of two
+cells. A check of the derivatives sees only one cell at a time.
+So the builder also closes the joints from the best arrangement
+of the ordinary search and compares the full strains of the fits.
 
 The same fit can also give a starting place for the ordinary search.
 Two side groups that belong on opposite sides of each other can pass
