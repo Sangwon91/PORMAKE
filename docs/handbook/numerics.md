@@ -537,7 +537,7 @@ chooses what is built, and then the strain decides.
 | `MAX_STRAIN` | 0.02 | `src/pormake/rods_sheets/block_net.py` | Blocks with different periods are stretched by at most 2 % to a common one |
 | `MAX_REPEATS` | 4 | `src/pormake/rods_sheets/common_period.py` | Most periods of a block in that common period |
 | `MAX_GAP` | 0.5 | `src/pormake/rods_sheets/block_net.py` | A joint with a larger gap is not a bond any more, and the build is refused |
-| `MAX_BEND` | 30.0 | `src/pormake/rods_sheets/block_net.py` | The same for the bend |
+| `MAX_BEND` | 30.0 | `src/pormake/rods_sheets/block_net.py` | The same for the bend. An ion in the middle of a ring has no direction to it, so this joint has no bend |
 | `LARGE_BEND` | 10.0 | `src/pormake/rods_sheets/joint_doubts.py` | A smaller bend disappears when the structure is relaxed. With a larger one, larger cells are tried, and there is a warning if it stays |
 | `WORTH` | 0.5 | `src/pormake/rods_sheets/larger_cells.py` | A larger cell is taken if at most this much of the misfit is left for each cell of the net. Where neighbours differ in the crystal, almost nothing is left (SBMOF-1: bends of 3 and not 25 degrees). The rod of MIL-53(Al), whose crystal has one kind, gains nothing |
 | `EQUAL_ENDS` | 1e-3 | `src/pormake/rods_sheets/periodic_joints.py` | A linker whose ends can be exchanged this well (ångström, or parts of a unit vector) is tried in one direction on the first search. 65 of the 235 bundled linkers with two ends qualify. Gaps in a crystal are much larger |

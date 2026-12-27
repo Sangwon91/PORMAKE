@@ -126,7 +126,7 @@ const describePart = (name, number, more = {}) => ({
 const describeParts = ({ filename }) => ({
   name: filename.replace(".cif", ""), convention: "blocks", formula: "C4", n_atoms: 4, n_units: 2, n_frameworks: 1,
   units: [describePart("node1", 0, { known_as: "N1" }), describePart("linker1", 1, { connection_points: 2, remark: "<b>new</b>" })],
-  nets: [{ names: ["one", "uno"], certainty: "proven", text: "one (proven), also called uno", notes: [], copies: 1, vertices: 2, edges: 3 }],
+  nets: [{ names: ["one", "uno"], certainty: "proven", text: "one (proven), also called uno", notes: [], copies: 1, periodicity: 3, vertices: 2, edges: 3 }],
   contents: [{ kind: "framework", formula: "C3", name: "", count: 1, charge: null, note: "" },
     { kind: "guest", formula: "H2O", name: "water", count: 2, charge: null, note: "" }],
   notes: [], warnings: [], doubts: [],
@@ -1521,6 +1521,24 @@ const CHECKS = {
     equal(which.value, "1", "the one that somebody chose");
     await open_("other.cif");
     equal(which.value, "", "all of the next crystal");
+  },
+
+  async a_net_without_a_name_has_a_regular_shape_and_a_chain_has_none() {
+    area("crystal").click();
+    held = /decompositions$/;
+    for (const [filename, periodicity, isMissing] of [["net.cif", 3, false], ["layer.cif", 2, false], ["chain.cif", 1, true]]) {
+      upload(filename, "crystal-file");
+      const { begin, line, end } = await until(
+        () => requests.findLast(({ path, body }) => /decompositions$/.test(path) && body.filename === filename), "the crystal");
+      const answer = describeParts({ filename });
+      begin();
+      line({ ...answer, nets: [{ ...answer.nets[0], names: [], periodicity }] });
+      line({ proof: PROOF });
+      line(REST);
+      end();
+      await until(() => !$("save-parts").disabled, "the parts");
+      equal($("rebuild-net").options[1].disabled, isMissing, filename);
+    }
   },
 
   async own_net_is_told_which_one_it_is() {

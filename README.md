@@ -1382,7 +1382,7 @@ for framework in (seven_nets, one_net):
 
 Here the seven nets of COF-300 come too close to each other with the shorter linker, and a warning says so.
 
-`build(net="ideal")` leaves the crystal aside and puts the blocks on the regular net.
+`build(net="ideal")` leaves the crystal aside and puts the blocks on the regular net. If RCSR does not know the net, it is drawn from its connections alone.
 
 Real crystals often lack some of their linkers or clusters. The functions of [example 12](#12-missing-linkers-and-clusters) take them out of a crystal by the same names:
 

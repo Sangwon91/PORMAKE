@@ -38,7 +38,7 @@ from numpy.typing import ArrayLike, NDArray
 from ..assembly.contacts import CLASH_FRACTION
 from ..assembly.moving_vectors import Arrangement
 from ..assembly.rigid_blocks import RigidBlocks
-from ..assembly.twist import outward_directions, unit
+from ..assembly.twist import have_directions, outward_directions, unit
 from ..blocks.building_block import BuildingBlock
 from ..blocks.metals import is_metal
 from ..blocks.periodic_block import Block, PeriodicBlock
@@ -859,12 +859,18 @@ def finish(
 def _measure(
     net: BlockNet, placed: list[Block], cell: NDArray[np.float64]
 ) -> tuple[NDArray[np.float64], NDArray[np.float64]]:
-    """Return the gap (angstrom) and the bend (degrees) of every joint."""
+    """Return the gap (angstrom) and the bend (degrees) of every joint.
+
+    A joint between a ring and an ion in the middle of it has no direction that could
+    be bent.
+    """
     directions = [outward(block) for block in placed]
+    can_bend = [have_directions(block) for block in placed]
     points = [block.connection_points for block in placed]
     gaps, bends = [], []
     for a, p, b, q, *image in np.asarray(net.joints).tolist():
         gaps.append(points[b][q] + image @ cell - points[a][p])
         sine = np.linalg.norm(directions[a][p] + directions[b][q]) / 2
-        bends.append(2 * np.degrees(np.arcsin(min(sine, 1.0))))
+        bend = 2 * np.degrees(np.arcsin(min(sine, 1.0)))
+        bends.append(bend if can_bend[a][p] and can_bend[b][q] else 0.0)
     return np.linalg.norm(np.reshape(gaps, (-1, 3)), axis=1), np.array(bends)

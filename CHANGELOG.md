@@ -369,7 +369,8 @@ methods are the same as well. Please check these points:
 - `pormake.decompose` takes the CIF file of a crystal apart into building blocks and their
   net, and accounts for every other atom in it: guests, ions, disorder, missing hydrogen.
   `verify` lays the blocks back into the crystal, follows the edges of the net from bond to
-  bond, and builds the crystal again from both, on its own net and on the ideal one; `replace`
+  bond, and builds the crystal again from both, on its own net and on the ideal one, which is
+  drawn from the connections alone if RCSR does not know it; `replace`
   exchanges blocks, `nets` names the net under five conventions, among them the points of
   extension by which frameworks with rods are usually named, and `write` saves
   everything. Rods, sheets, frameworks without metal atoms, interpenetrating frameworks
@@ -399,7 +400,7 @@ methods are the same as well. Please check these points:
   and 26.83 Å in the published crystal. Where a new linker does not fit like the old one, other
   turns of it are tried. Rounding errors, which differ between computers, do not choose the result.
   `framework=0` builds one of several nets alone, `net="ideal"` uses the regular geometry of the
-  net, and `info["units"]` names the unit for every slot. Linkers in chains and in layers
+  net, known or not, and `info["units"]` names the unit for every slot. Linkers in chains and in layers
   of rods can be exchanged as well.
 - `Decomposition.rank_blocks("linker1")` finds the blocks that suit the place of a unit of a crystal. It
   tells how far their bonds miss the directions of those of the unit, builds the best 20 in the crystal

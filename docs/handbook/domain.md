@@ -310,8 +310,11 @@ third one lies between them. Frameworks with rods are usually named this way: MI
 `sra` and MOF-74 is `etb`. The metal atoms are no vertices, so this convention gives a name
 and no blocks. It is an entry of `Decomposition.nets` and no option of `decompose`.
 
-The **own net** of a crystal has its vertices, lengths and angles. The **ideal net** is the
-known net of the same name with all lengths taken from the blocks.
+The **own net** of a crystal has its vertices, lengths and angles. The **ideal net** has a
+regular geometry and all lengths from the blocks. It is the known net of the same name. If
+there is none, or several linkers join the same two nodes, for which a known net has one edge,
+the net is drawn from its connections alone: every vertex is at the centre of its neighbours,
+as in many known nets. `parts.net.is_drawn` and an empty name in the check tell so.
 
 `parts.net.blocks_by_type` first tries the known net or a stack. Units of one
 family there can stand for other shapes of the same family. The result lists
