@@ -69,8 +69,8 @@ def _odd_lengths(junctions: Sequence[Junction]) -> list[str]:
         found = (
             abs(junction.length - usual),
             f"Bonds between blocks have an unusual length: {'-'.join(pair)} "
-            f"measures {junction.length:.2f} angstrom, and about {usual:.2f} "
-            "is common.",
+            f"measures {junction.length:.2f} angstrom, whereas about "
+            f"{usual:.2f} angstrom is typical.",
         )
         worst[pair] = max(found, worst.get(pair, found))
     return [sentence for _, sentence in worst.values()]

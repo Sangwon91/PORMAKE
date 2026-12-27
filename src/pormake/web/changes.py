@@ -131,15 +131,15 @@ def _explain_idle(amounts: Mapping[str, str], drawn: Drawn[str]) -> list[str]:
         if drawn.units[name]:
             continue
         if not n:
-            notes.append(f"There is no {name} left that chance could take out.")
+            notes.append(f"There is no {name} left to remove.")
         elif is_less_than_one(amount, n):
             notes.append(
-                f"{amount} of {n} {name} is less than one, so chance takes none "
-                "out. Ask for more, or use a larger cell."
+                f"{amount} of {n} {name} is less than one, so none is "
+                "removed. Ask for more, or use a larger cell."
             )
         else:
             notes.append(
-                f"Chance takes out no {name}, as no node would be left. Use a "
+                f"No {name} is removed, as no node would be left. Use a "
                 "larger cell."
             )
     return notes

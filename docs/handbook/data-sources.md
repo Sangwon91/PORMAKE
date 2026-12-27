@@ -125,7 +125,7 @@ repairs a record, the entry stops having an effect.
 For a net or layer, a correction is accepted only if the corrected record
 reproduces the published coordination sequences, has the number of interpenetrating
 nets that its symbol tells, and has edges of nearly equal length. RCSR gives no
-sequences for rods. There, every edge centre must lie halfway between two nodes, and every node
+sequences for rods. There, every edge center must lie halfway between two nodes, and every node
 must get its coordination number.
 
 `src/pormake/nets/tests/test_rcsr_format.py::test_known_misprints_are_corrected` protects the
@@ -174,9 +174,9 @@ groups and rods in the line groups `op1` and `opm`, and space group symbols in s
 old form (`P21/c`, `Fm3m`). Either end of an edge can be the label of a node. Lines with
 `COORDINATION_SEQUENCE` (or `CS`), one per node, are compared with the finished net.
 
-A file without any edges means that every node is joined to its nearest neighbours, as
+A file without any edges means that every node is joined to its nearest neighbors, as
 many as its coordination number says. `NetDescription.nearest_neighbors` carries this
-meaning. If the next neighbour is not at least 2 % farther away than the last one, the
+meaning. If the next neighbor is not at least 2 % farther away than the last one, the
 file does not tell which one is meant, and is refused with the advice to list the
 edges.
 
@@ -270,8 +270,8 @@ farther off than the error of a crystal, two places of an atom are mixed, and it
 
 - Atoms are not nearer than any bond between them, and oxygen or fluorine atoms not nearer than
   1.7 ångström. Otherwise they are two places of one atom.
-- C, N, O, P, S and others have no more neighbours than bonds, and no angle below 75 degrees.
-- Carbon has the shape that goes with its number of neighbours. If one is missing, it is hydrogen.
+- C, N, O, P, S and others have no more neighbors than bonds, and no angle below 75 degrees.
+- Carbon has the shape that goes with its number of neighbors. If one is missing, it is hydrogen.
 - A carboxylate has C–O from 1.08 to 1.48 ångström and an angle of at most 150 degrees. Carbon next to a
   double bond is flat, and a ring of three atoms has single bonds.
 - Carbon on a metal atom has a triple bond, or belongs to a ring on a metal that forms such bonds.
@@ -324,7 +324,7 @@ atom: 0.75 ångström from a carbon atom, so that two of them make a bond of 1.5
 points away from the other bonds of the atom.
 
 Blocks from crystals are slightly irregular, and stay so: averaged over their point groups, they
-make structures more symmetric, but agree no better with crystals. Only the paddle wheel `N409`
+make structures more symmetric, but agree no better with crystals. Only the paddlewheel `N409`
 is averaged, because HKUST-1 and many examples are built with it. Its arms were 3.24 and 3.34
 ångström long, at 89 and 91 degrees, although all four are equal in HKUST-1 (3.25). Now it is an
 exact square, and no atom moved by more than 0.1 ångström. `BuildingBlock.find_symmetry` tells
@@ -340,9 +340,9 @@ cell, follows when the blocks settle.
 Each of these linkers holds two metal atoms. Two donors hold each metal.
 The molecules are planar with D₂h symmetry. The bite is the distance
 between donors at one end. The last column gives the distance from the
-centre of the linker to either X. Both are in ångström.
+center of the linker to either X. Both are in ångström.
 
-| Linker | Formula | Geometry | Bite | Centre to X |
+| Linker | Formula | Geometry | Bite | Center to X |
 | --- | --- | --- | ---: | ---: |
 | `E_oxalate` | C₂O₄ | CUNQOT, DUQCAU, TIQFIJ | 2.676 | 1.626 |
 | `E_dioxidobenzoquinone` | C₆H₂O₄ | Mn and Cd salts | 2.633 | 2.860 |
@@ -429,13 +429,13 @@ of the metals themselves do not: with them, bonds of zirconium, titanium and the
 make data-metal-bonds ARGS="core-mof-2019-asr --leave-out tests/data/samples/*.txt"
 ```
 
-For another coordination of the same metal, the one with the closest number of neighbours counts.
+For another coordination of the same metal, the one with the closest number of neighbors counts.
 Metals that are not in the table, such as platinum, have their covalent radius.
 
 `C_water` is a cap for metal atoms, see [Defect and cap](domain.md#defect-and-cap). The oxygen
 atom is at its covalent radius, 0.66 ångström, from the connection point. With a node of one atom
 on the other side, the bond is that of the crystals: 1.94 ångström for zinc in a tetrahedron, 2.10 in an
-octahedron, and 2.19 for zirconium with eight neighbours.
+octahedron, and 2.19 for zirconium with eight neighbors.
 
 ### Which atom a linker ends on
 
@@ -501,7 +501,7 @@ they are. Do not take a composition or a charge from them.
 | `N327`, `N332`, `N395`, `N428`, `N476` | The molybdenum atoms have an empty place where such clusters have another oxygen atom |
 | `E74`, `E103` | Rhodium or iridium is bonded to one carbon and one nitrogen atom only, so its other ligands are missing |
 | `N26`, `N320`, `N370`, `N647` | Oxygen atoms of several positions of a disordered crystal are all there, or averaged. In `N26`, two are 1.73 from chlorine |
-| `N71`, `N191`, `N207`, `N565` | Some distances are impossible. `N71` has C=O of 1.49 and a C–C bond of 1.25, `N191` has Li–O of 1.27, and `N207` C–C from 1.20 to 1.78 and carbon atoms without all their neighbours. The methoxide groups of `N565` lack a hydrogen atom each, but their carbon atoms are only 2.56 apart, which leaves no room for it |
+| `N71`, `N191`, `N207`, `N565` | Some distances are impossible. `N71` has C=O of 1.49 and a C–C bond of 1.25, `N191` has Li–O of 1.27, and `N207` C–C from 1.20 to 1.78 and carbon atoms without all their neighbors. The methoxide groups of `N565` lack a hydrogen atom each, but their carbon atoms are only 2.56 apart, which leaves no room for it |
 | `E122`, `N206`, `N293`, `N426`, `N640` | Probably another element: carbon for nitrogen in `E122` and `N293`, and cadmium with bonds that are too short for it in the others |
 | `N160` | Both nitrogen atoms of a pyrimidine ring have hydrogen |
 | `E183` | It is complete only if the bonds at its connection points are double bonds |
@@ -511,7 +511,7 @@ them.
 
 | Block | What does not fit |
 | --- | --- |
-| `N21` | The Zr6 core is too small: neighbouring Zr atoms are 3.1 to 3.3 apart, against 3.5 in `N14`. C–O in the carboxylates is 1.42 |
+| `N21` | The Zr6 core is too small: neighboring Zr atoms are 3.1 to 3.3 apart, against 3.5 in `N14`. C–O in the carboxylates is 1.42 |
 | `N52` | Disorder: C–O from 0.97, C–C in rings from 1.26 to 1.53 |
 | `N404` | C–C up to 1.67 |
 | `N595` | C–N in one ring from 1.18 to 1.60 |
@@ -526,7 +526,7 @@ Follow these steps for another file format or another database.
 1. **Write a reader** in a new module of the group "Readers", next to
    `src/pormake/nets/cgd.py`. It takes text and returns a list of `NetDescription`. It
    raises `NetFormatError` with the file and line for text it cannot read. It does
-   not generate symmetry copies and does not look for neighbours.
+   not generate symmetry copies and does not look for neighbors.
 2. **Fill in what the source knows** and leave out what it does not know. Give
    `endpoints` if the source has them. Give `coordination_sequence`,
    `multiplicity` and `copies` if it has them, because the edges are checked against

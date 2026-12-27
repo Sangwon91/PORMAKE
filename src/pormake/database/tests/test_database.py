@@ -521,7 +521,7 @@ class TestFindTopologies:
         for _ in range(2):
             caplog.clear()
             assert "pcu" in self.names(database, 6)
-            assert "broken.cgd is left out" in caplog.text
+            assert "broken.cgd is skipped" in caplog.text
 
     def test_a_record_that_contradicts_itself_is_left_out(self):
         """Such nets do not load, so nobody could build on them."""

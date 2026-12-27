@@ -43,4 +43,4 @@ def until(deadline: float) -> Generator[None]:
 def check_time() -> None:
     """Raise :class:`TimeIsOver` if a limit was set and is over."""
     if time.monotonic() > _DEADLINE.get():
-        raise TimeIsOver("the time that was given is over")
+        raise TimeIsOver("the time limit was exceeded")

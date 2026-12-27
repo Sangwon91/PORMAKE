@@ -608,7 +608,7 @@ def test_blocks_can_be_put_on_a_topology_from_a_graph(bundled):
             ([[0, 0], [0, 0], [0, 1], [1, 0]], [*EYE[:2], EYE[0], EYE[2]]),
             EYE,
             [[0.25, 0.5, 0], [-0.75, 0.5, 1]],
-            "vertices 0 and 1 are at the same place",
+            "vertices 0 and 1 are at the same position",
         ),
         (
             ([[0, 0]] * 3 + [[1, 2], [2, 1]], [*EYE, [0, 0, 0], EYE[0]]),

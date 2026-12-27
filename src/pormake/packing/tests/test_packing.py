@@ -412,7 +412,7 @@ def test_as_many_copies_as_have_room(pcu):
     packed = pm.interpenetrate(pcu, most)
     assert room(packed) == pytest.approx(space)
     assert space >= CLASH_FRACTION
-    with pytest.raises(ValueError, match=f"largest number with room is {most}"):
+    with pytest.raises(ValueError, match=f"largest number that fits is {most}"):
         pm.interpenetrate(pcu, most + 1)
     assert pm.max_interpenetration(pcu, limit=2).copies == 2
     assert pm.max_interpenetration(pcu, limit=1).copies == 1

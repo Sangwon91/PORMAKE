@@ -47,7 +47,7 @@ _SAME_STRAIN = 0.1
 
 @dataclass(frozen=True)
 class BlockFit:
-    """How well a block suits the place of a unit.
+    """How well a block fits in place of a unit.
 
     ``parts.replace({name: fit.block}).build()`` builds the structure.
 
@@ -58,25 +58,28 @@ class BlockFit:
     block : BuildingBlock or PeriodicBlock
         The block itself.
     bend : float
-        By how many degrees the bonds of the block miss the directions of those of the
-        unit when it is turned as well as possible. That of the bond where it is largest.
-        For a linker it is half of what its two bonds differ in their angle.
+        Largest angle (degrees) between the bonds of the block and those of the
+        unit in the best orientation. For a linker, this is half the difference
+        between its bond angle and that of the unit.
     size : float
-        How large it is, 1 if it is as large as the unit. This compares how far the
-        connection points are from their middle, and the periods of rods and sheets.
+        Size of the block relative to the unit (1 means the same size). This
+        compares how far the connection points are from their centroid or, for
+        rods and sheets, the periods.
     has_same_ends : bool
-        Whether the atoms at its ends are of the same elements as those of the unit. A
-        linker that ends in carbon cannot do what the nitrogen atoms of another do.
+        Whether the atoms at its ends are of the same elements as those of the
+        unit. A linker that ends in carbon cannot play the role of one that ends
+        in nitrogen.
     strain, contact : float or None
-        ``info["strain"]`` and ``info["min_contact"]`` of the structure, see
-        :meth:`Builder.build <pormake.assembly.builder.Builder.build>`: what is wrong
-        with an average bond between two blocks, and how close the closest atoms are.
-        They are ``None`` if it was not built.
+        ``info["strain"]`` and ``info["min_contact"]`` of the built structure
+        (see :meth:`Builder.build <pormake.assembly.builder.Builder.build>`):
+        the average distortion of the bonds between blocks, and how close the
+        closest atoms are. Both are ``None`` if the block was not built.
     doubts : tuple of str
-        What is wrong with the structure, in sentences. Empty if it is sound, or if it
-        was not built.
+        Possible problems of the structure, one message for each. Empty if there
+        are none, or if the block was not built.
     refusal : str
-        Why it cannot be built, empty if it can or if that was not tried.
+        Reason the block cannot be built; empty if building succeeded or was not
+        attempted.
     """
 
     name: str
@@ -91,7 +94,7 @@ class BlockFit:
 
     @property
     def is_sound(self) -> bool:
-        """bool: Whether it was built, and nothing is wrong with the structure."""
+        """bool: Whether the block was built and ``doubts`` is empty."""
         return self.strain is not None and not self.doubts
 
 

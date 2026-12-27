@@ -46,14 +46,15 @@ class NetEdge:
     Attributes
     ----------
     ends : (int, int)
-        Numbers of the two vertices.
+        Indices of the two vertices.
     cell : (int, int, int)
-        Cell of the second vertex relative to the first, in the crystal.
+        Unit cell of the second vertex relative to that of the first, in the
+        crystal.
     steps : tuple of Step
-        The linkers in between, none if the nodes are bonded directly.
+        The linkers in between; empty if the nodes are bonded directly.
     bonds : tuple of tuple of (int, int)
-        For every joint on the way its bonds, as pairs of cut ends
-        of the fragments before and after it.
+        The bonds of every joint along the edge, as pairs of cut ends of the
+        fragments before and after the joint.
     """
 
     ends: tuple[int, int]

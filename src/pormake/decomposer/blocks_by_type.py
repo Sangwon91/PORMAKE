@@ -24,7 +24,7 @@ from .units import Unit, UnitCopy
 
 @dataclass(frozen=True, eq=False)
 class BlocksByType:
-    """A net and the units of a crystal for its types of slots.
+    """A net and the crystal units assigned to each slot type.
 
     Attributes
     ----------
@@ -33,10 +33,11 @@ class BlocksByType:
     nodes : dict of int to Unit
         The unit for every type of node.
     edges : dict of (int, int) or int to Unit
-        The unit for every type of edge, without those that have no linker.
+        The unit for each edge type, except for those without a linker.
     replaced : tuple of Unit
-        Units that are on the same types as others of the same atoms and bonds with
-        another shape. The more frequent ones are in `nodes` and `edges`.
+        Units assigned to the same slot type as another unit with the same atoms
+        and bonds, but in a different conformation. The more frequent ones are
+        in `nodes` and `edges`.
     is_own : bool
         Whether the net and its types come from the crystal itself.
 
@@ -63,9 +64,9 @@ class BlocksByType:
     def edge_bbs(
         self,
     ) -> dict[LinkerType, BuildingBlock | PeriodicBlock | None]:
-        """dict: Linkers by pair of end types or negative edge class.
+        """dict: Linkers by node-type pair or negative edge class.
 
-        ``None`` stands for nodes that are joined without a linker.
+        ``None`` means that the nodes are bonded directly, without a linker.
         """
         types = self.topology.unique_edge_types.tolist()
         kinds = [(a, b) for a, b in types]
@@ -119,7 +120,7 @@ def units_on_net(
         if not with_rods and points != degrees[v]:
             raise DecompositionError(
                 f"{unit.name} has {points} connection points for {degrees[v]} "
-                "neighbors, and an edge of a net takes one."
+                "neighbors, but an edge of a net takes only one."
             )
     return vertices, edges
 
@@ -130,8 +131,8 @@ def _linker_of(
     """Return the linker on an edge, ``None`` if there is none."""
     if any(len(edge.steps) > 1 for edge in bundle):
         raise DecompositionError(
-            "Several linkers follow each other between two units, and an edge of a net "
-            "takes one."
+            "Several linkers are connected in series between two units, and "
+            "an edge of a net takes only one."
         )
     steps = [[units[s.fragment][0] for s in edge.steps] for edge in bundle]
     linkers = {id(unit): unit for each in steps for unit in each}
@@ -316,7 +317,7 @@ def _choose[Kind: (int, tuple[int, int])](
         if len({unit and unit.family for unit in units}) > 1:
             names = sorted(unit.name if unit else "no linker" for unit in units)
             raise DecompositionError(
-                f"{topology.name} has different units on {what} of the type "
+                f"{topology.name} has different units on {what} of type "
                 f"{kind}: {', '.join(names)}."
             )
     chosen = {}

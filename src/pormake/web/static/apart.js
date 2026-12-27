@@ -165,7 +165,7 @@ function offerWaysOut(choices = {}) {
   const byHand = make("button", { type: "button", textContent: "Cut it by hand" });
   byHand.addEventListener("click", page.cutByHand);
   $("ways-out").replaceChildren(...buttons, byHand);
-  $("found-hint").textContent = "Nothing was found. The reason stands with the crystal.";
+  $("found-hint").textContent = "Nothing was found. The reason is shown with the crystal.";
 }
 
 function offerTime(hint, label, seconds) {

@@ -112,8 +112,8 @@ def shrink(network: Network, units: Sequence[UnitCopy] = ()) -> RodNet:
     kind = {1: "rods", 2: "sheets"}[rank]
     if network.rank != 3:
         raise DecompositionError(
-            f"its {kind} are joined to a structure that repeats in "
-            f"{network.rank} directions only"
+            f"its {kind} are joined into a structure that repeats in only "
+            f"{network.rank} directions"
         )
     inverse = np.linalg.inv(network.basis)
     lattices = [
@@ -211,8 +211,8 @@ def _project(
         a, b = numbers[i], numbers[j]
         if a == b and not image.any():
             raise DecompositionError(
-                "a unit joins its own copy along the period of a block, "
-                "so that the projected edge has no length"
+                "a unit joins its own copy along the period of a block, so "
+                "that the projected edge has zero length"
             )
         key = (a, b, *image.tolist())
         back = (b, a, *(-image).tolist())
@@ -257,8 +257,8 @@ def blocks_of_rods(
         for edge in bundle:
             if len(edge.steps) > 1:
                 raise DecompositionError(
-                    "several linkers follow each other between two of its "
-                    "rods or sheets"
+                    "several linkers are connected in series between two of "
+                    "its rods or sheets"
                 )
             for step in edge.steps:
                 unit = units[step.fragment][0]

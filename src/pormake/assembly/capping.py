@@ -111,9 +111,10 @@ def cap_ends[Kind: Block](
         Another cap for the ends that face a metal atom, such as ``C_water``. By
         default they get ``cap`` like all others.
     metal_ends : iterable of int, optional
-        Which of the ends face a metal atom. A block alone does not know its
-        neighbors, but the builder does: it exchanges the caps where this turns
-        out to be wrong. So it matters only for the block as it is before.
+        Which of the ends face a metal atom. A standalone block does not know
+        its neighbors, but the builder does and replaces the caps wherever
+        ``metal_ends`` does not match. So this argument only matters for the
+        block before assembly.
 
     Returns
     -------
@@ -132,7 +133,7 @@ def cap_ends[Kind: Block](
     for given in (ends, metal_ends):
         if any(end not in range(n) for end in given):
             raise ValueError(
-                f"{linker.name} has the ends 0 to {n - 1}, but no {[*given]}"
+                f"{linker.name} has ends 0 to {n - 1}, not {[*given]}"
             )
     metal = None if metal_cap is None else as_block(metal_cap).copy()
     caps = Caps(
@@ -192,7 +193,7 @@ def cap_ends[Kind: Block](
 
 
 def vacancy[Kind: Block](node: Kind) -> Kind:
-    """Return a block with the connection points of another one and no atom.
+    """Return a block with the connection points of another block and no atoms.
 
     All its ends are open, so it is bonded to nothing. Its neighbors stay where
     they would be with the block.
@@ -280,9 +281,9 @@ def remove_linkers[Kind: Block](
         end towards a removed node stays open.
     metal_cap : str or BuildingBlock, optional
         What metal atoms get instead of ``cap``. In real crystals this is mostly
-        water, the block ``C_water``. The atom that a cap is bonded to decides,
-        and :mod:`pormake.blocks.metals` lists the metals. By default there is no
-        difference.
+        water, the block ``C_water``. Which cap is applied depends on the atom
+        it bonds to (metals are listed in :mod:`pormake.blocks.metals`). By
+        default, metal atoms receive ``cap``.
 
     Returns
     -------
@@ -292,7 +293,7 @@ def remove_linkers[Kind: Block](
     Raises
     ------
     ValueError
-        If a slot is no edge or has no linker.
+        If a slot is not an edge slot or has no linker.
     """
     chosen = _check_slots(topology, bbs, slots, "edge")
     result = list(bbs)
@@ -337,9 +338,9 @@ def remove_nodes[Kind: Block](
         What the neighbors get in place of the linker, see :func:`cap_ends`.
     metal_cap : str or BuildingBlock, optional
         What metal atoms get instead of ``cap``. In real crystals this is mostly
-        water, the block ``C_water``. The atom that a cap is bonded to decides,
-        and :mod:`pormake.blocks.metals` lists the metals. By default there is no
-        difference.
+        water, the block ``C_water``. Which cap is applied depends on the atom
+        it bonds to (metals are listed in :mod:`pormake.blocks.metals`). By
+        default, metal atoms receive ``cap``.
 
     Returns
     -------
@@ -349,17 +350,17 @@ def remove_nodes[Kind: Block](
     Raises
     ------
     ValueError
-        If a slot is no node or if no node would be left. In a net with rods or
-        sheets, also if a removed node is bonded without a linker to some of its
-        neighbors but not to all, or to another removed node.
+        If a slot is not a node slot or if no node would remain. In a net with
+        rods or sheets, also raised if a removed node is bonded without a linker
+        to some but not all of its neighbors, or to another removed node.
 
     Notes
     -----
-    Where a node is bonded without a linker, the cap stands in its own place.
-    Which of its connection points meets which neighbor shows during the build
-    only. Until then, only the number of caps in its slot is right. The same holds
-    for ``metal_cap`` next to a node that has both metal atoms and others at its
-    ends: the builder puts it where the metal atoms are.
+    Where a node is bonded without a linker, the cap occupies the slot of the
+    removed node. Which connection point meets which neighbor is only determined
+    during the build. Until then, only the number of caps in its slot is right.
+    The same holds for ``metal_cap`` next to a node that has both metal atoms
+    and others at its ends: the builder puts it where the metal atoms are.
     """
     chosen = _check_slots(topology, bbs, slots, "node")
     endless = [i for i, bb in enumerate(bbs) if isinstance(bb, PeriodicBlock)]
@@ -374,9 +375,9 @@ def remove_nodes[Kind: Block](
     for slot in chosen:
         if why := find_refusal(topology, slot, removed, empty, endless):
             raise ValueError(
-                f"Node slot {slot} of {topology.name} {why}. Which ends of the "
-                "block those are is not known before the build. Give all edges "
-                "of this node linkers"
+                f"Node slot {slot} of {topology.name} {why}. Which ends of "
+                "the block those are is not known before the build. Assign "
+                "linkers to all edges of this node"
             )
     # Nodes that were removed before need no cap on the sides that are gone now.
     beside = before.intersection(
@@ -405,8 +406,9 @@ def remove_nodes[Kind: Block](
         )
     if all(_is_left_over(filled(result, i)) for i in topology.node_indices):
         raise ValueError(
-            f"This would remove every node of {topology.name}. Repeat the net, "
-            "for example `topology * (2, 1, 1)`, to have others left"
+            f"This would remove every node of {topology.name}. Repeat the "
+            "net, for example `topology * (2, 1, 1)`, so that other nodes "
+            "remain"
         )
     for slot in chosen:
         for edge in {n.index for n in topology.neighbor_list[slot]}:
@@ -471,9 +473,9 @@ def warn_of_hydrides(metals: Collection[str]) -> None:
     """Tell the user that hydrogen became the cap of some metals, if there are any."""
     if metals:
         logger.warning(
-            "Hydrogen is no usual cap for %s, as it makes a hydride. Metal atoms "
-            "without a linker mostly bind water: use the block C_water as the cap "
-            "for metal atoms (metal_cap).",
+            "Hydrogen is not a usual cap for %s, as it forms a hydride. Metal "
+            "atoms without a linker mostly bind water: use the block C_water "
+            "as the cap for metal atoms (metal_cap).",
             ", ".join(sorted(metals)),
         )
 
@@ -570,8 +572,8 @@ def _check_slots(
     for slot in slots:
         if not 0 <= slot < topology.n_slots:
             raise ValueError(
-                f"{topology.name} has the slots 0 to {topology.n_slots - 1}, "
-                f"but no {slot}"
+                f"{topology.name} has slots 0 to {topology.n_slots - 1}, not "
+                f"{slot}"
             )
         if (slot in nodes) != (kind == "node"):
             found = (
@@ -693,8 +695,8 @@ def _cap_towards_neighbors[Kind: Block](
         block = bbs[node]
         if block is not None and block.has_several_bonds:
             raise ValueError(
-                f"A connection of {block.name} stands for several bonds, and a "
-                "cap closes only one"
+                f"A connection point of {block.name} represents several "
+                "bonds, and a cap closes only one"
             )
     beyond = [filled(bbs, i) for i in [first] * size + [second] * size]
     bbs[slot] = cap_ends(
@@ -748,8 +750,8 @@ def as_block(cap: str | BuildingBlock) -> BuildingBlock:
             pass
     if not atomic_numbers.get(cap):
         raise ValueError(
-            f"{cap!r} is no chemical element. Give a building block with one "
-            "connection point for a cap of several atoms"
+            f"{cap!r} is not a chemical element. Pass a building block with "
+            "one connection point for a multi-atom cap"
         )
     atoms = ase.Atoms([cap, "X"], [[usual_radius(cap), 0, 0], [0, 0, 0]])
     return BuildingBlock.from_atoms(atoms, cap, np.array([[0, 1]]))

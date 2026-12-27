@@ -111,27 +111,27 @@ type ContentKind = Literal["framework", "ligand", "guest", "ion", "left out"]
 
 @dataclass(frozen=True, eq=False)
 class Content:
-    """One kind of thing in the crystal.
+    """One kind of component of the crystal.
 
     Attributes
     ----------
     kind : str
-        ``"framework"``, ``"ligand"`` for one that ends on a single metal
+        ``"framework"``, ``"ligand"`` for a terminal ligand on a single metal
         atom, ``"guest"``, ``"ion"``, or ``"left out"`` for positions in the
         file that are not atoms of the crystal.
     formula : str
-        Its atoms, for a framework those of one unit cell.
+        Its chemical formula; for a framework, that of one unit cell.
     name : str
-        Its usual name, empty if there is none.
+        Its common name; empty if none is known.
     count : int
         How many there are in the unit cell.
     charge : int or None
-        ``None`` if the valences do not tell.
+        Its charge, or ``None`` if the valences do not determine it.
     atoms : tuple of int
-        All its atoms in the crystal. Ligands are listed again in their
-        framework, unless they were removed.
+        Indices of all its atoms in the crystal. Ligands are listed again in
+        their framework, unless they were removed.
     note : str
-        What else there is to know.
+        Further remarks, if any.
     """
 
     kind: ContentKind
@@ -211,15 +211,14 @@ def take_stock(crystal: Crystal, *, certain: bool = True) -> Inventory:
         found = ", ".join(str(guest) for guest in guests[:6])
         more = f" and {len(guests) - 6} more" if len(guests) > 6 else ""
         text = (
-            f"{crystal.name} has no framework. No part of it repeats, it "
+            f"{crystal.name} has no framework. No part of it repeats; it "
             f"consists of molecules: {found}{more}."
         )
         if crystal.contacts:
             i, j, _, distance = min(crystal.contacts, key=lambda c: c[3])
             text += (
-                f" The shortest contact that was not taken as a bond is "
-                f"{crystal.labels[i]}-{crystal.labels[j]} with "
-                f"{distance:.2f} Å."
+                " The shortest contact that was not taken as a bond is "
+                f"{crystal.labels[i]}-{crystal.labels[j]} at {distance:.2f} Å."
             )
         text += _hint_at_disorder(crystal)
         if hint := _hint_at_hydrogen_bonds(crystal):
@@ -297,8 +296,8 @@ def _hint_at_disorder(crystal: Crystal) -> str:
     )
     more = "; and others" if len(order) > 4 else ""
     return (
-        " That may be due to disorder. These positions of the file were left "
-        f"out: {named}{more}."
+        " That may be due to disorder. These positions in the file were "
+        f"omitted: {named}{more}."
     )
 
 
@@ -316,8 +315,8 @@ def _hint_at_hydrogen_bonds(crystal: Crystal) -> str:
     donor, hydrogen, acceptor = (crystal.labels[i] for i in shortest[:3])
     return (
         f" The molecules are linked in {rank} direction{'s' * (rank > 1)} by "
-        f"hydrogen bonds, the shortest one is {donor}-{hydrogen}...{acceptor} "
-        f"with {shortest.length:.2f} Å."
+        f"hydrogen bonds; the shortest is {donor}-{hydrogen}...{acceptor} at "
+        f"{shortest.length:.2f} Å."
     )
 
 
@@ -613,8 +612,8 @@ def _contact_warnings(
     if more:
         contacts = [c for c in between_others if c[0] in more]
         warnings.append(
-            f"{len(more)} atoms beside the framework would be another framework "
-            "if atoms that are a little too far apart were bonded: "
+            f"{len(more)} atoms outside the framework would form another "
+            "framework if atoms that are a little too far apart were bonded: "
             f"{_list_contacts(crystal, contacts)}."
         )
     return warnings
@@ -659,8 +658,8 @@ def _balance(
         excess, missing = high + highest, "Hydrogen atoms or cations"
     return [
         f"The charges do not balance: with {_range(low, high, count)} for "
-        f"{names}, a charge of {excess:+d} is left in the unit cell. {missing} "
-        "that the crystal has are probably not in the file."
+        f"{names}, a net charge of {excess:+d} remains in the unit cell. "
+        f"{missing} present in the crystal are probably missing from the file."
     ]
 
 

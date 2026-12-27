@@ -77,14 +77,16 @@ class ExtensionNet(NamedNet):
     positions : numpy.ndarray of shape (n, 3)
         Fractional coordinates of the vertices.
     atoms : list of tuple of int
-        The donors at every point, and the atoms of every branch point.
+        Indices of the donor atoms at every point of extension, and of the atoms
+        of every branch point.
     is_point : list of bool
-        Whether a vertex is a point of extension or a branch point.
+        Whether a vertex is a point of extension (``True``) or a branch point
+        (``False``).
     rank : int
         Number of directions in which the framework repeats.
     copies : int
-        How many separate frameworks the lattice vectors of the crystal make of
-        this one.
+        Number of separate copies of this framework that the lattice
+        translations of the crystal generate.
     database : Database
         Known nets.
     """
@@ -101,9 +103,9 @@ class ExtensionNet(NamedNet):
     @cached_property
     @override
     def problem(self) -> str:
-        """str: Why there is no net, empty if there is one."""
+        """str: Why there is no net; empty if there is one."""
         if self.graph is None:
-            return "its points of extension make no net"
+            return "its points of extension do not form a net"
         return ""
 
     @property
@@ -123,7 +125,11 @@ class ExtensionNet(NamedNet):
     @cached_property
     @override
     def coordination(self) -> dict[tuple[str, int], int]:
-        """dict: Number of vertices per cell, by kind and by neighbors."""
+        """dict: Number of vertices per cell, by kind and coordination number.
+
+        The keys are ``(kind, coordination number)``, where the kind is
+        ``"point"`` or ``"branch"``.
+        """
         if self.graph is None:
             return {}
         degrees = Counter(np.asarray(self.graph.ends).ravel().tolist())

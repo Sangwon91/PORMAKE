@@ -247,7 +247,7 @@ def find_poses(
     if block.n_connection_points != len(places):
         raise PeriodicBuildError(
             f"{block.name} has {block.n_connection_points} connection points "
-            f"per period, and its place has {len(places)}"
+            f"per period, but its slot has {len(places)}"
         )
     if mirror is None:
         mirror = not len(block.stereocenters)

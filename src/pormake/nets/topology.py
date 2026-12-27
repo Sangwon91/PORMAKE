@@ -63,11 +63,11 @@ class Topology(NetSlots):
     an edge its two nodes in the direction the source gives, carried over
     to equivalent edges by the space group.
 
-    Layers and rods are three-dimensional too. Layers repeat along the
-    cell vectors ``a`` and ``b`` and rods along ``c``; the remaining cell
-    vectors only keep neighboring images apart. No path of edges leads from
-    a slot to its image along them, but single edges may cross the cell
-    boundary, because layers and rods often lie on it.
+    Layers and rods are three-dimensional too. Layers repeat along the cell
+    vectors ``a`` and ``b`` and rods along ``c``; the remaining cell vectors
+    only keep neighboring images apart. No path of edges leads from a slot to
+    its periodic image along those non-periodic vectors, though single edges may
+    cross the cell boundary because layers and rods often lie on it.
 
     Parameters
     ----------
@@ -174,7 +174,7 @@ class Topology(NetSlots):
 
     @property
     def periodicity(self) -> int:
-        """Return in how many directions the net repeats.
+        """Return the number of directions in which the net repeats.
 
         Returns
         -------
@@ -337,9 +337,9 @@ class Topology(NetSlots):
         """Write the net to a ``.cgd`` file, which ``Topology`` reads.
 
         All nodes and edges are listed, without symmetry. Reading the file
-        restores the types and classes from a PORMAKE_TYPES comment.
-        The slots of a supercell get other numbers, because
-        all nodes come before all edges.
+        restores the types and classes from a PORMAKE_TYPES comment. Slot
+        indices of a supercell change when written and read back, because all
+        nodes are listed before all edges.
 
         Parameters
         ----------
@@ -568,14 +568,14 @@ class Topology(NetSlots):
                 if i in self.node_indices:
                     cn = self.cn[i]
                     p(
-                        f"node type: {self.node_types[i]}, CN: {cn}, "
-                        f"adjecent slot: {adjacent_slot_indices}"
+                        f"node type: {self.node_types[i]}, CN: {cn}, adjacent "
+                        f"slot: {adjacent_slot_indices}"
                     )
                 if i in self.edge_indices:
                     t0, t1 = self.edge_types[i]
                     p(
                         f"edge type: ({t0}, {t1}) or {self.node_types[i]}, "
-                        f"adjecent slot: {adjacent_slot_indices}"
+                        f"adjacent slot: {adjacent_slot_indices}"
                     )
 
         p("=" * 79)

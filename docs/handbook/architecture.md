@@ -97,7 +97,7 @@ angle between them. That fixes the turn of the block up to reflection.
 Each of its remaining bonds must then point back along a rod bond. The
 positions of the points determine which bonds reach the same rod image.
 `rod_neighbors.py` chooses groups that cover every rod point once and
-every slot at least once. It solves for the centres and cell vectors,
+every slot at least once. It solves for the centers and cell vectors,
 then checks that the other joints close to whole periods.
 
 Two copies of the same finite block can differ slightly in a crystal.
@@ -110,7 +110,7 @@ reversing their axes alternate independently. All these choices use
 only the net and the blocks.
 
 For finite blocks with several bonds per point, `arranging.py` can retry a
-refused pairing by choosing bond counts for all neighbours together. It
+refused pairing by choosing bond counts for all neighbors together. It
 tries to match each repeated atom to distinct partners, respecting given
 orders. A linker can need its wider end at either node. With the counts
 fixed, the usual choice of orientations and check of atom pairs still apply.
@@ -141,7 +141,7 @@ right, so up to three choices of each are built, and the finished structures are
 If chiral blocks take part, the search is repeated without their mirror images. If strain or an
 overlap is left after the blocks settled, it is repeated with both hands. No structure is built
 twice.
-The stages up to here choose each block by its neighbours. Where several choices are equally
+The stages up to here choose each block by its neighbors. Where several choices are equally
 good, equivalent places can get different ones, and the structure loses the symmetry that the
 blocks would allow. `net_symmetry.py` finds the operations of the net and the groups of them,
 from large to small, and keeps them for the nets that were used last. `regular_nodes.py` puts
@@ -209,7 +209,7 @@ If atoms then overlap more than before and are closer, everything stays as it wa
 The blocks in `info["before_settling"]` get the same hydrogen atoms.
 
 Stage 6 is last so that a defect changes nothing else. If the caps of a missing linker took
-part in stage 2, its neighbours could turn. Caps lie as the linker did, unless another
+part in stage 2, its neighbors could turn. Caps lie as the linker did, unless another
 twist lowers the strain. Metal atoms can have another cap than the rest, and which end faces one
 is certain only now. So stage 6 chooses the caps, with `suit_caps`, and `PeriodicBuilder` does the
 same when all is in place. Protected by `src/pormake/assembly/tests/test_metal_caps.py` and
@@ -311,7 +311,7 @@ catches every error (`BLE`). Each exception says why in its `noqa`.
 Nothing else lies in `src/pormake/` but `__init__.py`, which offers the public names, and
 `__main__.py`, which starts the command. If several folders need a module, it goes to the nearest
 folder that all of them may use: `assembly/contacts.py` finds atoms that overlap,
-`blocks/metals.py` says what a metal is, and `nets/neighbor_list.py` lists neighbours and bonds. It
+`blocks/metals.py` says what a metal is, and `nets/neighbor_list.py` lists neighbors and bonds. It
 goes to `platform/` only if it knows nothing of what PORMAKE is about. See
 [ADR 0014](../adr/0014-nothing-loose-at-the-top.md).
 
@@ -327,17 +327,17 @@ needs a place here:
 | Folder | Group | Modules | Responsibility |
 | --- | --- | --- | --- |
 | `platform/` | | `log.py`; `version.py`; `bounded.py`, `time_limit.py`; `cif.py`; `ase_values.py`; `local_structure.py` | Messages; the version of the package; tasks with limits on time and memory; CIF files; cells and symbols of ASE with a type; the directions around a point, as slots and blocks have them |
-| `nets/` | 1. Description | `net.py`, `periodic_graph.py`, `space_groups.py`, `neighbor_list.py` | What a net is; graphs that repeat; symmetry operations by symbol; neighbours of slots, and bonds of atoms |
+| `nets/` | 1. Description | `net.py`, `periodic_graph.py`, `space_groups.py`, `neighbor_list.py` | What a net is; graphs that repeat; symmetry operations by symbol; neighbors of slots, and bonds of atoms |
 | | 2. Readers | `cgd.py`, `rcsr_format.py`, `rcsr.py` | Text to `NetDescription`, without symmetry and slots; download and cache |
 | | 3. Slots | `expanded_net.py`, `unit_cell.py`, `missing_edges.py`, `connectivity.py`; `net_slots.py`, `topology.py`; `operations.py`, `group_names.py`, `subgroups.py`, `repeats.py` | Description to a full cell with checked edges, also where the source leaves edges out; slots and types; groups of symmetry operations; their names; lower symmetry; the smallest cell and equal layers |
 | `blocks/` | | `metals.py`, `metal_bonds.py`, `block_file.py`, `block_symmetry.py`, `building_block.py`, `periodic_block.py`, `periodic_index.py`, `single_atoms.py` | What a metal is, and how long its bonds are; files; point groups; molecules, and which caps a block consists of; rods and sheets; finding and loading the bundled ones; nodes of one atom |
 | `database/` | | `__init__.py`; `equilibrium.py`, `graph_walk.py`, `edge_matching.py`, `graph_isomorphism.py`, `graph_placement.py`, `net_identity.py`; `net_search.py` | Names to objects; which known net a graph is, with proof, and a `Topology` for any graph; which nets suit blocks with given numbers of connection points. No chemistry |
-| `assembly/` | 1. One block, one choice | `contacts.py`, `choice.py`, `edge_ends.py`, `chirality.py`, `twist.py`, `several_bonds.py`, `laying_linkers.py`, `fits.py`, `locator.py`, `cap_places.py`, `capping.py`, `draws.py` | Which atoms overlap; which costs count as equal, and the best choice for all nodes of a net; which end of a linker goes where; stereocentres; the angle between neighbours; linkers turned by it; good ways to place a node; where a cap has room; what to leave out |
+| `assembly/` | 1. One block, one choice | `contacts.py`, `choice.py`, `edge_ends.py`, `chirality.py`, `twist.py`, `several_bonds.py`, `laying_linkers.py`, `fits.py`, `locator.py`, `cap_places.py`, `capping.py`, `draws.py` | Which atoms overlap; which costs count as equal, and the best choice for all nodes of a net; which end of a linker goes where; stereocenters; the angle between neighbors; linkers turned by it; good ways to place a node; where a cap has room; what to leave out |
 | | 2. The net | `layers.py`, `scaler.py` | Cell and nodes for the sizes of the blocks |
 | | 3. Joints and symmetry | `block_periods.py`, `moving_vectors.py`, `atom_pairs.py`, `relaxation.py`, `rigid_blocks.py`, `resting_blocks.py`; `group_elements.py`, `block_images.py`, `joint_net.py`, `joint_symmetry.py`, `net_symmetry.py`, `atom_symmetry.py` | The strain between blocks, its derivative and its minimum, also for blocks that are at rest where they are; products of operations, what they do to blocks, and which of them the joints or the net allow, or placed atoms have |
 | | 4. All together | `regular_nodes.py`, `orientation.py`; `linker_states.py`, `linker_images.py`, `equivalence.py`; `methyl.py`, `methyl_choice.py`, `methyl_symmetry.py` | Which of the good ways, for nodes, linkers and methyl groups |
 | | 5. Settling | `strands.py`, `candidates.py`, `leaning_linkers.py`, `settling.py` | Move all blocks with the cell: which nets stay linked, which arrangement is better, and to which sides bent linkers lean |
-| | 6. Input | `typed_blocks.py`, `build_input.py`, `task.py`, `open_ends.py`, `located_nodes.py` | A block for every slot; what cannot be right; what stays the same during a build; ends without a neighbour; what the `Locator` alone would choose |
+| | 6. Input | `typed_blocks.py`, `build_input.py`, `task.py`, `open_ends.py`, `located_nodes.py` | A block for every slot; what cannot be right; what stays the same during a build; ends without a neighbor; what the `Locator` alone would choose |
 | | 7. Whole structures | `draft.py`, `assembling.py`, `alike.py`, `arranging.py`, `mirroring.py`, `settled_draft.py`, `cells.py`, `exchange.py` | A structure and its strain; put it together; make equivalent linkers and methyl groups alike in it; compare several; with or without mirror images; let it settle; on one or more cells of the net; caps and vacancies |
 | | 8. The result | `owners.py`, `framework.py`, `donors.py`, `doubts.py`, `report.py`, `builder.py` | The slot of every atom; the structure for the user; carbon atoms that do not bind metal atoms; warnings about a finished structure, and which atoms overlap; `info`; run the stages |
 | | 9. Finished frameworks | `whole_framework.py`, `defects.py`, `framework_draws.py` | Which bonds end where a block is missing; take blocks out and put caps there; choose blocks at random by name |
@@ -395,7 +395,7 @@ of a `Topology`.
 | Invariant | Why | Protected by |
 | --- | --- | --- |
 | **Slot numbers are public.** Nodes come first, by node type, then edges by class, each in the order in which the space group generates them. | Scripts write `bbs[33] = block`. A new order puts the block elsewhere and reports nothing. | `src/pormake/nets/tests/test_topology.py::test_slots_are_those_of_earlier_releases`, `src/pormake/nets/tests/test_topology_samples.py::test_slots_of_all_bundled_nets` |
-| **Neighbours have a fixed order.** A node lists its edges by ascending slot number, an edge its two nodes in the order of the source. Every copy in a supercell keeps the order of the original slot. | `permutations` refer to positions in this list. | `src/pormake/nets/tests/test_topology.py::test_neighbors_are_listed_in_a_defined_order`, `src/pormake/nets/tests/test_topology.py::test_a_supercell_is_the_same_net` |
+| **Neighbors have a fixed order.** A node lists its edges by ascending slot number, an edge its two nodes in the order of the source. Every copy in a supercell keeps the order of the original slot. | `permutations` refer to positions in this list. | `src/pormake/nets/tests/test_topology.py::test_neighbors_are_listed_in_a_defined_order`, `src/pormake/nets/tests/test_topology.py::test_a_supercell_is_the_same_net` |
 | **What scripts use stays until the next major version.** The names that `pormake` exports, the members of the objects behind them, their arguments with order and defaults, the keys of `info`, the options of the command and the names of the blocks. | A script that ran with 1.0 has to run with every 1.x. | `tests/test_interface.py`, which compares the package with a record |
 | **A name means the net that RCSR publishes under it.** | Results are reported under this name in publications. | `src/pormake/nets/tests/test_topology_samples.py::test_all_bundled_nets_are_those_of_rcsr` |
 | **The same input gives the same result.** Nothing is random; ties are broken by order, and linkers are drawn with a seed. Errors of the size by which computers differ change no choice. With NumPy 1.26, whose rounding is not the same every time, positions may differ by about 1e-7 ångström. | Results in publications must be repeatable. | `src/pormake/assembly/tests/test_build_orientation.py::TestInterface::test_builds_are_reproducible`, `src/pormake/rods_sheets/tests/test_build_periodic.py::test_two_builds_are_identical`, `src/pormake/assembly/tests/test_build_alike.py::test_rounding_does_not_decide_between_equal_arrangements`, `src/pormake/assembly/tests/test_build_noise.py`, `src/pormake/decomposer/tests/test_whole_crystal.py::test_rounding_errors_decide_nothing` |
@@ -414,12 +414,12 @@ of a `Topology`.
 | **Without new blocks, a rebuilt crystal is the crystal.** `build` has all of its nets and layers, atom for atom. New blocks move the others only by pushing or pulling them. | The packing, the turn of every ring and the distance of layers follow from no part. Whoever exchanges a linker wants the rest as it was measured. | `src/pormake/decomposer/tests/test_whole_crystal.py`, `src/pormake/assembly/tests/test_resting_blocks.py`, `src/pormake/rods_sheets/tests/test_changed_net.py` |
 | **Chance draws linkers, not types.** Each linker has one lot, which depends only on the seed and its slot, and counts for one type only: its class, if that is drawn from, else its type of edges. A share is rounded for all types that have it together. | The number that is reported is the number that is missing, whatever the symmetry and the order of the choices, and the draws of two types are independent. | `src/pormake/web/tests/test_web_defects.py::test_no_linker_is_drawn_twice`, `src/pormake/web/tests/test_web_defects.py::test_classes_are_drawn_independently`, `src/pormake/web/tests/test_web_defects.py::test_shares_stay_when_the_symmetry_is_lowered` |
 | **Every draw of nodes can be taken out.** A rod or sheet has one lot for all of its periods, and nodes that `remove_nodes` would refuse are passed over. | A draw by chance must not end in an error. | `src/pormake/rods_sheets/tests/test_periodic_defects.py::test_rods_that_can_be_missing_together_are_drawn`, `src/pormake/assembly/tests/test_draws.py::test_the_last_node_is_never_drawn` |
-| **One joint joins two copies of units.** With finite blocks a point holds every bond to one neighbour. | The number of neighbours gives the slot. Counting bonds would turn a chelating linker into a node. | `src/pormake/decomposer/tests/test_blocks_by_type.py::test_one_point_per_neighbor`, `src/pormake/assembly/tests/test_several_bonds.py`, `src/pormake/blocks/tests/test_joint_bonds.py`, `src/pormake/assembly/tests/test_crystal_joints.py` |
-| **Each connection point on a rod is used once**, even if several point towards one neighbour. | A turn of the next rod may need a second cell. | `src/pormake/rods_sheets/tests/test_rod_neighbors.py` |
+| **One joint joins two copies of units.** With finite blocks a point holds every bond to one neighbor. | The number of neighbors gives the slot. Counting bonds would turn a chelating linker into a node. | `src/pormake/decomposer/tests/test_blocks_by_type.py::test_one_point_per_neighbor`, `src/pormake/assembly/tests/test_several_bonds.py`, `src/pormake/blocks/tests/test_joint_bonds.py`, `src/pormake/assembly/tests/test_crystal_joints.py` |
+| **Each connection point on a rod is used once**, even if several point towards one neighbor. | A turn of the next rod may need a second cell. | `src/pormake/rods_sheets/tests/test_rod_neighbors.py` |
 | **A saved type keeps its slots.** The order of nodes and edges within each list stays fixed. | Exchanging a linker must affect the same edges after reading the file. | `src/pormake/nets/tests/test_topology.py::test_write_cgd`, `src/pormake/decomposer/tests/test_blocks_by_type.py::test_a_linker_and_a_direct_bond_on_one_pair` |
 | **An open end has no bond.** `BuildingBlock.anchors` holds -1 there, which must be tested for before it is used as an index. | -1 would mean the last atom, and a wrong bond would follow without an error. | `src/pormake/assembly/tests/test_build_open_ends.py`, `src/pormake/blocks/tests/test_building_block.py` |
 | **A bond carries the lattice image it leads to**, from the slot to the CIF file. Folding atoms into the cell moves them by whole lattice vectors only. | The nearest copy of an atom is the wrong one when a bond is stretched, and a shifted atom changes bond lengths. | `src/pormake/assembly/tests/test_build_orientation.py::TestJoints::test_bonds_lead_to_the_copies_that_the_net_joins`, `src/pormake/assembly/tests/test_framework.py::test_wrap_changes_no_distance` |
-| **Input that cannot be right is an error; a poor fit is a warning.** A block needs one connection point per neighbour of its slot. Blocks that fit badly are built, and the log and `info` say how badly. | Users screen many combinations and sort them by the numbers in `info`. | `src/pormake/assembly/tests/test_builder.py::test_node_block_must_have_one_connection_point_per_neighbor`, `src/pormake/assembly/tests/test_build_orientation.py::TestJoints::test_long_joints_are_reported` |
+| **Input that cannot be right is an error; a poor fit is a warning.** A block needs one connection point per neighbor of its slot. Blocks that fit badly are built, and the log and `info` say how badly. | Users screen many combinations and sort them by the numbers in `info`. | `src/pormake/assembly/tests/test_builder.py::test_node_block_must_have_one_connection_point_per_neighbor`, `src/pormake/assembly/tests/test_build_orientation.py::TestJoints::test_long_joints_are_reported` |
 | **A decomposition accounts for every atom.** Each atom of the unit cell is in exactly one entry of `Decomposition.contents`, and what was left out of the file is in `set_aside` with the reason. | An atom that disappears silently makes a wrong answer look right. | `src/pormake/decomposer/tests/test_contents.py::test_every_atom_belongs_to_one_entry` |
 | **A decomposition does not depend on how the crystal is written down**: cell, origin, order of the atoms. | They are choices of the author of the file, not properties of the crystal. | `src/pormake/decomposer/tests/test_roundtrip.py::test_random_frameworks_come_back` |
 | **Symmetry decides only between arrangements that agree equally well with the file.** The number of atoms of each element is the same as without it. | More symmetry must not cost agreement with the measurement. | `src/pormake/decomposer/tests/test_common_symmetry.py` |

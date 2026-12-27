@@ -69,13 +69,13 @@ def add_to(commands: Commands) -> None:
         "--max-memory",
         metavar="GB",
         type=amount,
-        help="memory that building one may take (default: 2)",
+        help="memory that one build may use (default: 2)",
     )
     limits.add_argument(
         "--max-seconds",
         metavar="S",
         type=amount,
-        help="time that building one may take (default: 300)",
+        help="time that one build may take (default: 300)",
     )
     web.set_defaults(run=run)
 

@@ -47,20 +47,21 @@ _SAME_TURN = 1e-6
 
 @dataclass(frozen=True, slots=True)
 class PointGroup:
-    """The operations of a block, and its atoms where they hold exactly.
+    """The symmetry operations of a block, and its exactly symmetric positions.
 
     Attributes
     ----------
     symbol : str
-        Name of the group after Schoenflies, such as ``"D4h"``.
+        Schoenflies symbol of the point group, such as ``"D4h"``.
     turns : numpy.ndarray of shape (g, 3, 3)
         The operations, applied as ``vectors @ turn``.
     images : numpy.ndarray of int, shape (g, n)
         The atom onto which each operation maps each atom.
     positions : numpy.ndarray of shape (n, 3)
-        The averaged atoms. Their center is where it was.
+        The atomic positions, averaged over the operations. Their centroid is
+        unchanged.
     shifts : numpy.ndarray of shape (n,)
-        How far (angstrom) this is from where the atoms were.
+        Distance (angstrom) of each atom from its original position.
     """
 
     symbol: str

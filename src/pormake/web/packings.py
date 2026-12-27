@@ -70,15 +70,15 @@ class Packing:
             )
         if self.spacing is not None and not self.stacking:
             raise SelectionError(
-                "To change the distance between layers, say how they are "
-                "stacked, too, such as eclipsed."
+                "To change the distance between layers, also choose how they "
+                "are stacked, such as eclipsed."
             )
         if self.inverted and self.nets == 1:
             raise SelectionError("Inverted nets need at least 2 nets.")
         if self.stacking and self.nets > 1:
             raise SelectionError(
-                "Layers are stacked, and nets are put into each other. No "
-                "structure can have both."
+                "Stacking of layers and interpenetration of nets cannot be "
+                "combined in one structure."
             )
 
     def __bool__(self) -> bool:
@@ -170,8 +170,8 @@ def parse_stacking(text: str) -> Stacking | Literal[""]:
     if text in STACKINGS:
         return text
     raise SelectionError(
-        f"{text!r} is no way to stack layers. It must be one "
-        f"of {', '.join(STACKINGS)}."
+        f"{text!r} is not a known way to stack layers. It must be one of "
+        f"{', '.join(STACKINGS)}."
     )
 
 
@@ -242,5 +242,7 @@ def _as_sentences(error: ValueError) -> str:
     text = str(error)
     text = f"{text[0].upper()}{text[1:].removesuffix('.')}."
     if "shift=" in text:
-        text += " (shift is there in Python only, see pormake.interpenetrate.)"
+        text += (
+            " (shift is available in Python only; see pormake.interpenetrate.)"
+        )
     return text

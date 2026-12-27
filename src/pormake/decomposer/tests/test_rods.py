@@ -273,9 +273,9 @@ def test_the_search_for_an_arrangement_can_be_given_up(framework):
     assert late.is_complete
     assert late.is_cut
     assert not late.is_reproduced
-    assert "the time of 0 s was over" in late.worst("own net").reason
+    assert "the time limit of 0 s was reached" in late.worst("own net").reason
     assert not late.worst("ideal net").is_cut
-    assert "did not build the crystal" in late.conclusion
+    assert "did not rebuild the crystal" in late.conclusion
     # What was given up is tried again if there is more time.
     proof = parts.verify()
     assert not proof.is_cut
@@ -287,5 +287,5 @@ def test_the_builder_says_that_it_gave_up(build):
     parts = pm.decompose(build("mil53").atoms)
     (framework,) = parts.frameworks
     net = shrink(framework.network)
-    with pytest.raises(DecompositionError, match="given up after 0 s"):
+    with pytest.raises(DecompositionError, match="did not finish within 0 s"):
         build_rods(framework.crystal, net, framework.units, seconds=0.0)

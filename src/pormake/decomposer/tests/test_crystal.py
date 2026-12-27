@@ -125,7 +125,7 @@ def test_atoms_that_collide_are_not_bonded():
 
     assert [u.known_as for u in parts.units] == ["N138", "E15"]
     (warning,) = parts.crystal.warnings
-    assert "not taken as bonded" in warning
+    assert "not treated as bonded" in warning
 
 
 # --- Atoms that cannot be there together --------------------------------------

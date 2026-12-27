@@ -33,7 +33,7 @@ _ON_A_LINE = 0.1
 
 @dataclass(frozen=True)
 class Movement:
-    """How far the copies of a unit are from their places in the crystal.
+    """How far the copies of a unit are from their positions in the crystal.
 
     Attributes
     ----------
@@ -42,11 +42,11 @@ class Movement:
     shift : float
         Largest displacement of the center of a copy (angstrom).
     turn : float
-        Largest angle by which a copy is turned (degrees).
+        Largest angle by which a copy is rotated (degrees).
     change : float
-        Largest displacement of an atom that remains after moving and turning
-        the copy as a whole (angstrom). Blocks are rigid, so a large value
-        means that a copy turned so far that its atoms came to the places of
+        Largest displacement of an atom that remains after moving and rotating
+        the copy as a whole (angstrom). Blocks are rigid, so a large value means
+        that a copy is rotated so far that its atoms are at the positions of
         others.
     """
 
@@ -56,12 +56,14 @@ class Movement:
     change: float
 
     def explain(self) -> str:
-        """Return a sentence, or nothing if the unit stayed in its place."""
+        """Return a sentence, or an empty string if the unit stayed in place."""
         found = []
         if self.shift > SMALL_SHIFT:
             found.append(f"moved by up to {self.shift:.1f} Å")
         if self.change > _RIGID:
-            found.append("turned so far that its atoms are in other places")
+            found.append(
+                "turned so far that its atoms are in different positions"
+            )
         elif self.turn > SMALL_TURN:
             found.append(f"turned by up to {self.turn:.0f}°")
         return f"{self.unit} is {' and '.join(found)}." if found else ""

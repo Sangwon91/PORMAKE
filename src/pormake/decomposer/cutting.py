@@ -144,9 +144,9 @@ class _Cutting(Framework):
                 if self.metals:
                     return self._cut_at_metals(resolve_rods=True)
                 raise DecompositionError(
-                    f"the convention {convention!r} refers to metal atoms, and "
-                    "none hold the framework "
-                    f"{self.formula(self.piece.cells)}; use another one"
+                    f"the convention {convention!r} refers to metal atoms, "
+                    f"and the framework {self.formula(self.piece.cells)} is "
+                    "not held together by any; use another convention"
                 )
             case "blocks" | "single-node" | "all-node":
                 if self.metals:
@@ -625,7 +625,7 @@ class _Cutting(Framework):
                 self.warn(
                     f"{self.formula(fragment.piece.cells)} belongs to several "
                     "clusters and has no covalent bond that could be cut. It "
-                    "was counted to the one that it holds with more bonds; it "
+                    "was assigned to the one to which it has more bonds; it "
                     "could also be a unit of its own, as under the convention "
                     "'ligand'."
                 )

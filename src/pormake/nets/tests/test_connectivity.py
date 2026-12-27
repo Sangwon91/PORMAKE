@@ -403,10 +403,13 @@ def test_equivalent_edges_in_the_source_count_once():
             },
             "nodes V1 and V2 are equivalent in Pm-3m; list only one",
         ),
-        ({"cell": (1.0, 1.0, 1.2, 90.0, 90.0, 90.0)}, "is no cell of Pm-3m"),
-        ({"cell": (0.0, 0.0, 0.0, 90.0, 90.0, 90.0)}, "is no cell"),
-        ({"cell": (1.0, 1.0, 1.0, 90.0, 0.0, 90.0)}, "is no cell"),
-        ({"cell": (1.0, 1.0, float("nan"), 90, 90, 90)}, "is no cell"),
+        (
+            {"cell": (1.0, 1.0, 1.2, 90.0, 90.0, 90.0)},
+            "is not a valid cell for Pm-3m",
+        ),
+        ({"cell": (0.0, 0.0, 0.0, 90.0, 90.0, 90.0)}, "is not a valid cell"),
+        ({"cell": (1.0, 1.0, 1.0, 90.0, 0.0, 90.0)}, "is not a valid cell"),
+        ({"cell": (1.0, 1.0, float("nan"), 90, 90, 90)}, "is not a valid cell"),
         ({"cell": None, "edges": ()}, "without a cell"),
         ({"edges": (NetEdge((0.1, 0.2, 0.3)),)}, "no two nodes lie opposite"),
         ({"periodicity": 2}, "repeats along more than 2 axes"),
@@ -434,7 +437,9 @@ def test_impossible_angles_are_refused_unless_the_group_fixes_them(angles):
     np.testing.assert_allclose(
         expand(pcu(cell=cell)).cell, np.eye(3), atol=1e-9
     )
-    with pytest.raises(NetConnectivityError, match="is no cell of P1"):
+    with pytest.raises(
+        NetConnectivityError, match="is not a valid cell for P1"
+    ):
         expand(pcu(cell=cell, space_group="P1"))
 
 

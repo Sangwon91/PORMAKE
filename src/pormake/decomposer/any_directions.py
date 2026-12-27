@@ -112,8 +112,8 @@ def net_of_blocks(
     """
     if network.rank != 3:
         raise DecompositionError(
-            f"its rods or sheets are joined to a structure that repeats in "
-            f"{network.rank} directions only"
+            "its rods or sheets are joined into a structure that repeats in "
+            f"only {network.rank} directions"
         )
     chosen = replacements or {}
     part = network.part

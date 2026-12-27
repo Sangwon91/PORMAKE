@@ -83,21 +83,22 @@ def decompose(
         Data block of the CIF file, by default the first one with atoms.
     bonds : {"auto", "file", "distances"}, optional
         Whether bonds are taken from the file. By default they are if it lists
-        them with their types, as files written by PORMAKE do. Those that the
-        distances show in addition are bonds, too, see :func:`read_crystal`.
+        them with their types, as files written by PORMAKE do. Additional bonds
+        inferred from interatomic distances are included as well; see
+        :func:`read_crystal`.
     solvent : {"keep", "remove"}, optional
-        What happens to neutral molecules that end on a metal atom. They are
-        part of the cluster unless they are removed.
+        How to handle terminal neutral molecules coordinated to a metal atom.
+        They are part of the cluster unless they are removed.
     hydrogen : {"report", "add"}, optional
-        Whether to add the hydrogen atoms that the shape of a carbon atom
-        defines. Others are never added.
+        Whether to add missing hydrogen atoms whose positions follow from the
+        geometry of a carbon atom. No others are added.
     hydrogen_bonds : bool, optional
-        Whether hydrogen bonds between N and O connect molecules that make up
-        no framework otherwise. Pairs of carboxylic acids, for example, become
-        linkers.
+        Whether hydrogen bonds between N and O are used to connect molecules
+        that would not otherwise form a framework. Pairs of carboxylic acids,
+        for example, become linkers.
     ambiguous : {"raise", "accept"}, optional
-        What happens if the file leaves open how the atoms of a framework are
-        arranged. ``"accept"`` takes the most likely arrangement and warns.
+        What to do if the file does not determine how the atoms of a framework
+        are arranged. ``"accept"`` takes the most likely arrangement and warns.
     database : Database, optional
         Known nets, by default the bundled ones and those of RCSR.
     name : str, optional
@@ -111,8 +112,8 @@ def decompose(
     Raises
     ------
     DecompositionError
-        If there is no answer, with the reason. If there is one with other options,
-        they are in its attribute ``options``.
+        If the crystal cannot be decomposed, with the reason. If it can be with
+        other options, the attribute ``options`` of the error names them.
 
     Examples
     --------
@@ -299,10 +300,10 @@ def _signs_of_defects(units: Sequence[Unit]) -> list[str]:
         whole = max(group, key=lambda unit: unit.n_connection_points)
         most = whole.n_connection_points
         found += [
-            f"{unit.name} has the atoms of {whole.name} except for hydrogen, but "
-            f"{unit.n_connection_points} connection points instead of {most}. If "
-            "linkers are missing there, the net is that of the crystal with its "
-            "gaps, not of the framework without defects."
+            f"{unit.name} has the atoms of {whole.name} except for hydrogen, "
+            f"but {unit.n_connection_points} connection points instead of "
+            f"{most}. If linkers are missing there, the net is that of the "
+            "crystal with its defects, not that of the framework without them."
             for unit in group
             if unit.n_connection_points < most
         ]
@@ -339,8 +340,8 @@ def _contacts_between_units(
         for (a, b), distance in sorted(found.items(), key=lambda x: x[1])[:4]
     )
     return [
-        "Some units are a little too far apart for a bond. The net is another "
-        f"one if these are bonds: {listed}."
+        "Some units are a little too far apart for a bond. The net is "
+        f"different if these are counted as bonds: {listed}."
     ]
 
 
@@ -348,15 +349,16 @@ def _contacts_between_units(
 class Decomposition:
     """The parts of a crystal, which :func:`pormake.decompose` returns.
 
-    :meth:`build` puts them together again, :meth:`replace` does it with another
-    block, and :meth:`verify` proves that they are those of the crystal.
+    :meth:`build` reassembles them, :meth:`replace` does the same with other
+    blocks, and :meth:`verify` checks whether the rebuilt structure reproduces
+    the crystal.
 
     Attributes
     ----------
     crystal : Crystal
-        Atoms and bonds as they were understood.
+        Atoms and bonds as read from the file.
     convention : str
-        Where linkers and nodes were separated.
+        Name of the convention used to separate nodes and linkers.
     units : list of Unit
         All distinct building units, nodes first.
     frameworks : list of FrameworkNet
@@ -365,13 +367,13 @@ class Decomposition:
     contents : list of Content
         Everything in the crystal and in the file.
     warnings : list of str
-        What is uncertain, in sentences.
+        Human-readable warnings about uncertainties in the decomposition.
     proof : Proof or None
-        Result of :meth:`verify`, ``None`` until it was called.
+        Result of :meth:`verify`, or ``None`` until :meth:`verify` is called.
     doubts : list of str
-        Those of the warnings that concern the atoms themselves: how the
-        chosen arrangement of a disordered framework disagrees with the file.
-        Without ``ambiguous="accept"`` there are none.
+        Subset of ``warnings`` concerning the atomic positions themselves: how
+        the chosen arrangement of a disordered framework disagrees with the
+        file. Without ``ambiguous="accept"`` there are none.
     """
 
     crystal: Crystal
@@ -414,23 +416,25 @@ class Decomposition:
         return self.crystal.set_aside
 
     def find(self, name: str) -> list[Unit]:
-        """Return the units with a name.
+        """Return the units matching a name.
 
         Parameters
         ----------
         name : str
-            ``"node1"``, or the name of the bundled block it equals.
+            Unit name (such as ``"node1"``) or the name of an equivalent bundled
+            building block.
 
         Returns
         -------
         list of Unit
-            Several if a unit occurs in several shapes, or if several units
-            equal this block.
+            Matching units. Multiple units are returned if a unit occurs in
+            different conformations or if several units match the same bundled
+            block.
 
         Raises
         ------
         KeyError
-            If there is none.
+            If no matching unit is found.
         """
         found = [
             unit
@@ -443,7 +447,7 @@ class Decomposition:
             unit.name + (f" = {unit.known_as}" if unit.known_as else "")
             for unit in self.units
         )
-        raise KeyError(f"{name!r} is no unit of {self.name}: {names}")
+        raise KeyError(f"{name!r} is not a unit of {self.name}: {names}")
 
     def verify(self, seconds: float = 60.0) -> Proof:
         """Build the crystal again and compare every atom.
@@ -451,16 +455,16 @@ class Decomposition:
         Parameters
         ----------
         seconds : float, optional
-            About the longest time. Whether the blocks and the net are those of
-            the crystal is checked in any case. A search that is not finished by
-            then is given up, and the result says so.
+            Approximate time limit in seconds. Whether the blocks and net match
+            the crystal is always checked; any rebuild search still running at
+            the limit is stopped, and the result notes this.
 
         Returns
         -------
         Proof
-            For every framework, whether the blocks and the net are those of the
-            crystal, and how close PORMAKE comes to it on its own net and on the
-            ideal one.
+            For each framework, whether the blocks and net match the crystal,
+            and how closely the rebuilt structure matches the crystal using both
+            the extracted net and the ideal net.
         """
         if self.proof is None or (
             self.proof.is_cut and self.proof.seconds < seconds
@@ -474,10 +478,11 @@ class Decomposition:
         Returns
         -------
         dict
-            By convention the :class:`FrameworkNet` of the first framework, or
-            a sentence why there is none. ``"points-of-extension"`` has an
-            :class:`ExtensionNet`, by which frameworks with rods are usually
-            named. There are no blocks for it.
+            Maps each convention name to the :class:`FrameworkNet` of the first
+            framework, or to a string explaining why none could be determined.
+            ``"points-of-extension"`` maps to an :class:`ExtensionNet`, which is
+            commonly used to name rod-based frameworks; no building blocks are
+            generated for it.
         """
         found: dict[str, FrameworkNet | ExtensionNet | str] = {}
         for convention in CONVENTIONS:
@@ -505,19 +510,20 @@ class Decomposition:
         return found
 
     def replace(self, blocks: Mapping[str, Block]) -> Design:
-        """Exchange building units for others.
+        """Replace building units with other building blocks.
 
         Parameters
         ----------
         blocks : dict
-            New blocks by the name of the unit (``"linker1"``) or of the
-            bundled block it equals (``"E14"``). They need as many connection
-            points as the unit has.
+            Maps a unit name (such as ``"linker1"``) or an equivalent bundled
+            block name (such as ``"E14"``) to its replacement block. Each
+            replacement must have the same number of connection points as the
+            unit it replaces.
 
         Returns
         -------
         Design
-            The new material. Its method ``build`` makes the structure.
+            The modified material. Its method ``build`` makes the structure.
         """
         return Design(self, {}).replace(blocks)
 
@@ -529,7 +535,7 @@ class Decomposition:
         n_built: int = 20,
         **options: Unpack[BuildOptions],
     ) -> list[BlockFit]:
-        """Find the blocks that suit the place of a unit, the best first.
+        """Rank the blocks that could replace a unit, the best first.
 
         Parameters
         ----------
@@ -582,7 +588,7 @@ class Decomposition:
             if framework.has_rods:
                 lines.append(
                     "    Frameworks with rods are often named by their points "
-                    "of extension, see nets()."
+                    "of extension; see nets()."
                 )
         if self.n_frameworks > 1:
             lines.append(
@@ -599,7 +605,7 @@ class Decomposition:
                 lines += ["", title, *(f"  {text}" for text in texts)]
         lines += ["", "Proof"]
         if self.proof is None:
-            lines.append("  This result was not verified, call verify().")
+            lines.append("  This result was not verified; call verify().")
         else:
             lines += [f"  {line}" for line in str(self.proof).splitlines()]
         return "\n".join(lines)
@@ -687,7 +693,8 @@ class Decomposition:
         Parameters
         ----------
         folder : str or pathlib.Path
-            Is made if necessary. Files of the same names are overwritten.
+            Output directory, created if it does not exist. Existing files with
+            the same names are overwritten.
 
         Returns
         -------

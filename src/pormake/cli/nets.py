@@ -16,11 +16,11 @@ def add_to(commands: Commands) -> None:
     """Describe ``pormake nets`` and its options to the parser of the commands."""
     nets = commands.add_parser(
         "nets",
-        help="find the nets that building blocks can go on",
+        help="find the nets that suit building blocks",
         description="Rank the nets by how well they suit the shapes of your "
-        "building blocks. This tries many nets and takes some minutes. With "
-        "numbers instead of names, list all nets whose nodes have so many "
-        "neighbors, those with the fewest types of nodes and edges first.",
+        "building blocks. This tries many nets and takes a few minutes. With "
+        "numbers instead of names, list all nets whose nodes have these numbers "
+        "of neighbors, those with the fewest types of nodes and edges first.",
     )
     nets.add_argument(
         "blocks",
@@ -40,8 +40,8 @@ def add_to(commands: Commands) -> None:
         "--periodicity",
         type=int,
         choices=(1, 2, 3),
-        help="only layers (2), rods (1), or nets that repeat in all "
-        "directions (3)",
+        help="only nets that repeat in 1 direction (rods), 2 directions "
+        "(layers), or 3 directions",
     )
     nets.add_argument(
         "--show",
@@ -113,7 +113,8 @@ def _rank(database: "Database", args: argparse.Namespace) -> None:
     joined = f" joined by {args.linker}" if linker else ""
     names = " and ".join(dict.fromkeys(args.blocks))
     print(
-        f"Trying nets for {names}{joined}, which takes some minutes", flush=True
+        f"Trying nets for {names}{joined}, which takes several minutes",
+        flush=True,
     )
     try:
         fits = rank_nets(
@@ -152,8 +153,9 @@ def _rank(database: "Database", args: argparse.Namespace) -> None:
             for i, j in best.topology.unique_edge_types
         ]
     print(
-        "\nstrain: what is wrong with an average bond between two blocks, best 0"
-        "\nclosest atoms: their distance, of the sum of their van der Waals radii"
+        "\nstrain: average distortion of the bonds between blocks, 0 is ideal"
+        "\nclosest atoms: their distance, in % of the sum of their van der Waals "
+        "radii"
         "\nto build the first one:"
         f"\n  pormake build {best.name} {' '.join(options)} -o {best.name}.cif"
     )

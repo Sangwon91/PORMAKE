@@ -157,8 +157,8 @@ class PeriodicBuilder:
         edge_bbs : dict, optional
             Maps edge type (tuple of two node types) or edge class (a negative
             number in ``topology.node_types``) to its linker, or to the rod or
-            sheet that goes on there. The blocks at both ends of other edges are
-            bonded directly.
+            sheet lying along those edges. The blocks at both ends of other
+            edges are bonded directly.
         **kwargs
             Forwarded to :meth:`build`.
 
@@ -189,43 +189,44 @@ class PeriodicBuilder:
             (``periodicity`` 1, see :func:`stack`) for sheets, or a net that
             repeats in three directions, in which rods lie on strands of nodes
             and edges, like ``etb`` for MOF-74. Only its connectivity and the
-            approximate directions of its edges are used. Repeat it to have
-            room for defects: ``topology * (2, 1, 3)`` has two rods for each
-            of the net and three periods of them. All periods need the same
+            approximate directions of its edges are used. Repeat it to have room
+            for defects: ``topology * (2, 1, 3)`` gives two copies of each rod
+            in the net, each spanning three periods. All periods need the same
             blocks, except for what is missing.
         bbs : list
             Block of every slot. Nodes have a ``PeriodicBlock`` or a
             ``BuildingBlock``, such as a cluster or a linker with three
-            connection points. In a layer or chain, there are as many copies of
-            a finite block per period as the connection points of the rods ask
-            for. Edges have a ``BuildingBlock``, or ``None`` to bond the nodes
-            directly. In a net that repeats in three directions, a rod or sheet
-            is given for its nodes and for the edges between them as well.
-            :func:`~pormake.rods_sheets.mixed_nets.find_strands` lists the
-            edges on which it can lie, and if there is only one choice, they
-            may be left empty. Where the functions of
-            :mod:`pormake.assembly.capping` took something out, everything
-            else stays where it is in the whole framework.
+            connection points. In a layer or chain, as many copies of a finite
+            block are placed per period as needed to match the connection points
+            of the rods. Edges have a ``BuildingBlock``, or ``None`` to bond the
+            nodes directly. In a net that repeats in three directions, a rod or
+            sheet is given for its nodes and for the edges between them as well.
+            :func:`~pormake.rods_sheets.mixed_nets.find_strands` lists the edges
+            on which it can lie, and if there is only one choice, they may be
+            left empty. Where the functions of :mod:`pormake.assembly.capping`
+            took something out, everything else stays where it is in the whole
+            framework.
         mirror : bool, optional
-            Whether blocks may be placed as their mirror images. By
-            default, all but those with stereocenters may; a log message
-            names the atoms if that excludes mirror images. A rod can be
-            chiral without them: MOF-74 contains helices of both hands.
-            A finite node or linker may be mirrored when its whole set of
-            bonds is matched to rods after the usual search fails.
+            Whether blocks may be placed as their mirror images. By default, all
+            but those with stereocenters may; a log message names the atoms if
+            that excludes mirror images. A rod can be chiral without
+            stereocenters: MOF-74 contains both left- and right-handed helices.
+            A finite node or linker may be mirrored when its whole set of bonds
+            is matched to rods after the usual search fails.
         wrap : bool, optional
             Whether to move all atoms into the unit cell.
         seconds : float, optional
-            Longest time for the search, unlimited by default. That for an
-            arrangement that does not exist can take minutes.
+            Time limit in seconds for the search, unlimited by default.
+            Searching for an impossible arrangement can take minutes.
         max_enlarged_atoms : int, optional
-            In crystals, neighboring rods or sheets are often turned in different
-            ways, which one cell of a net may not have room for. If the blocks do not
-            fit in it, or only with overlapping atoms or bonds that are bent by more
-            than 10 degrees, up to four cells are tried, as long as there are no more
-            atoms than this. With finite nodes between rods, the layer
-            can double along one or both axes if one cell fails.
-            0 always keeps the cell of the net. A net that repeats in three
+            In crystals, neighboring rods or sheets are often oriented
+            differently, which a single unit cell of the net may not
+            accommodate. If the blocks do not fit in one cell, or only fit with
+            overlapping atoms or bonds bent by more than 10 degrees, supercells
+            of up to four unit cells are tried as long as the atom count does
+            not exceed ``max_enlarged_atoms``. With finite nodes between rods,
+            the layer can double along one or both axes if one cell fails. ``0``
+            always keeps the cell of the net. A net that repeats in three
             directions keeps it as well.
 
         Returns
@@ -250,19 +251,20 @@ class PeriodicBuilder:
             ``max_joint_length``
                 Longest bond between two blocks in angstrom.
             ``max_gap``, ``max_bend``, ``max_twist``
-                Largest values among the junctions.
+                Largest gap (angstrom), bend and twist (degrees) of all
+                junctions.
             ``min_contact``
-                Shortest distance between atoms more than two bonds apart, as
-                a fraction of the sum of their van der Waals radii. Values
-                below about 0.75 mean that atoms overlap. Atoms of the same
-                rod, sheet or linker do not count, as blocks are rigid, but
-                those of its periodic images do, and so do two caps that
-                replace the same linker. Straight linkers are turned
-                about their axes, away from the coplanar arrangement, where
-                that prevents overlap. Bent linkers with two connection points
-                are turned about the line between them, which bends their bonds
-                to the blocks. Such an arrangement is returned only if it fits
-                better than all that have room without.
+                Shortest distance between atoms more than two bonds apart, as a
+                fraction of the sum of their van der Waals radii. Values below
+                about 0.75 mean that atoms overlap. Atoms of the same rod, sheet
+                or linker do not count, as blocks are rigid, but those of its
+                periodic images do, and so do two caps that replace the same
+                linker. Straight linkers are turned about their axes, away from
+                the coplanar arrangement, where that prevents overlap. Bent
+                linkers with two connection points are turned about the line
+                between them, which bends their bonds to the blocks. Such an
+                arrangement is returned only if it fits better than all
+                arrangements that avoid overlap without bending.
             ``mirrored``
                 Slots with a mirrored chiral rod or sheet, or a mirrored
                 finite block.
@@ -272,22 +274,25 @@ class PeriodicBuilder:
                 Sum of the squared gaps and bends, where a bend of 0.1 rad
                 counts like a gap of 0.05 angstrom (square angstrom).
             ``max_rmsd``, ``mean_rmsd``
-                Root mean square gap of the linkers in angstrom.
+                Maximum and mean root-mean-square gap of the linkers in
+                angstrom.
             ``doubts``
-                What speaks against the structure, in words, apart from atoms that
-                overlap. :func:`pormake.find_doubts` returns both.
+                Possible problems of the structure in words, one text for each,
+                apart from atoms that overlap. :func:`pormake.find_doubts`
+                returns both.
             ``supercell``
-                How many cells of the net the framework has, ``(1, 1, 1)`` unless the
-                blocks fit together better on several of them. The other entries
-                describe ``topology * supercell`` then. The first
-                ``topology.n_slots`` slots are those of the net itself.
+                How often the cell of the net is repeated along the three cell
+                vectors, ``(1, 1, 1)`` unless the blocks fit together better in
+                a supercell. The other entries describe ``topology * supercell``
+                then. The first ``topology.n_slots`` slots are those of the net
+                itself.
 
         Raises
         ------
         PeriodicBuildError
             If the blocks do not suit the net, have no common period, leave
-            connection points unpaired or cannot be joined without large
-            gaps or bends. Also if the time is over.
+            connection points unpaired or cannot be joined without large gaps or
+            bends, or if the time limit expires.
         """
         options = _Search(mirror, wrap, seconds, max_enlarged_atoms)
         return self._frameworks(topology, bbs, options, only_best=True)[0]
@@ -313,8 +318,8 @@ class PeriodicBuilder:
         topology, bbs, mirror, wrap
             See :meth:`build`.
         seconds : float, optional
-            Longest time for the search, unlimited by default. Nothing is
-            returned if it does not suffice.
+            Time limit in seconds for the search, unlimited by default. Raises
+            ``PeriodicBuildError`` if the search does not finish in time.
         max_enlarged_atoms : int, optional
             See :meth:`build`. Arrangements on several cells of the net are returned
             only if they fit clearly better than the best one on a single cell.
@@ -325,17 +330,18 @@ class PeriodicBuilder:
             The frameworks that were found, at most 48. Those without
             overlapping atoms come first, by how well the blocks fit: first
             those without gaps and bends, then by the bends and twists of all
-            joints. One whose bonds were bent on purpose to make room comes
-            after all that fit as well without. If the net and its blocks
-            repeat within the cell, those that repeat in the same way come
-            before all others, unless a bond in the best of them is bent by more than 10
-            degrees. The first is the result of :meth:`build`. Mirror images are left out,
-            and a linker with two different ends is placed in one direction only.
+            joints. One whose bonds were bent deliberately to avoid clashes
+            comes after all arrangements that fit equally well without bending.
+            If the net and its blocks repeat within the cell, those that repeat
+            in the same way come before all others, unless a bond in the best of
+            them is bent by more than 10 degrees. The first is the result of
+            :meth:`build`. Mirror images are left out, and a linker with two
+            different ends is placed in one direction only.
 
         Raises
         ------
         PeriodicBuildError
-            See :meth:`build`. Also if the time is over.
+            See :meth:`build`. Also raised if the time limit expires.
         """
         options = _Search(mirror, wrap, seconds, max_enlarged_atoms)
         return self._frameworks(topology, bbs, options, only_best=False)

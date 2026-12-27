@@ -221,7 +221,9 @@ def _in_primitive_cell(
         np.abs(matrices - rotations).max() > _LARGEST_ERROR
         or np.abs(excess - vectors).max() > _LARGEST_ERROR
     ):
-        raise NotASpaceGroup("Products of the operations are not among them.")
+        raise NotASpaceGroup(
+            "The operations are not closed under multiplication."
+        )
 
     # The mean of the equation above over q says that these offsets differ from
     # the given ones only by a shift of the origin. They are exact, whatever the
@@ -229,7 +231,9 @@ def _in_primitive_cell(
     exact = vectors.sum(axis=1)
     moved = np.einsum("pij,qj->pqi", rotations, exact)
     if ((moved + exact[:, None] - exact[product]) % n).any():
-        raise NotASpaceGroup("The products of the operations are no group.")
+        raise NotASpaceGroup(
+            "The products of the operations do not form a group."
+        )
     return _PrimitiveGroup(rotations, exact % n)
 
 
@@ -250,7 +254,9 @@ def _products(rotations: NDArray[np.int64]) -> NDArray[np.int64]:
     products = rotations[:, None] @ rotations
     table: NDArray[np.int64] = position[products.reshape(n, n, 9) % 3 @ digits]
     if (rotations[table] != products).any():
-        raise NotASpaceGroup("Products of the rotations are not among them.")
+        raise NotASpaceGroup(
+            "The rotations are not closed under multiplication."
+        )
     return table
 
 

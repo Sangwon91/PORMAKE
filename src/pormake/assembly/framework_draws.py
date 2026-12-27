@@ -32,37 +32,44 @@ def draw_blocks(
         slots = pm.draw_blocks(framework, {"linker1": "10%"})
         framework = pm.remove_blocks(framework, slots)
 
-    Chance works as in :func:`~pormake.assembly.draws.draw_linkers`: the same seed draws the same, and names
-    with the same share are drawn from as one. A rod or sheet counts as one block, and
-    several linkers on one edge do as well. Blocks at nodes are drawn first. The
-    linkers beside them go with them, so that later ones are drawn from what is left.
-    There is always a node that is not drawn, and the next in the row takes its place.
+    Random selection works as in :func:`~pormake.assembly.draws.draw_linkers`:
+    the same seed selects the same slots, and block names with the same
+    requested fraction are sampled together as one pool. A rod or sheet counts
+    as one block, and multiple linkers on one edge count as one block as well.
+    Node blocks are drawn first; linkers attached to drawn nodes are excluded
+    from subsequent linker draws so only remaining linkers are eligible. At
+    least one node is always kept; any candidate that would leave no nodes is
+    skipped in favor of the next candidate.
 
     Parameters
     ----------
     framework : Framework
         The whole framework, see :func:`~pormake.assembly.defects.remove_blocks`.
     amounts : dict of str to int or str
-        How many blocks to draw, such as ``3`` or ``"10%"``, by name. This is one of
-        ``framework.info["units"]`` in a crystal that was built again, and
-        ``"linker1"`` stands for ``"linker1a"`` and ``"linker1b"`` there. In every
-        framework it can be the name of a building block. If fewer can be drawn, all
-        these are.
+        How many blocks to draw, such as ``3`` or ``"10%"``, by name. This can
+        be an entry of ``framework.info["units"]`` in a rebuilt decomposed
+        crystal (where ``"linker1"`` matches both ``"linker1a"`` and
+        ``"linker1b"``), or any building-block name. If fewer matching blocks
+        are available, all available ones are drawn.
     seed : int, optional
-        Another one draws others. The same one draws the same.
+        Random seed; the same seed reproduces the same selection, and a
+        different seed produces a different one.
     without : collection of int, optional
-        Slots that are not to be drawn. Blocks that are missing already never are.
+        Slots to exclude from selection. Already missing blocks are always
+        excluded.
 
     Returns
     -------
     list of int
-        Slots in rising order. They name every period of a rod or sheet.
+        Selected slot indices in ascending order, including every period of any
+        selected rod or sheet.
 
     Raises
     ------
     ValueError
-        If there is no block of that name, if an amount is neither a whole number nor
-        a share up to 100%, or if nobody knows which atoms belong to which slot.
+        If no block has that name, if an amount is neither a non-negative
+        integer nor a percentage up to 100%, or if it is not known which atoms
+        belong to which slot.
     """
     return draw_among_blocks(
         framework, amounts, seed=seed, without=without
@@ -172,8 +179,8 @@ def _sort_by_name(
     for name in names:
         if name not in known:
             raise ValueError(
-                f"There is no block {name!r} in this framework, but "
-                f"{', '.join(sorted(known))}"
+                f"There is no block {name!r} in this framework; available "
+                f"blocks are {', '.join(sorted(known))}"
             )
     named: dict[str, list[list[int]]] = {name: [] for name in names}
     for unit in units:

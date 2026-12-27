@@ -127,7 +127,9 @@ def test_the_proof_says_that_it_started_from_the_crystal(monkeypatch):
     proof = pm.decompose(CRYSTALS / "IYOQAQ.cif").verify()
     assert proof.is_reproduced
     assert proof.worst("own net").start == "places"
-    assert "The start was the crystal" in proof.worst("own net").explain()
+    assert (
+        "The build started from the crystal" in proof.worst("own net").explain()
+    )
     assert "had to start from the places in the crystal" in str(proof)
 
 
@@ -286,7 +288,7 @@ def test_periodic_units_can_share_a_type_on_sql(name, layers, tmp_path):
 
 def test_a_sheet_and_a_ring_at_its_own_height():
     parts = pm.decompose(CRYSTALS / "HADYAP.cif")
-    with pytest.raises(DecompositionError, match="same place"):
+    with pytest.raises(DecompositionError, match="same position"):
         _ = parts.net.blocks_by_type
 
 

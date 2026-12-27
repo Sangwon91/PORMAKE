@@ -25,9 +25,9 @@ def find_strands(
 ) -> dict[tuple[int, ...], tuple[int, ...]]:
     """Find the edges of a net on which rods or sheets can lie.
 
-    In a net whose nodes are points of extension, a rod lies on nodes and the edges
-    between them that go on in one direction without end. This tells which classes
-    of edges these can be, for the ``edge_bbs`` of
+    In a net whose nodes are points of extension, a rod lies on an infinite
+    one-dimensional strand of nodes and edges. This function returns which edge
+    classes can form such strands, for use in ``edge_bbs`` of
     :meth:`~pormake.rods_sheets.periodic_builder.PeriodicBuilder.build_by_type`.
 
     Parameters
@@ -35,7 +35,7 @@ def find_strands(
     topology : Topology
         A net that repeats in three directions.
     node_types : iterable of int, optional
-        The types of the nodes that lie on them, by default all.
+        Node types allowed on the strands; by default all node types.
     periodicity : int, optional
         1 for rods, 2 for sheets.
 

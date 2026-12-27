@@ -277,11 +277,11 @@ def test_bonds_belong_to_the_right_copy_of_the_cap(database, methyl):
 @pytest.mark.parametrize(
     ("cap", "ends", "message"),
     [
-        ("Xx", None, "no chemical element"),
-        ("X", None, "no chemical element"),
-        ("CH3", None, "no chemical element"),
-        ("H", (2,), "has the ends 0 to 1"),
-        ("H", (-1,), "has the ends 0 to 1"),
+        ("Xx", None, "not a chemical element"),
+        ("X", None, "not a chemical element"),
+        ("CH3", None, "not a chemical element"),
+        ("H", (2,), "has ends 0 to 1"),
+        ("H", (-1,), "has ends 0 to 1"),
     ],
 )
 def test_impossible_caps_are_refused(database, cap, ends, message):
@@ -534,8 +534,8 @@ def test_neighbors_that_are_joined_directly_are_capped(tbo, builder):
     ("function", "slots", "message"),
     [
         (remove_linkers, 0, "Slot 0 of fcu is a node, not an edge"),
-        (remove_linkers, 99, "fcu has the slots 0 to 27, but no 99"),
-        (remove_linkers, -1, "fcu has the slots 0 to 27, but no -1"),
+        (remove_linkers, 99, "fcu has slots 0 to 27, not 99"),
+        (remove_linkers, -1, "fcu has slots 0 to 27, not -1"),
         (remove_nodes, 4, "Slot 4 of fcu is an edge, not a node"),
         (remove_nodes, range(4), "every node of fcu"),
         (remove_nodes, 1.5, "whole numbers"),
@@ -638,7 +638,7 @@ def test_hydrogen_on_a_metal_atom_is_reported(database, messages):
     net, bbs = on_one_atom(database, "Fe")
     remove_linkers(net, bbs, int(net.edge_indices[0]))
     [message] = messages()
-    assert "no usual cap for Fe" in message
+    assert "not a usual cap for Fe" in message
     assert "C_water" in message
     remove_nodes(net, bbs, int(net.node_indices[0]))
     assert messages() == [message] * 2

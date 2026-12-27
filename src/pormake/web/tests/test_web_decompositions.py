@@ -232,7 +232,7 @@ def test_an_uploaded_block_can_take_a_place(ask, built, taken_apart):
     ("change", "expected"),
     [
         ({"blocks": {"linker1": "N16"}}, "connection points"),
-        ({"blocks": {"linker7": "E14"}}, "no unit of MOF-5"),
+        ({"blocks": {"linker7": "E14"}}, "not a unit of MOF-5"),
         ({"blocks": {"linker1": "nothing"}}, "nothing"),
         ({"framework": 3}, "1 separate frameworks"),
     ],
@@ -297,7 +297,7 @@ def test_blocks_that_would_make_a_structure_too_large_are_not_tried(
 @pytest.mark.parametrize(
     ("change", "expected"),
     [
-        ({"unit": "linker7"}, "no unit of MOF-5"),
+        ({"unit": "linker7"}, "not a unit of MOF-5"),
         ({"blocks": {"node1": "E14"}}, "connection points"),
         ({"framework": 3}, "separate frameworks"),
         ({"candidates": []}, "candidates must be a list"),
@@ -348,15 +348,15 @@ def test_blocks_are_left_out_of_a_crystal(ask, built):
     [
         (
             {"drawn": {"linker1": "1%"}},
-            "1% of 24 linker1 is less than one, so chance takes none out.",
+            "1% of 24 linker1 is less than one, so none is removed.",
         ),
         (
             {"supercell": "1x1x1", "drawn": {"node1": "100%"}},
-            "Chance takes out no node1, as no node would be left.",
+            "No node1 is removed, as no node would be left.",
         ),
         (
             {"supercell": "1x1x1", "removed": "all", "drawn": {"linker1": "1"}},
-            "There is no linker1 left that chance could take out.",
+            "There is no linker1 left to remove.",
         ),
     ],
 )

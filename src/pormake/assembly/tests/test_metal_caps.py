@@ -330,11 +330,11 @@ def test_the_block_knows_its_caps(database, water):
 
 def test_caps_that_do_not_exist_are_refused(database, water):
     linker = database.get_bb("E14")
-    with pytest.raises(ValueError, match="no chemical element"):
+    with pytest.raises(ValueError, match="not a chemical element"):
         cap_ends(linker, metal_cap="")
     with pytest.raises(ValueError, match="E9 has 2 connection points"):
         cap_ends(linker, metal_cap=database.get_bb("E9"))
-    with pytest.raises(ValueError, match=r"but no \[2\]"):
+    with pytest.raises(ValueError, match=r"not \[2\]"):
         cap_ends(linker, metal_cap=water, metal_ends=[2])
 
 

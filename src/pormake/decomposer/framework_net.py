@@ -117,15 +117,15 @@ class FrameworkNet(NamedNet):
     Attributes
     ----------
     crystal : Crystal
-        Where it comes from. With rods or sheets, this has a primitive cell and
-        only the atoms of the frameworks.
+        The crystal that contains the framework. With rods or sheets, this has a
+        primitive cell and only the atoms of the frameworks.
     network : Network
         Vertices and edges.
     units : list of (Unit, Member)
         The unit of every fragment of the framework.
     copies : int
-        How many separate frameworks the lattice vectors of the crystal make of
-        this one.
+        Number of separate copies of this framework that the lattice
+        translations of the crystal generate.
     database : Database
         Known nets.
     """
@@ -138,13 +138,13 @@ class FrameworkNet(NamedNet):
 
     @property
     def has_rods(self) -> bool:
-        """bool: Whether some units are rods or sheets."""
+        """bool: Whether any units are rods or sheets."""
         return any(unit.is_periodic for unit, _ in self.units)
 
     @cached_property
     @override
     def problem(self) -> str:
-        """str: Why the framework has no net, empty if it has one."""
+        """str: Why the framework has no net; empty if it has one."""
         if not self.network.edges:
             return "it has no edges"
         if self.has_rods:
@@ -173,9 +173,9 @@ class FrameworkNet(NamedNet):
     def identity(self) -> NetIdentity | None:
         """NetIdentity or None: Which known net this is.
 
-        Sheets on top of each other are the net that :func:`pormake.stack` makes.
-        Databases know chains only as parts of other nets, where they wind around
-        each other as sheets cannot.
+        Stacked sheets are the net that :func:`pormake.stack` makes. Databases
+        list chains only as parts of other nets, where they wind around each
+        other as sheets cannot.
         """
         graph = self.graph
         if graph is None:
@@ -186,7 +186,7 @@ class FrameworkNet(NamedNet):
 
     @cached_property
     def is_stack(self) -> bool:
-        """bool: Whether this is one sheet after the other, joined by linkers."""
+        """bool: Whether the framework consists of sheets joined by linkers."""
         graph = self.graph
         return (
             graph is not None
@@ -219,7 +219,7 @@ class FrameworkNet(NamedNet):
         Raises
         ------
         DecompositionError
-            If there is none, with the reason.
+            If there is no net. The message gives the reason.
         """
         try:
             return self._own_choice.topology
@@ -234,32 +234,32 @@ class FrameworkNet(NamedNet):
     @cached_property
     def _geometry(self) -> Topology:
         if self.problem:
-            raise DecompositionError(f"There is no net, {self.problem}.")
+            raise DecompositionError(f"There is no net: {self.problem}.")
         name = self.crystal.name
         try:
             if self.has_rods:
                 return net_between_rods(self.crystal, self._shrunk, name)
             return net_of_crystal(self.crystal, self._single, name)
         except ValueError as error:
-            raise DecompositionError(f"There is no net, {error}.") from error
+            raise DecompositionError(f"There is no net: {error}.") from error
 
     @cached_property
     def ideal_topology(self) -> Topology:
         """Topology: The same slots as in :attr:`topology`, but regular.
 
-        Its geometry is that of the known net with the first name. If there is
-        none that has a place for every unit, the net is drawn from its
-        connections alone, see :attr:`is_drawn`.
+        Its geometry is that of the known net that is named first. If no known
+        net has a slot for every unit, the net is drawn from its connectivity
+        alone; see :attr:`is_drawn`.
 
         Raises
         ------
         DecompositionError
-            If there is no such net, with the reason.
+            If there is no such net. The message gives the reason.
         """
         if self.has_rods:
             raise DecompositionError(
                 "rods and sheets are built from the connections of a net "
-                "alone, so the result is that on the net of the crystal"
+                "alone, so the result is the same as on the net of the crystal"
             )
         if self._known_topology is not None:
             return self._known_topology
@@ -270,12 +270,12 @@ class FrameworkNet(NamedNet):
 
     @property
     def is_drawn(self) -> bool:
-        """bool: Whether :attr:`ideal_topology` is no known net.
+        """bool: Whether :attr:`ideal_topology` is not a known net.
 
-        That is so if the net has no known name, if several linkers join the
-        same two nodes, for which a known net has a single edge, and if the known
-        net has two vertices at the same place. Every vertex is at the center of
-        its neighbors then, as in many known nets.
+        This is so if the net has no known name, if several linkers join the
+        same two nodes, where a known net has a single edge, or if the known net
+        has two vertices at the same position. Every vertex is then at the
+        centroid of its neighbors, as in many known nets.
         """
         return not self.has_rods and self._known_topology is None
 
@@ -323,35 +323,36 @@ class FrameworkNet(NamedNet):
 
     @property
     def units_by_slot(self) -> list[Unit | None]:
-        """list of Unit or None: What is on each slot of :attr:`topology`.
+        """list of Unit or None: The unit on each slot of :attr:`topology`.
 
-        ``None`` where two nodes are joined without a linker. The blocks of these
-        units are a list that :meth:`Builder.build` takes.
+        It is ``None`` where two nodes are bonded without a linker. The blocks
+        of these units form a list that :meth:`Builder.build` takes.
 
         Raises
         ------
         DecompositionError
-            If an edge holds more than one linker, with the reason.
+            If an edge holds more than one linker. The message gives the reason.
         """
         vertices, edges = self._placed_units
         return [*vertices, *edges]
 
     @cached_property
     def blocks_by_type(self) -> BlocksByType:
-        """BlocksByType: A net and the units for its types.
+        """BlocksByType: A net and the units assigned to its slot types.
 
         With them, :meth:`Builder.build_by_type` builds a framework of the same
-        kind. Its blocks may be turned otherwise than in the crystal, because the
-        types do not tell which connection point belongs to which neighbor;
-        :meth:`Decomposition.build` keeps that.
+        kind. Its blocks may be oriented differently than in the crystal,
+        because the types do not determine which connection point belongs to
+        which neighbor; :meth:`Decomposition.build` preserves that.
 
         Raises
         ------
         DecompositionError
-            If the units cannot be placed on a net, with the reason.
+            If the units cannot be placed on a net. The message gives the
+            reason.
         """
         if not self.network.edges:
-            raise DecompositionError("There is no net, it has no edges.")
+            raise DecompositionError("There is no net: it has no edges.")
         if not self.has_rods and self._single is not self.network:
             return self.blocks_on_crystal
         try:
@@ -363,7 +364,7 @@ class FrameworkNet(NamedNet):
     def blocks_on_crystal(self) -> BlocksByType:
         """BlocksByType: The units in the geometry of the crystal.
 
-        This choice keeps each shape even when a known net fits. It uses
+        This choice keeps each conformation, even when a known net fits. It uses
         only the blocks and topology that :meth:`Decomposition.write` saves.
         """
         if not self.has_rods and any(
@@ -409,7 +410,7 @@ class FrameworkNet(NamedNet):
         correspondence = self.identity.correspondences.get(self.name)
         if correspondence is None:
             raise DecompositionError(
-                "It is not known which unit belongs into which slot."
+                "It is not known which unit belongs in which slot."
             )
         return choose_by_type(
             self.database.get_topology(self.name),
@@ -429,7 +430,10 @@ class FrameworkNet(NamedNet):
     @cached_property
     @override
     def simplified_names(self) -> tuple[str, ...]:
-        """tuple of str: Names if linkers between the same nodes were one."""
+        """tuple of str: Names of the net with parallel linkers counted as one.
+
+        Parallel linkers are several linkers between the same two nodes.
+        """
         if not self.has_parallel_edges:
             return ()
         graph = self.network.graph.without_parallel_edges()
@@ -445,7 +449,10 @@ class FrameworkNet(NamedNet):
     @cached_property
     @override
     def coordination(self) -> dict[tuple[str, int], int]:
-        """dict: Number of vertices per cell, by unit and by neighbors."""
+        """dict: Number of vertices per cell, by unit and coordination number.
+
+        The keys are ``(unit name, coordination number)``.
+        """
         ends = [edge.ends for edge in self.network.edges]
         vertices = self.network.vertices
         if self.has_rods and not self.problem:

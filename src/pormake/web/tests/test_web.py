@@ -416,7 +416,7 @@ def test_nets_of_rcsr_can_be_updated(monkeypatch):
     ("error", "status", "words"),
     [
         (RcsrOfflineError("in /private/place"), 400, "--offline"),
-        (RcsrDownloadError("in /private/place"), 503, "stay"),
+        (RcsrDownloadError("in /private/place"), 503, "nets were kept"),
     ],
 )
 def test_failed_update_is_explained(monkeypatch, error, status, words):
@@ -1066,7 +1066,7 @@ def test_unsuitable_file_names_are_refused(client, filename):
     [
         ("", "not a readable"),
         ("<html>", "not a readable"),
-        ("2\n\nX 0 0 0\n", "announces 2 atoms but lists 1"),
+        ("2\n\nX 0 0 0\n", "declares 2 atoms but lists 1"),
         ("1\n\nC 0 0 0\n", "has no connection points"),
         ("3\n\nX 0 0 0\nC nan 0 0\nX 2 0 0\n", "not a finite number"),
         ("3\n\nX 0 0 0\nQq 1 0 0\nX 2 0 0\n", "Qq"),
@@ -1200,7 +1200,11 @@ def test_code_quotes_names(client, name):
         ({"settle": "no"}, 400, "true or false"),
         ({"symmetrize": 0.1}, 400, "true or false"),
         ({"symmetry": "99"}, 400, "so there is no number 99"),
-        ({"symmetry": "0,1"}, 400, "no steps down in symmetry"),
+        (
+            {"symmetry": "0,1"},
+            400,
+            "not a valid list of steps down in symmetry",
+        ),
         ({"copies": 2}, 400, "1 separate net(s), not 2"),
         ({"topology": "a.cgd"}, 404, "Add it again"),
         ({"supercell": "9x9x9"}, 400, "nodes and edges per cell"),
@@ -1485,7 +1489,7 @@ def test_nets_are_ranked_for_blocks(few_nets):
         ({"blocks": ["my.xyz"]}, "was not sent"),
         ({"blocks": ["E14"]}, "E14 is a linker"),
         ({"blocks": ["Zn-MOF-74", "N16"]}, "one rod or sheet"),
-        ({"blocks": ["N16"], "linker": "N10"}, "N10 is no linker"),
+        ({"blocks": ["N16"], "linker": "N10"}, "N10 is not a linker"),
         ({"blocks": ["N16"], "linker": "Zn-MOF-74"}, "does not go on an edge"),
     ],
 )
@@ -1641,7 +1645,7 @@ def many_atoms(n, lattice, pbc):
         (MOF_74_ROD.replace("6.7962", "abc"), "9 numbers"),
         (MOF_74_ROD.replace("6.7962", "0"), "at least 1 angstrom"),
         (MOF_74_ROD.replace("6.7962", "0.01"), "at least 1 angstrom"),
-        (MOF_74_ROD[: MOF_74_ROD.index("X ")], "announces 21 atoms"),
+        (MOF_74_ROD[: MOF_74_ROD.index("X ")], "declares 21 atoms"),
         (MOF_74_ROD.replace("14   20 S", "14   99 S"), "outside 0 to 20"),
         (MOF_74_ROD.replace("  14   20 S\n", ""), "point 20 has 0 bonds"),
         (MOF_74_ROD.replace("14   20 S", "19   20 S"), "point 19 has 2 bonds"),
@@ -1700,7 +1704,7 @@ MOF_74 = {
     [
         (
             {"topology": "pcu", "edges": {}},
-            "Zn-MOF-74 is a rod, but no edges of pcu go on without end in one "
+            "Zn-MOF-74 is a rod, but no edges of pcu repeat in one "
             "direction only, where it could lie. Lower the symmetry",
         ),
         (

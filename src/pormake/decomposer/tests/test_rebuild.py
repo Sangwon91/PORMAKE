@@ -159,7 +159,7 @@ def test_only_the_settled_entry_runs_out_of_time(zif8, monkeypatch):
     monkeypatch.setattr("pormake.assembly.relaxation.check_time", stop)
     *others, settled = proof.prove(zif8.frameworks, 60.0).checks[0]
     assert settled.kind == SETTLED and settled.is_cut
-    assert "the time of 60 s was over before" in settled.reason
+    assert "the time limit of 60 s was reached" in settled.reason
     assert not any(check.is_cut or check.reason for check in others)
 
 

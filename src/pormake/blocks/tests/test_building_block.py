@@ -316,7 +316,12 @@ def test_open_ends_can_be_looked_at(make_block, tmp_path):
         ("CX2", [0, 1, 1], [(0, 1), (0, 2)], "at the center of all"),
         ("CX2", [0, 0, 0], [(0, 1), (0, 2)], "at the center of all"),
         ("C2X2", [0, 1, 0, 2], [(0, 1), (0, 2), (1, 3)], "point 2 .* atom 0"),
-        ("C2X2", [0, 0, 1, -1], [(0, 1), (0, 2), (1, 3)], "atoms 0 and 1 lie"),
+        (
+            "C2X2",
+            [0, 0, 1, -1],
+            [(0, 1), (0, 2), (1, 3)],
+            "atoms 0 and 1 are at the same",
+        ),
     ],
 )
 def test_a_block_without_directions_is_refused(symbols, positions, bonds, said):

@@ -302,7 +302,7 @@ class Unit:
     ----------
     name : str
         ``"node1"``, ``"linker1"`` and so on. Units with the same atoms and
-        bonds but another shape are ``"linker1a"``, ``"linker1b"``.
+        bonds in different conformations are ``"linker1a"``, ``"linker1b"``.
     kind : str
         ``"node"``, or ``"linker"`` if it joins two other units.
     block : BuildingBlock or PeriodicBlock
@@ -312,13 +312,14 @@ class Unit:
     count : int
         Number of copies in the unit cell of the crystal.
     known_as : str or None
-        Name of the bundled block with the same atoms, bonds and form.
+        Name of the bundled block with the same atoms, bonds and conformation,
+        if there is one.
     remark : str
-        What else there is to know, for example that parts are turned about
-        single bonds, or the bundled block that has the same bonds in another
-        form or differs only by hydrogen atoms.
+        Further remarks, for example that groups are rotated about single bonds,
+        or which bundled block has the same bonds in a different conformation or
+        differs only in its hydrogen atoms.
     family : str
-        The name without the letter for the shape.
+        The name without the letter for the conformation.
     """
 
     name: str
@@ -343,12 +344,16 @@ class Unit:
 
     @property
     def formula(self) -> str:
-        """str: Its atoms, those of one period for rods and sheets."""
+        """str: Its chemical formula; for rods and sheets, that of one period."""
         return formula(self.block.atoms.numbers)
 
     @property
     def n_connection_points(self) -> int:
-        """int: Number of neighbors, or bonds per period next to rods and sheets."""
+        """int: Number of connection points.
+
+        This is the number of neighbors or, for rods and sheets and the units
+        next to them, of bonds per period.
+        """
         return self.block.n_connection_points
 
     @property
@@ -358,10 +363,10 @@ class Unit:
 
     @property
     def spread(self) -> float:
-        """float: Largest distance of an atom from its place in the block.
+        """float: Largest distance of an atom from its position in the block.
 
         This compares each copy in the crystal with the representative one
-        (angstrom), and is what one block for all copies costs.
+        (angstrom), and so measures the error of using one block for all copies.
         """
         return max(float(member.distances.max()) for member in self.members)
 
@@ -395,7 +400,7 @@ def periodic(block: Block) -> PeriodicBlock:
         case PeriodicBlock():
             return block
         case BuildingBlock():
-            raise TypeError(f"{block.name} is no rod or sheet")
+            raise TypeError(f"{block.name} is not a rod or sheet")
 
 
 def shape_of(

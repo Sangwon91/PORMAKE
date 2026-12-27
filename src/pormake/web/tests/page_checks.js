@@ -1414,7 +1414,7 @@ const CHECKS = {
     equal(note(), "1 of the 2 that were tried fit. The list has the best first.", "the result");
     equal(groups().replaceAll(/ \([^)]*\)/g, ""), "Fit in the crystal: L2, strain 0.04 | Cannot be built: L1 | Not compared: P2", "the groups");
     enter(list, "L1");
-    equal(note(), "L1 is 1.50 times as large as linker1, and its bonds miss those by up to 2°. Too short", "what is known of a block");
+    equal(note(), "L1 is 1.50 times as large as linker1, and its bonds deviate from those by up to 2°. Too short", "what is known of a block");
     // What is left, if the search is stopped, is what was known until then.
     enter(list, "");
     search.click();
@@ -1857,13 +1857,13 @@ const CHECKS = {
     equal($("build-message").textContent.startsWith("Choose a building block"), true, "the message");
     row("N1").click();
     $("room").click();
-    await until(() => $("room-answer").textContent === "Up to 4 nets have room. Real materials often have fewer.", "it");
+    await until(() => $("room-answer").textContent === "Up to 4 nets fit. Real materials often have fewer.", "it");
     enter($("nets"), "2");
     equal($("room-answer").textContent.startsWith("Up to 4"), true, "the answer for the same structure");
     row("N2").click();
     equal($("room-answer").textContent, "", "the answer for another one");
     $("room").click();
-    await until(() => $("room-answer").textContent.startsWith("A second net has room if it is inverted, but only just"), "a tight one");
+    await until(() => $("room-answer").textContent.startsWith("A second net fits if it is inverted, but only just"), "a tight one");
     equal($("room-answer").textContent.includes("81%"), true, "how tight it is");
     history.pushState(null, "", "?net=one&node.0=N1&nets=3&inverted=true&stacking=abc");
     window.dispatchEvent(new PopStateEvent("popstate"));

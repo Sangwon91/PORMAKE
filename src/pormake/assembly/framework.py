@@ -162,9 +162,9 @@ class Framework:
 
     Notes
     -----
-    Atoms, bonds and bond types may be edited, for example to take over the
-    coordinates of a relaxation. See :attr:`bond_images` for how the bonds
-    find their periodic copies then.
+    Atoms, bonds, and bond types may be edited, for example to copy in
+    coordinates from a geometry optimization. See :attr:`bond_images` for how
+    bonds then resolve their periodic images.
 
     Examples
     --------
@@ -206,11 +206,11 @@ class Framework:
         """Lattice translations of the bonds, shape ``(n_bonds, 3)``, or None.
 
         They belong to the current ``atoms`` and ``bonds``. Atoms may have been
-        moved, shifted together or folded into the cell by another program: a
-        bond keeps the copy with which its vector has changed least. A bond that
-        was added since the images were given leads to the nearest copy, and so
-        do all bonds after atoms were added or removed. Assign an array if that
-        is wrong. ``None`` means that no images were given.
+        moved, shifted together or folded into the cell by another program: each
+        bond keeps the periodic image whose bond vector changed least. A bond
+        added after the images were set connects to the nearest periodic image,
+        as do all bonds after atoms are added or removed. Assign an array if
+        that is wrong. ``None`` means that no images were given.
         """
         if self._bond_vectors is None:
             return None
@@ -303,14 +303,14 @@ class Framework:
             self.info.get(key) is None for key in ("topology", "located_bbs")
         ):
             raise ValueError(
-                "nobody knows which slots the atoms belong to, because the "
+                "it is not known which slots the atoms belong to, because the "
                 "info of this framework has no topology or no located_bbs. "
                 "Frameworks that a builder returns have both"
             )
         owners = find_owners(self)
         if owners is None:
             raise ValueError(
-                "nobody knows any more which slots the atoms belong to. Atoms "
+                "it is no longer known which slots the atoms belong to. Atoms "
                 "were added or removed, or moved too far from where the "
                 "builder put them"
             )
@@ -319,10 +319,11 @@ class Framework:
     def wrap(self) -> None:
         """Fold all atoms into the unit cell.
 
-        Atoms move by whole lattice vectors only, so no distance changes.
-        An atom on a face ends up at the lower one: fractional coordinates
-        are at least 0 and less than 1, except that up to 5e-6 below 0 is
-        left alone as noise. Modifies ``atoms``, and ``bond_images`` follow.
+        Atoms move by whole lattice vectors only, so no distance changes. An
+        atom on a face ends up at the lower one: fractional coordinates are at
+        least 0 and less than 1, except that up to 5e-6 below 0 is left alone as
+        noise. Modifies ``atoms`` in place and updates ``bond_images``
+        accordingly.
         """
         self.atoms.positions -= _cells(self.atoms) @ self.atoms.cell.array
 

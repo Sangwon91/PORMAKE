@@ -105,10 +105,12 @@ def test_search_that_was_given_up_is_mentioned(tmp_path, monkeypatch, columns):
     )
     crystal = read_crystal(path)
 
-    assert not any("given up" in text for text in before.warnings)
+    assert not any(
+        "stopped after a fixed amount" in text for text in before.warnings
+    )
     assert len(crystal.atoms) == len(before.atoms)
     (warning,) = [w for w in crystal.warnings if w not in before.warnings]
-    assert "given up" in warning
+    assert "stopped after a fixed amount" in warning
     assert "C1A" in warning
 
 
@@ -117,7 +119,7 @@ def test_equal_groups_are_named(tmp_path):
     columns = ["occupancy", "disorder_group"]
     crystal = read_crystal(write(tmp_path / "a.cif", rows, columns))
 
-    assert "equally frequent" in crystal.warnings[0]
+    assert "have equal occupancies" in crystal.warnings[0]
 
 
 def test_mixed_metal_site_goes_to_the_more_frequent_one(tmp_path):
@@ -125,7 +127,7 @@ def test_mixed_metal_site_goes_to_the_more_frequent_one(tmp_path):
     crystal = read_crystal(write(tmp_path / "a.cif", rows, ["occupancy"]))
 
     assert crystal.labels == ["Zn1"]
-    assert "share one place" in crystal.warnings[0]
+    assert "share a site" in crystal.warnings[0]
 
 
 def test_atom_listed_twice_is_dropped(tmp_path):

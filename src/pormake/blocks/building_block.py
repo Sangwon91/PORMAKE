@@ -60,10 +60,10 @@ class BuildingBlock:
     Whether the block contains a metal further distinguishes inorganic
     nodes from organic linkers when reconstructing a MOF.
 
-    A connection point that no atom of the block is bonded to is an
-    *open end*: the block touches its neighbor there, and no bond is made.
-    A block may consist of open ends only. As a linker it is a distance, as
-    a node a vacancy.
+    A connection point that no atom of the block is bonded to is an *open end*:
+    the block touches its neighbor there, and no bond is made. A block may
+    consist of open ends only. As a linker it acts as a fixed-length spacer; as
+    a node it acts as a vacancy.
 
     Parameters
     ----------
@@ -89,8 +89,8 @@ class BuildingBlock:
     connection_point_indices : numpy.ndarray
         Indices into ``atoms`` of the ``"X"`` connection points.
     caps : Caps or None
-        If :mod:`pormake.assembly.capping` made this block, what sits on its ends. All
-        its atoms belong to these caps, one after the other.
+        The caps, if :mod:`pormake.assembly.capping` made this block to close
+        open ends. All its atoms belong to these caps, one cap after the other.
     local_structure_func : callable or None
         The normalization function forwarded to ``LocalStructure``.
     """
@@ -121,13 +121,13 @@ class BuildingBlock:
         Parameters
         ----------
         atoms : ase.Atoms
-            Atoms of the block. Those called ``"X"`` are its connection
-            points, in this order.
+            Atoms of the block. Atoms with symbol ``"X"`` are its connection
+            points, preserving their order in ``atoms``.
         name : str
             Name of the block.
         bonds : array_like of int, shape (n_bonds, 2), optional
-            Pairs of bonded atoms. By default they follow from the
-            distances.
+            Pairs of bonded atom indices. By default, bonds are inferred from
+            interatomic distances.
         bond_types : sequence of str, optional
             One label per bond, by default ``"S"``.
         joint_bonds : bool, optional
@@ -219,15 +219,15 @@ class BuildingBlock:
     def find_symmetry(self, max_shift: float = MAX_SHIFT) -> PointGroup:
         """Find the point group that this block has within a tolerance.
 
-        Blocks that were cut from crystals are seldom exactly symmetric. This
-        tells what they would be, and :meth:`symmetrized` makes them so.
-        Elements, bonds, hydrogen atoms and connection points all count.
+        Blocks cut from crystals are seldom exactly symmetric. This method finds
+        the point group that they approximate, and :meth:`symmetrized` enforces
+        it. Elements, bonds, hydrogen atoms and connection points all count.
 
         Parameters
         ----------
         max_shift : float, optional
-            How far (angstrom) an atom may be from where it is in the exactly
-            symmetric block, 0.5 at most.
+            Largest distance (angstrom) between an atom and its position in the
+            exactly symmetric block, 0.5 at most.
 
         Returns
         -------
@@ -245,16 +245,16 @@ class BuildingBlock:
         )
 
     def symmetrized(self, max_shift: float = MAX_SHIFT) -> Self:
-        """Return a copy that has its point group exactly.
+        """Return an exactly symmetric copy.
 
-        Every atom moves to the mean of its images under the operations that
-        :meth:`find_symmetry` finds with the same ``max_shift``, which also tells
-        how far the atoms move. This block stays as it is. Partial charges and
-        types of bonds do not count and do not change.
+        Every atom moves to the mean of its symmetry images under the operations
+        found by :meth:`find_symmetry` with the same ``max_shift``, which also
+        reports the largest atomic shift. The original block is not modified.
+        Partial charges and bond types are ignored and left unchanged.
 
-        A cap or vacancy, which :attr:`replaces` another block, has to fit the
-        place of that one. The copy is not changed then. Make the other one
-        symmetric before you leave it out.
+        A cap or vacancy that :attr:`replaces` another block must match the
+        geometry of the replaced block, so it is returned unchanged. Symmetrize
+        the original block before removing it.
 
         Parameters
         ----------
@@ -406,12 +406,12 @@ class BuildingBlock:
 
     @property
     def anchors(self) -> NDArray[np.int64]:
-        """Atom behind every connection point, -1 where there is none.
+        """Atom bonded to each connection point, or -1 for open ends.
 
-        If a connection point is close enough to several atoms to be listed
-        as bonded to each, it belongs to the one that is nearest for its
-        size: the hydrogen on a carbon atom is no candidate although it may
-        be a little closer.
+        If a connection point is listed as bonded to several atoms, it is
+        assigned to the atom with the smallest distance divided by its covalent
+        radius (so a nearby hydrogen on a carbon atom is not chosen even if it
+        is slightly closer in absolute distance).
 
         Returns
         -------
@@ -439,18 +439,19 @@ class BuildingBlock:
 
     @property
     def holders(self) -> Sequence[Sequence[int]]:
-        """Atoms that are bonded to the neighbor at every connection point.
+        """Atoms bonded to the neighboring block at each connection point.
 
-        This is one atom each, that of :attr:`anchors`, unless something else was
-        assigned. A connection point that is listed as bonded to several atoms
-        says nothing by itself, because blocks whose bonds follow from distances
-        have such points by accident.
+        By default, each connection point has a single atom (from
+        :attr:`anchors`), unless overridden. A connection point listed as bonded
+        to several atoms is not treated as multi-bonded automatically, because
+        distance-based bond inference can create extra bonds to X by accident.
 
-        Assign a list of atoms for every connection point to say that its neighbor
-        is bonded to all of them, as a metal atom to both oxygen atoms of a
-        catecholate. The point averages the cuts on these bonds. If both
-        blocks at a joint have several atoms, each entry gets one partner.
-        An atom with two different partners appears twice.
+        Assign a list of atom indices for each connection point to indicate that
+        the neighbor bonds to all of them, such as a metal atom coordinated to
+        both oxygen atoms of a catecholate. The connection point is the mean of
+        the points where these bonds are cut. If both blocks at a joint list
+        several atoms, entries are paired one-to-one; an atom bonded to two
+        different partners appears twice.
 
         Returns
         -------
@@ -494,25 +495,27 @@ class BuildingBlock:
                 i, j = j, i
             if i in ends:
                 if j in ends or not 0 <= j < self.n_atoms:
-                    raise ValueError(f"X atom {i} needs a real atom, got {j}")
+                    raise ValueError(
+                        f"X atom {i} must be bonded to a real atom, got {j}"
+                    )
                 ends[i].append(j)
         return [sorted(atoms) for atoms in ends.values()]
 
     @property
     def has_several_bonds(self) -> bool:
-        """bool: Whether a connection point stands for more than one bond."""
+        """bool: Whether any connection point represents more than one bond."""
         return self._holders is not None and any(
             len(atoms) > 1 for atoms in self._holders
         )
 
     @property
     def open_ends(self) -> NDArray[np.int64]:
-        """Connection points without an atom, where no bond is made.
+        """Connection points with no attached atom, where no bond is formed.
 
         Returns
         -------
         numpy.ndarray of int
-            Positions in ``connection_points``, from 0 to
+            Indices into ``connection_points``, from 0 to
             ``n_connection_points - 1``, in ascending order.
         """
         return np.flatnonzero(self.anchors < 0)
@@ -528,8 +531,8 @@ class BuildingBlock:
         Returns
         -------
         BuildingBlock or None
-            ``None`` also if this block was moved since, because it is not
-            known any more how the two lie to each other.
+            Also ``None`` if this block has been moved since, because the
+            relative orientation of the two blocks is no longer known.
         """
         if self._replaces is None:
             return None
@@ -543,10 +546,10 @@ class BuildingBlock:
 
     @property
     def parts(self) -> NDArray[np.int64]:
-        """Which atoms were put together on purpose.
+        """Number of the cap that each atom belongs to.
 
         The atoms of a block belong together, even if they are close without a
-        bond. This does not hold for caps: each of them was made on its own.
+        bond. Caps do not: each of them was made on its own.
 
         Returns
         -------
@@ -558,7 +561,7 @@ class BuildingBlock:
 
     @property
     def periodicity(self) -> int:
-        """int: 0, as the block ends on all sides. A rod has 1 and a sheet 2."""
+        """int: 0, as a finite block does not repeat. A rod has 1, a sheet 2."""
         return 0
 
     @property
@@ -672,8 +675,7 @@ class BuildingBlock:
         Returns
         -------
         bool
-            ``True`` if the fragment has other than two connection
-            points.
+            ``True`` if the number of connection points is not two.
         """
         return not self.is_edge
 
@@ -732,11 +734,12 @@ class BuildingBlock:
     def check_bonds(self) -> None:
         """Warn about atoms that participate in no bond.
 
-        Run at construction time as a sanity check: every atom in a
-        well-formed fragment should appear in at least one bond. Any
-        dangling atoms are logged as a warning (this commonly flags a
-        malformed ``.xyz``). Connection points without a bond are open ends
-        and not reported, unless that is only a guess from distances.
+        Run at construction time as a sanity check: every atom in a well-formed
+        fragment should appear in at least one bond. Any dangling atoms are
+        logged as a warning (this commonly flags a malformed ``.xyz``).
+        Connection points without a bond are treated as open ends and not
+        reported, unless the bonds were only inferred from interatomic
+        distances.
         """
         guessed = self._bonds is None
         if guessed:
@@ -752,7 +755,7 @@ class BuildingBlock:
         if len(sub) != 0:
             pair = [(i, self.atoms.symbols[i]) for i in sub]
             logger.warning(
-                "There are atoms without bond: %s, %s.",
+                "There are unbonded atoms: %s, %s.",
                 self.name,
                 pair,
             )
@@ -820,8 +823,8 @@ class BuildingBlock:
     def write(self, filename: str | Path) -> None:
         """Write the block to a file that :class:`BuildingBlock` reads.
 
-        The file holds atoms, bonds and, if there are any, partial charges.
-        Its name becomes the name of the block that is read.
+        The file holds atoms, bonds and, if there are any, partial charges. The
+        name of the file becomes the name of the block when it is read again.
 
         Parameters
         ----------
@@ -868,7 +871,7 @@ def find_defect(block: BuildingBlock) -> str:
     if ((bonds < 0) | (bonds >= block.n_atoms)).any():
         return f"a bond names an atom outside 0 to {block.n_atoms - 1}."
     if block.n_connection_points > 1 and (block.lengths < MIN_DISTANCE).any():
-        return "a connection point lies at the center of all of them."
+        return "a connection point lies at the center of all connection points."
     first, second = positions[bonds.T]
     short = np.linalg.norm(first - second, axis=1) < MIN_DISTANCE
     if not short.any():
@@ -882,7 +885,7 @@ def find_defect(block: BuildingBlock) -> str:
             f"connection point {point} lies on atom {atom}. Move it to the "
             "middle of the bond to the next block."
         )
-    return f"the bonded atoms {point} and {atom} lie at the same place."
+    return f"the bonded atoms {point} and {atom} are at the same position."
 
 
 def refuse_defects(blocks: Iterable[BuildingBlock | None]) -> None:

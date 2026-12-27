@@ -58,9 +58,9 @@ class OnStrands(Arranger):
                 if i not in self.held:
                     name = self.block_on(e).name
                     raise PeriodicBuildError(
-                        f"edge slot {e} of {self.name} holds {name}, "
-                        f"which goes on without end, but the block on node slot "
-                        f"{i} at its end is finite"
+                        f"edge slot {e} of {self.name} holds {name}, which is "
+                        f"infinite, but the block on node slot {i} at its end "
+                        "is finite"
                     )
         self.strands = strands_of(net, list(self.held), self.strand_edges)
         for slots, piece in self.strands:
@@ -132,14 +132,15 @@ class OnStrands(Arranger):
         )
         if len(set(numbers)) > 1:
             raise PeriodicBuildError(
-                f"the strand of {self.name} through node slot {slots[0]} holds "
-                "different rods; all its nodes and edges need the same"
+                f"the strand of {self.name} through node slot {slots[0]} "
+                "holds different rods; all its nodes and edges need the same "
+                "rod"
             )
         if block.periodicity != piece.periodicity:
             raise PeriodicBuildError(
-                f"{block.name} repeats in {block.periodicity} direction(s), but "
-                f"the edges of {self.name} that it is put on go on in "
-                f"{piece.periodicity}"
+                f"{block.name} repeats in {block.periodicity} direction(s), "
+                f"but the edges of {self.name} that it is placed on repeat in "
+                f"{piece.periodicity} direction(s)"
             )
         if piece.copies != 1:
             raise PeriodicBuildError(
@@ -153,9 +154,9 @@ class OnStrands(Arranger):
             raise PeriodicBuildError(
                 f"{block.name} has {n} connection points per period, but the "
                 f"strand of {self.name} through node slot {slots[0]} has "
-                f"{offered} bonds per period along its edges; the block has to "
-                "have as many or a part of them. If it has more, repeat the net "
-                "along the strand"
+                f"{offered} bonds per period along its edges; the block must "
+                "have this number of connection points or a divisor of it. If "
+                "it has more, repeat the net along the strand"
             )
         return _LaidRod(strand, block, times)
 
@@ -288,11 +289,11 @@ def _mark_strands(
         raise PeriodicBuildError(
             f"it is not clear on which edges of {topology.name} {block.name} "
             f"with {block.n_connection_points} connection points lies. Give it "
-            "for these edges as well as for the nodes. "
+            "for those edges as well as for the nodes. "
             + (
-                f"These classes of edges go on without end: {text}"
+                f"These edge classes form infinite strands: {text}"
                 if text
-                else "But no edges of this net go on without end in "
+                else "But no edges of this net repeat in "
                 f"{block.periodicity} direction(s) only"
             )
         )

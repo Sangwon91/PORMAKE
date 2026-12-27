@@ -126,8 +126,8 @@ def arrange_in_cell(
     solutions = _refined(task)
     if not solutions:
         raise PeriodicBuildError(
-            f"the blocks do not fit together on {task.topology.name}: "
-            f"the unit cell would be flat"
+            f"the blocks do not fit together on {task.topology.name}: the "
+            "unit cell would have zero volume"
         )
     possible = [s for s in solutions if is_joined(task, s)]
     if not possible:

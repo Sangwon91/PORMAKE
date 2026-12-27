@@ -185,7 +185,7 @@ async function updateNets() {
 
 const MOST_NETS_SHOWN = 60;
 
-const NOT_ALL_NETS = "Not all nets could be searched, such as the layers of RCSR. The terminal PORMAKE runs in tells the reason.";
+const NOT_ALL_NETS = "Not all nets could be searched, such as the layers of RCSR. The reason is in the terminal in which PORMAKE runs.";
 
 let search = new AbortController();
 
@@ -232,7 +232,7 @@ function namesIn(text) {
 }
 
 async function listNets(numbers, linker, periodicity, signal) {
-  if (linker) throw new Error("With a linker, give the names of the blocks: only their shapes tell which nets suit it.");
+  if (linker) throw new Error("With a linker, give the names of the blocks, because their shapes decide which nets suit it.");
   $("found-note").textContent = "Searching…";
   const { nets, is_complete: isComplete } = await requestJson("/api/topologies/search", {
     body: { coordination_numbers: numbers.map(Number), periodicity }, signal,
@@ -254,15 +254,15 @@ async function listNets(numbers, linker, periodicity, signal) {
 const isKnownFile = (name) => state.uploads.has(nameOf(name));
 
 async function rankNets(blocks, linker, periodicity, signal) {
-  $("found-note").textContent = "Trying many nets, which takes some minutes…";
+  $("found-note").textContent = "Trying many nets, which takes a few minutes…";
   const body = { blocks, linker, periodicity, uploads: filesOf([...blocks, linker].filter(isKnownFile)) };
   let answer;
   for await (const line of readLines(await request("/api/topologies/ranking", { body, signal }))) answer = line;
   signal.throwIfAborted();
-  const { nets, is_complete: isComplete, error = "The server gave no answer." } = answer ?? {};
+  const { nets, is_complete: isComplete, error = "The server did not answer." } = answer ?? {};
   if (!nets) throw new Error(error);
   $("found-note").textContent = [
-    nets.length ? "The best net comes first. The number is the strain of the structure, that is what is wrong with an average bond "
+    nets.length ? "The best net comes first. The number is the strain of the structure, the average distortion of a bond "
       + "between two blocks. A net opens with the blocks on it." : "No net suits these blocks.",
     isComplete ? "" : NOT_ALL_NETS,
   ].filter(Boolean).join(" ");
@@ -332,10 +332,10 @@ function checkSize(file) {
 
 // Known structures, to see what a complete choice looks like.
 const EXAMPLES = [
-  ["HKUST-1", "copper paddle wheels and benzene rings", "net=tbo&node.0=N10&node.1=N409"],
+  ["HKUST-1", "copper paddlewheels and benzene rings", "net=tbo&node.0=N10&node.1=N409"],
   ["MOF-5", "Zn4O clusters and benzene linkers", "net=pcu&cells=2x2x2&node.0=N16&edge.0-0=E14"],
   ["UiO-66", "zirconium clusters with 12 neighbors", "net=fcu&node.0=N419&edge.0-0=E14"],
-  ["MOF-74", "endless zinc rods", "net=hcb&node.0=Zn-MOF-74&edge.0-0=dobdc-ring"],
+  ["MOF-74", "infinite zinc rods", "net=hcb&node.0=Zn-MOF-74&edge.0-0=dobdc-ring"],
 ];
 
 function drawExamples() {
@@ -439,7 +439,7 @@ async function identifyNet() {
   $("net-identity").replaceChildren(...describeIdentity(answer));
 }
 
-function describeIdentity({ pieces, rcsr, error = "The server gave no answer." } = {}) {
+function describeIdentity({ pieces, rcsr, error = "The server did not answer." } = {}) {
   if (!pieces) return [`It is not known which net this is. ${error}`];
   const total = pieces.reduce((sum, { count }) => sum + count, 0);
   const parts = total > 1 ? [`It consists of ${total} separate nets. `] : [];
@@ -618,8 +618,8 @@ function drawOptions() {
   });
   // The rods of a net in three directions go on where its strands do.
   $("cells-hint").textContent = state.net.periodicity === 3 ? "" : {
-    rod: "Cells along c are periods of the same rods. More of them make room to take out single linkers.",
-    sheet: "Cells along a and b are periods of the same sheets. More of them make room to take out single linkers.",
+    rod: "Cells along c are periods of the same rods. With more of them, single linkers can be taken out.",
+    sheet: "Cells along a and b are periods of the same sheets. With more of them, single linkers can be taken out.",
   }[kind] ?? "";
   $("mirror-choice").hidden = !mayMirror();
   $("mirror-label").textContent = `Mirror images of the ${kind ?? "block"}s`;
@@ -756,7 +756,7 @@ function addAtom(name) {
 }
 
 const describeTaken = (slot) => (state.removed.has(slot) ? "Taken out. A block that you choose here goes in its place."
-  : "Taken out by chance or together with a node.");
+  : "Taken out at random or together with a node.");
 
 // Draws the list again after a change of what is out. The hint stays, as it
 // may tell how far a comparison is.
@@ -1267,7 +1267,7 @@ function describeShownBlock() {
   const copies = Array(facts.periods.length).fill(state.structure.repeats).join(" × ");
   const from = facts.source ? ` From the crystal ${facts.source}.` : "";
   const hydrogen = facts.hydrogen ? ` It ${facts.hydrogen}.` : "";
-  return `${state.block}, ${formula} per ${periodsOf(facts)}. A ${facts.kind} that goes on along the dashed bonds; `
+  return `${state.block}, ${formula} per ${periodsOf(facts)}. A ${facts.kind} that continues along the dashed bonds; `
     + `${copies} periods are drawn. Pink: the ${n} connection points of each.${charge}${from}${hydrogen}`;
 }
 
@@ -1449,7 +1449,7 @@ function drawArrangements() {
   $("arrangements").hidden = arrangements.length < 2 && !(n > 1);
   $("arrangements-hint").textContent = `The ${state.result.kind}s fit together in ${n} ways, best first.`
     + (mayHaveMore ? " There may be more." : "")
-    + (noRoom ? ` ${noRoom} of them have no room for this packing.` : "")
+    + (noRoom ? ` ${noRoom} of them do not fit into this packing.` : "")
     + (n > arrangements.length + (noRoom ?? 0) ? ` Only the best ${arrangements.length} are shown, as the structures are large.` : "")
     + " Contact: the closest atoms that are not bonded, relative to their van der Waals distance.";
   $("arrangement-rows").replaceChildren(...arrangements.map((each) => {
@@ -1554,11 +1554,11 @@ function drawNumbers() {
       "Point groups of the blocks": result.exact_blocks
         .map(({ block, group, shift }) => `${block} ${group} (atoms moved by up to ${shift.toFixed(2)} Å)`).join(", "),
     } : {}),
-    "Off the best twist": `${inDegrees(result.mean_twist)} mean, ${inDegrees(result.max_twist)} worst`,
+    "Twist deviation": `${inDegrees(result.mean_twist)} mean, ${inDegrees(result.max_twist)} worst`,
   } : {
     "Misfit of all gaps and bends": shown.relax_obj.toFixed(4),
     "Gap of a linker": `${shown.mean_rmsd.toFixed(3)} Å mean, ${shown.max_rmsd.toFixed(3)} Å worst`,
-    "Off the best twist": inDegrees(shown.max_twist),
+    "Twist deviation": inDegrees(shown.max_twist),
     ...(result.kind ? { "Change of the periods": `at most ${(100 * shown.strain).toFixed(2)}%` } : {}),
   });
   $("slot-rows").replaceChildren(...shown.slots.map(({ slot, type, block, unit, turn, twists }) => makeRowOf([

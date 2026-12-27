@@ -130,7 +130,7 @@ def test_the_last_node_is_never_drawn(tbo):
 
 
 def test_what_is_no_amount_of_nodes_is_refused(tbo):
-    with pytest.raises(ValueError, match="no number of nodes"):
+    with pytest.raises(ValueError, match="not a count of nodes"):
         draw_nodes(*tbo, {0: "some"})
 
 
@@ -260,10 +260,10 @@ def test_what_is_missing_already_is_not_drawn(crystal):
     [
         (
             {"linker2": 1},
-            "There is no block 'linker2' in this framework, but linker1, node1",
+            "There is no block 'linker2' in this framework; available blocks are linker1, node1",
         ),
-        ({"linker1": "110%"}, "'110%' is no number of blocks"),
-        ({"linker1": -1}, "-1 is no number of blocks"),
+        ({"linker1": "110%"}, "'110%' is not a count of blocks"),
+        ({"linker1": -1}, "-1 is not a count of blocks"),
     ],
 )
 def test_what_cannot_be_drawn_from_a_framework(crystal, amounts, message):

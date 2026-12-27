@@ -62,7 +62,7 @@ def test_hydrogen_bond_is_recognized(build):
     (overlap,) = pm.find_doubts(framework)
     pair = closest_of(framework, overlap)
     assert sorted(framework.atoms.symbols[list(pair)]) == ["H", "O"]
-    assert "It can be a hydrogen bond" in overlap
+    assert "It may be a hydrogen bond" in overlap
 
 
 def test_atom_can_be_close_to_its_own_image(build):

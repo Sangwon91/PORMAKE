@@ -109,21 +109,20 @@ class NetDescription:
         types ``0, 1, ...`` and the edge tags ``-1, -2, ...``. ``edges``
         is empty when the source leaves out the edges altogether.
     nearest_neighbors : bool
-        What the source means by leaving out the edges. If true, every node
-        is joined to its nearest neighbors, as many as its coordination
-        number says; Systre files mean that. Otherwise the edges are unknown
-        and have to be found.
+        What it means that the source leaves out the edges. If ``True``, every
+        node is joined to its nearest neighbors, as many as its coordination
+        number, as in Systre files. If ``False``, the edges are unknown and have
+        to be found.
     periodicity : int
-        3 for nets, 2 for layers, 1 for rods. A description keeps the axes
-        of its source, which may stack layers along any of them;
-        ``Topology`` turns them so that layers repeat along ``a`` and ``b``
-        and rods along ``c``. The length of the other cell vectors is
-        spacing without meaning.
+        3 for nets, 2 for layers, 1 for rods. A description keeps the axes of
+        its source, which may stack layers along any of them; ``Topology``
+        reorients them so that layers repeat along ``a`` and ``b`` and rods
+        along ``c``. The lengths of the other cell vectors have no meaning.
     copies : int or None
         Number of separate, interpenetrating nets in one unit cell: 1 for an
-        ordinary net, ``None`` when the source does not tell. Used to verify
-        the connectivity, because coordination sequences are the same for
-        any number of copies.
+        ordinary net, ``None`` if the source does not specify it. Used to verify
+        the connectivity, because coordination sequences are the same for any
+        number of copies.
     source : str
         Where the description came from, for error messages.
     slot_types : tuple of int

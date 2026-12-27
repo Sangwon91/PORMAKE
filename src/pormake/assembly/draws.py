@@ -71,16 +71,16 @@ def draw_linkers(
         linkers = pm.draw_linkers(topology, {(0, 0): "10%"})
         bbs = pm.remove_linkers(topology, bbs, linkers)
 
-    Every linker gets a number by chance, which depends on nothing but the
-    seed and its slot. The lowest numbers of each type are drawn. So the draws
-    of two types have nothing to do with each other, and neither the order of
-    the types nor other types change which linkers come first.
+    Every linker is assigned a random number determined solely by ``seed`` and
+    its slot index, and the slots with the lowest numbers of each type are
+    selected. Draws for different types are independent, so neither type
+    ordering nor other types affect which linkers are selected first.
 
-    Types with the same share are drawn from as one: 25% of four types with
-    six linkers each are six linkers, not four times 25% of six, rounded. Each
-    type gives its share, rounded up or down. Where that leaves a choice,
-    those with the largest remainder give one more, and among equal ones
-    chance decides.
+    Types with the same requested percentage are pooled: 25% across four types
+    of six linkers each yields six linkers total, not four times 25% of six
+    rounded separately. Each type contributes its share rounded up or down;
+    where a choice remains, types with the largest remainder contribute one
+    more, with ties broken randomly.
 
     Parameters
     ----------
@@ -91,14 +91,16 @@ def draw_linkers(
         the class of their edges, see :func:`linkers_by_type`. If there are
         fewer, all are drawn.
     seed : int, optional
-        Another one draws other linkers. The same one draws the same.
+        Random seed; the same seed reproduces the same selection, and a
+        different seed selects different linkers.
     without : collection of int, optional
-        Slots that have no linker, or whose linker is not to be drawn.
+        Slots that have no linker or should be excluded from selection.
 
     Returns
     -------
     list of int
-        Slots for :func:`pormake.assembly.capping.remove_linkers`, in rising order.
+        Slot indices for :func:`pormake.assembly.capping.remove_linkers`, in
+        ascending order.
 
     Raises
     ------
@@ -138,12 +140,12 @@ def draw_nodes(
         nodes = pm.draw_nodes(topology, bbs, {0: "10%"})
         bbs = pm.remove_nodes(topology, bbs, nodes)
 
-    Chance works as in :func:`draw_linkers`. A rod or sheet counts as one node,
-    and all of its periods are drawn together. The last node that is left is never
-    drawn. In a net with rods or sheets, neither are two nodes that are bonded to
-    each other without a linker, since
-    :func:`~pormake.assembly.capping.remove_nodes` cannot take out both. The next in
-    the row takes their place.
+    Random selection works as in :func:`draw_linkers`. A rod or sheet counts as
+    one node, and all of its periods are drawn together. At least one node is
+    always left undrawn. In a net with rods or sheets, two directly bonded nodes
+    (without a linker) are never both drawn, since
+    :func:`~pormake.assembly.capping.remove_nodes` cannot remove both. Any
+    candidate violating these rules is skipped in favor of the next candidate.
 
     Parameters
     ----------
@@ -152,19 +154,20 @@ def draw_nodes(
     bbs : list
         Building blocks by slot, which tell where rods, sheets and linkers are.
     amounts : dict of int to int or str
-        How many nodes to draw, such as ``3`` or ``"10%"``, by node type. If fewer
-        can be drawn, all these are.
+        How many nodes to draw, such as ``3`` or ``"10%"``, by node type. If
+        fewer nodes can be drawn, all eligible ones are selected.
     seed : int, optional
-        Another one draws other nodes. The same one draws the same.
+        Random seed; the same seed reproduces the same selection, and a
+        different seed selects different nodes.
     without : collection of int, optional
-        Slots of nodes that are not to be drawn. Those that were removed from
-        ``bbs`` before never are.
+        Node slots to exclude from selection. Nodes already removed from ``bbs``
+        are always excluded.
 
     Returns
     -------
     list of int
-        Slots for :func:`~pormake.assembly.capping.remove_nodes`, in rising order.
-        They name every period of a rod or sheet.
+        Slot indices for :func:`~pormake.assembly.capping.remove_nodes`, in
+        ascending order, including every period of any selected rod or sheet.
 
     Raises
     ------
@@ -319,8 +322,8 @@ def _read_amount(
         if share <= 1:
             return share, True
     raise ValueError(
-        f"{amount!r} is no number of {what}, such as 3, and no share of "
-        "them, such as '10%'"
+        f"{amount!r} is not a count of {what}, such as 3, or a percentage, "
+        "such as '10%'"
     )
 
 

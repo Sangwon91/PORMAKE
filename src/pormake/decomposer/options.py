@@ -61,9 +61,9 @@ def check_options(options: Mapping[str, object]) -> None:
     """
     if options.get("convention") == POINTS_OF_EXTENSION:
         raise ValueError(
-            f"{POINTS_OF_EXTENSION!r} names a net only, its vertices are no "
-            "building blocks: decompose with another convention and "
-            f"look at nets()[{POINTS_OF_EXTENSION!r}]"
+            f"{POINTS_OF_EXTENSION!r} names a net only; its vertices are not "
+            "building blocks: decompose with another convention and look at "
+            f"nets()[{POINTS_OF_EXTENSION!r}]"
         )
     for name, value in options.items():
         choices = _CHOICES.get(name)
@@ -99,6 +99,6 @@ def check_names(
     ]
     if unknown := sorted(set(options).difference(possible)):
         raise TypeError(
-            f"there is no option {', '.join(unknown)}; possible are "
+            f"there is no option {', '.join(unknown)}; valid options are "
             f"{', '.join(possible)}"
         )

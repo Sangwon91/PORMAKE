@@ -239,10 +239,11 @@ class Scaler:
             A rescaled copy of ``topology`` with updated cell, positions,
             and neighbor list.
         result : scipy.optimize.OptimizeResult
-            The optimizer result, returned only when ``return_result``
-            is ``True``. Its ``fun`` is the remaining misfit, and its
-            ``loose_cell`` is what the building blocks do not determine of
-            the cell: its ``"volume"``, only its ``"shape"``, or ``None``.
+            The optimizer result, returned only when ``return_result`` is
+            ``True``. Its ``fun`` is the remaining misfit, and its
+            ``loose_cell`` names the property of the cell that the building
+            blocks do not determine: its ``"volume"``, only its ``"shape"``, or
+            ``None``.
         """
         edges = resolve_edge_ends(topology)
         spokes = self.collect_spokes(topology, edges, bbs, perms)
@@ -314,8 +315,8 @@ class Scaler:
     ) -> _Spokes:
         """Return the edges as seen from their nodes, with their targets.
 
-        Subclasses that know more about the wanted geometry than what the
-        connection points of the building blocks say can override this.
+        Subclasses that know more about the target geometry than the
+        building-block connection points alone provide can override this.
 
         Parameters
         ----------

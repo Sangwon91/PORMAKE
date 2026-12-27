@@ -17,9 +17,9 @@ from pormake.web.packings import Packing
         ({"stacking": "upright"}, "must be one of eclipsed"),
         ({"stacking": "abc", "slip": 2.0}, "only for layers that are inclined"),
         ({"direction": 0.0}, "only for layers that are inclined"),
-        ({"spacing": 3.4}, "say how they are stacked"),
+        ({"spacing": 3.4}, "also choose how they are stacked"),
         ({"inverted": True}, "at least 2 nets"),
-        ({"stacking": "abc", "nets": 2}, "No structure can have both"),
+        ({"stacking": "abc", "nets": 2}, "cannot be combined in one structure"),
     ],
 )
 def test_choices_that_would_do_nothing_are_refused(choices, expected):

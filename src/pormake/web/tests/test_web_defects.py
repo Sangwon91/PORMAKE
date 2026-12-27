@@ -207,7 +207,7 @@ def test_nodes_that_chance_cannot_take_are_said(pcu, database):
     }
     assert notes["5%"][0].startswith("5% of 8 nodes is less than one")
     assert notes["100%"] == []  # seven of them
-    assert notes["1"][0].startswith("Chance takes out no node of type 0")
+    assert notes["1"][0].startswith("No node of type 0 is removed")
     drawn = {0: "5%", (0, 0): "5%"}
     missing = find_missing(Defects(drawn=drawn), pcu, ())
     title = select(Defects(drawn=drawn)).without_idle(missing).title()

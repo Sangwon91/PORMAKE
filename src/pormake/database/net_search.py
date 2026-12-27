@@ -41,7 +41,7 @@ RCSR_NAMES = {
 
 @dataclass(frozen=True)
 class NetSummary:
-    """What to know about a net before it is chosen.
+    """Overview of a net, to choose one.
 
     Attributes
     ----------
@@ -51,9 +51,9 @@ class NetSummary:
     coordination_numbers : tuple of int
         Number of neighbors of the nodes of type 0, 1, and so on.
     n_edge_types : int or None
-        How many kinds of edges the symmetry of the net tells apart. ``None``
-        if the source leaves out the edges, and which ones there are depends on
-        the number of interpenetrating nets, ``copies``.
+        Number of edge types that the symmetry of the net distinguishes.
+        ``None`` if the source leaves out the edges, and they depend on the
+        number of interpenetrating nets, ``copies``.
     periodicity : int
         3 for nets, 2 for layers, 1 for rods.
     """
@@ -82,7 +82,7 @@ class NetFiles:
                 continue  # It was deleted in the meantime.
             known[key] = net = self._known.get(key) or _read(path)
             if isinstance(net, str):
-                logger.warning("The net in %s is left out: %s", path.name, net)
+                logger.warning("The net in %s is skipped: %s", path.name, net)
             else:
                 nets[path.stem] = net
         self._known = known

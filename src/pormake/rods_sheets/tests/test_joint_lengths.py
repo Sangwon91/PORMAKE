@@ -322,11 +322,11 @@ def test_a_linker_without_a_donor_atom_is_named(bb, linker, n_doubts):
 def test_both_ways_to_build_can_be_limited_in_time(hcb, bb):
     builder = PeriodicBuilder()
     zinc, ring = bb("Zn-MOF-74"), bb("dobdc-ring")
-    with pytest.raises(PeriodicBuildError, match="given up after 0 s"):
+    with pytest.raises(PeriodicBuildError, match="did not finish within 0 s"):
         builder.build(hcb, on(hcb, zinc, ring), seconds=0.0)
-    with pytest.raises(PeriodicBuildError, match="given up after 0 s"):
+    with pytest.raises(PeriodicBuildError, match="did not finish within 0 s"):
         builder.build_by_type(hcb, {0: zinc}, {(0, 0): ring}, seconds=0.0)
-    with pytest.raises(PeriodicBuildError, match="given up after 0 s"):
+    with pytest.raises(PeriodicBuildError, match="did not finish within 0 s"):
         builder.build(
             honeycomb(),
             blocks_on(honeycomb(), {0: rod(3), 1: star(3)}),

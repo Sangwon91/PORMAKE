@@ -41,17 +41,17 @@
 | Constant | Value | Place | Meaning and reason |
 | --- | --- | --- | --- |
 | `SAME_POINT` | 2e-3 | `src/pormake/nets/unit_cell.py` | Fractional coordinates closer than this are the same point. Sources print four or five decimals |
-| `_UNIT_TOLERANCE` | 2e-3 | `src/pormake/nets/missing_edges.py` | An edge whose length differs from 1 by less than this has unit length. RCSR scales its nets to such edges, so they are preferred when several edges share a centre |
+| `_UNIT_TOLERANCE` | 2e-3 | `src/pormake/nets/missing_edges.py` | An edge whose length differs from 1 by less than this has unit length. RCSR scales its nets to such edges, so they are preferred when several edges share a center |
 | `_FAR` | 100 | `src/pormake/nets/unit_cell.py` | The end of an edge that lies more than this many cells away is a typing error and is refused |
 | `_RIVAL_MARGIN` | 1.2 | `src/pormake/nets/missing_edges.py` | Applies when a source does not give both the coordination sequences and the number of copies. Another net that fits must then need edges this much longer, or the record is refused as ambiguous |
 | `_LENGTH_TOLERANCE` | 1.02 | `src/pormake/nets/missing_edges.py` | Allowance for rounding when edge lengths are compared |
 | `_MAX_SHELLS` | 10 | `src/pormake/nets/expanded_net.py` | Shells of a coordination sequence that are compared. RCSR publishes ten, and Systre compares as many |
-| `_REACH` | 2 | `src/pormake/nets/missing_edges.py` | Neighbours are looked for in this many cells in every direction |
+| `_REACH` | 2 | `src/pormake/nets/missing_edges.py` | Neighbors are looked for in this many cells in every direction |
 | `_MAX_NEIGHBORS` | 200 | `src/pormake/nets/missing_edges.py` | Vertices looked at around each vertex when edges are missing. This and the next five values limit the time of the search, which gives up beyond them |
-| `_MAX_OPTIONS` | 12 | `src/pormake/nets/missing_edges.py` | Candidates per edge centre |
-| `_MAX_OPTIONS_BY_DISTANCE` | 60 | `src/pormake/nets/missing_edges.py` | Candidates when the source has no edge centres |
+| `_MAX_OPTIONS` | 12 | `src/pormake/nets/missing_edges.py` | Candidates per edge center |
+| `_MAX_OPTIONS_BY_DISTANCE` | 60 | `src/pormake/nets/missing_edges.py` | Candidates when the source has no edge centers |
 | `_MAX_PICKS` | 20_000 | `src/pormake/nets/missing_edges.py` | Combinations looked at per choice |
-| `_MAX_STEPS` | 100_000 | `src/pormake/nets/missing_edges.py` | Steps of one search. A record that needs more is refused. Without this limit, the search did not end for nets with low symmetry and many neighbours |
+| `_MAX_STEPS` | 100_000 | `src/pormake/nets/missing_edges.py` | Steps of one search. A record that needs more is refused. Without this limit, the search did not end for nets with low symmetry and many neighbors |
 | `_MAX_CHOICES` | 100 | `src/pormake/nets/missing_edges.py` | Complete nets compared with the published sequences |
 | `SPACING` | 10.0 | `src/pormake/nets/net.py` | Cell length in the directions in which a layer or rod does not repeat. RCSR uses the same value for layers |
 | `_TOLERANCE` | 2e-2 | `src/pormake/nets/operations.py` | Largest mismatch of a symmetry operation, in units of the mean edge length. In a cell that is almost more symmetric than it is, products of such operations can be beyond it. Those with the largest errors are then left out until the others are a group |
@@ -137,11 +137,11 @@ angle. All weights below are relative to the first term.
 | `CLASH_SCAN_STEP` | 5 | `src/pormake/assembly/laying_linkers.py` | Step of the angle when a linker has to turn away from other atoms |
 | `N_REFINEMENTS`, `REFINEMENT` | 6, 4 | `src/pormake/assembly/laying_linkers.py` | The best angle is refined so often, each time with a step that is smaller by this factor, down to 0.001 degrees. With steps of 1 degree, an error of 1e-6 in the net moved a linker by a whole step, and the next ones with it |
 | `STAY_WEIGHT` | 0.1 | `src/pormake/assembly/laying_linkers.py` | Weight of a squared turn (radian). It keeps a linker in its place where all angles are the same |
-| `SAME_TWIST` | `radians(0.01)` | `src/pormake/assembly/laying_linkers.py` | If a linker was turned by less, its neighbours are not looked at again |
+| `SAME_TWIST` | `radians(0.01)` | `src/pormake/assembly/laying_linkers.py` | If a linker was turned by less, its neighbors are not looked at again |
 | `MAX_AT_ONCE` | 1,000,000 | `src/pormake/assembly/linker_states.py` | Up to this many distances are found at once, for several states of the linkers. It limits memory: a million take 16 MB. The result does not depend on it |
 | `NO_CLASH` | 1e-4 | `src/pormake/assembly/laying_linkers.py` | An overlap that costs less is none: two atoms that are too close by 0.001 ångström |
 | `MAX_CLASH_SWEEPS` | 5 | `src/pormake/assembly/laying_linkers.py` | How often all linkers are turned in this way, since one can get in the way of another |
-| `MAX_OUT_OF_PLANE_SPREAD` | 0.25 | `src/pormake/assembly/twist.py` | A group is planar below this ratio. It separates sp2 atoms from sp3 atoms and metal centres in the bundled blocks |
+| `MAX_OUT_OF_PLANE_SPREAD` | 0.25 | `src/pormake/assembly/twist.py` | A group is planar below this ratio. It separates sp2 atoms from sp3 atoms and metal centers in the bundled blocks |
 | `MAX_CHAIN_BEND` | 15.0 | `src/pormake/assembly/twist.py` | Bonds bent by less continue a straight chain, for example an alkyne |
 | `STRAIGHT_LINKER_RADIUS` | 0.5 | `src/pormake/assembly/twist.py` | A linker without an atom farther from its axis has no twist |
 | `SAME_BLOCK` | 0.1 | `src/pormake/assembly/contacts.py` | When the contacts of a packed framework are measured, an image of a rod or sheet is the same block if it lies this close (ångström) to its axis or plane |
@@ -149,7 +149,7 @@ angle. All weights below are relative to the first term.
 | `SAME_FRACTION` | 1e-4 | `src/pormake/assembly/contacts.py` | Of pairs of atoms that are as close as each other within this, the one with the lowest numbers is named |
 | `_MIN_HYDROGEN_BOND` | 1.5 | `src/pormake/assembly/doubts.py` | A hydrogen atom on N, O or F at least this far (ångström) from another such atom can be a hydrogen bond, and the warning says so. Strong ones measure 1.5 to 1.7 |
 | `DEFAULT_RADIUS` | 2.0 | `src/pormake/assembly/contacts.py` | Radius of metals that have no tabulated value |
-| `MIN_CELL_HEIGHT` | 2.0 | `src/pormake/assembly/contacts.py` | No sound structure has lattice planes closer than this. Contacts are not searched for in such a cell, because every atom has a nearly unlimited number of neighbours there |
+| `MIN_CELL_HEIGHT` | 2.0 | `src/pormake/assembly/contacts.py` | No sound structure has lattice planes closer than this. Contacts are not searched for in such a cell, because every atom has a nearly unlimited number of neighbors there |
 | `MAX_DENSITY` | 0.3 | `src/pormake/assembly/contacts.py` | The same for more atoms per cubic ångström than this. Diamond has 0.18 |
 
 ## Orientation of nodes
@@ -159,11 +159,11 @@ angle. All weights below are relative to the first term.
 | `MAX_POINTS_FOR_ALL_ORDERS` | 6 | `src/pormake/assembly/fits.py` | Up to this many connection points, all orders are tried, at most 720. With more, pairs of points are laid over each other to find the orders worth trying |
 | `N_PAIRS` | 10 | `src/pormake/assembly/fits.py` | How many pairs of points are laid over each pair of directions then. One finds the best fit of 98 % of all blocks and slots, ten of all but 1 in 5000 |
 | `MAX_PAIR_COSINE` | 0.99 | `src/pormake/assembly/fits.py` | Two directions closer to one line than this do not fix a rotation, so they are no pair |
-| `RELATIVE_RMSD_TOLERANCE` | 1e-2 | `src/pormake/assembly/fits.py` | Two fits are equally good within 1 %. Compare fits that give the same bond count to each neighbour. A different count can make a better fit impossible to join. |
+| `RELATIVE_RMSD_TOLERANCE` | 1e-2 | `src/pormake/assembly/fits.py` | Two fits are equally good within 1 %. Compare fits that give the same bond count to each neighbor. A different count can make a better fit impossible to join. |
 | `ABSOLUTE_RMSD_TOLERANCE` | 1e-3 | `src/pormake/assembly/fits.py` | The same for fits that are nearly perfect |
 | `MIN_MIRROR_GAIN` | 0.03 | `src/pormake/assembly/fits.py` | The mirror image of a chiral block is used if it lowers the RMSD by this much, on the regular net and in the finished structure, or for the reasons at `MIN_GAIN` and `MIN_CONTACT_GAIN` of `cells.py`. It turns the connections by about 2 degrees, a tenth of what makes a block unsuitable |
 | `MAX_MIRROR_DISPLACEMENT` | 1.0 | `src/pormake/assembly/fits.py` | A block equals its mirror image if no atom is farther than this from its partner. It is less than a bond length, so no two atoms can have changed places |
-| `SAME_ORIENTATION` | 0.02 | `src/pormake/assembly/orientation.py` | Two orientations that differ by less than this at the connection points look the same to the neighbours and count once |
+| `SAME_ORIENTATION` | 0.02 | `src/pormake/assembly/orientation.py` | Two orientations that differ by less than this at the connection points look the same to the neighbors and count once |
 | `N_CHOICES` | 3 | `src/pormake/assembly/orientation.py` | Combinations that are built for each of the two estimates. With only the first one of each, 33 of 282 searches ended with more strain, by up to a factor of 2.5, also where the estimates of the others were clearly higher |
 | `CLOSURE_WEIGHT` | 10.0 | `src/pormake/assembly/orientation.py` | Weight of the strain on the net (square ångström) against the energy of the joints |
 | `LONELY_WEIGHT` | 100.0 | `src/pormake/assembly/orientation.py` | A missing partner costs as much as a gap of 1 ångström. This brings open ends together and favours matching bond counts when choosing which ends to face. |
@@ -186,7 +186,7 @@ larger group; with 0.5 ångström, one does for 3 of them.
 
 | Constant | Value | Place | Meaning and reason |
 | --- | --- | --- | --- |
-| `MAX_SHIFT` | 0.1 | `src/pormake/blocks/block_symmetry.py` | How far (ångström) an atom may move by default. The paddle wheel `N409` as it was in version 0.2.3 needs 0.098. With this value, 73 of 661 bundled nodes and 73 of 241 linkers get more symmetry than they have. A biphenyl group that is twisted by 20 degrees keeps its twist |
+| `MAX_SHIFT` | 0.1 | `src/pormake/blocks/block_symmetry.py` | How far (ångström) an atom may move by default. The paddlewheel `N409` as it was in version 0.2.3 needs 0.098. With this value, 73 of 661 bundled nodes and 73 of 241 linkers get more symmetry than they have. A biphenyl group that is twisted by 20 degrees keeps its twist |
 | `LARGEST_LIMIT` | 0.5 | `src/pormake/blocks/block_symmetry.py` | A larger limit (ångström) is an error. With 0.8, atoms of 21 of 872 blocks came closer together than half their distance, and structures with overlapping atoms followed. With 0.5, none did |
 | `OFF_LINE` | 0.1 | `src/pormake/blocks/block_symmetry.py` | A block counts as a line if no atom is farther (ångström) from it |
 | `MIN_REACH`, `MIN_SINE` | 0.4, 0.3 | `src/pormake/blocks/block_symmetry.py` | Two atoms give the first guess of an operation. They have to be this far from the center, as a fraction of the size of the block, and the sine of the angle between them this large. Otherwise a small error of theirs turns the block by too much to find the images of the others |
@@ -201,7 +201,7 @@ of a net from large to small.
 | Constant | Value | Place | Meaning and reason |
 | --- | --- | --- | --- |
 | `MAX_EXCESS` | 0.2 | `src/pormake/assembly/equivalence.py` | Linkers are made alike if the energy of joints and overlap rises by no more than this fraction, and by `SAME_ENERGY` for each linker. Around a single metal atom some overlap cannot be avoided, and it differs a little between arrangements that are all possible. If no more linkers become alike than before, the strain must not rise at all |
-| `SAME_SHAPE` | 0.2 | `src/pormake/assembly/linker_states.py` | Two placed blocks are the same if their atoms, without hydrogen, differ by less than this (ångström, root mean square). Paddle wheels cut from a crystal are no exact squares and have to count as such |
+| `SAME_SHAPE` | 0.2 | `src/pormake/assembly/linker_states.py` | Two placed blocks are the same if their atoms, without hydrogen, differ by less than this (ångström, root mean square). Paddlewheels cut from a crystal are no exact squares and have to count as such |
 | `SAME_ATOM` | 0.5 | `src/pormake/assembly/linker_states.py` | No atom may differ by more than this. It is a third of a bond length, so no two atoms can be mixed up |
 | `SCAN_STEP` | 5 | `src/pormake/assembly/linker_images.py` | Step (degrees) of the twist of a set of linkers. The best one is then refined to 1 degree |
 | `MAX_ALIKE` | 3 | `src/pormake/assembly/equivalence.py` | If even the largest possible group leaves several sets of linkers, this many groups are tried to give all sets the same surroundings |
@@ -239,7 +239,7 @@ because three methyl groups meet in each of its windows. Linkers that already di
 | `STEP` | 5 | `src/pormake/assembly/methyl_symmetry.py` | Degrees between the turns that are compared. Mirror planes ask for multiples of 30 |
 | `SMALL_STEPS` | 0, 1, -1, 2, -2, 3, -3 | `src/pormake/assembly/methyl_symmetry.py` | Turns (degrees) that are tried from the best one, by groups that no mirror plane holds |
 | `MARGIN` | 0.005 | `src/pormake/assembly/methyl_symmetry.py` | Hydrogen atoms are kept apart by this fraction of the van der Waals distance more than needed. Otherwise many would lie at the limit, and rounding would decide whether they overlap |
-| `OTHER_BLOCK_WEIGHT` | 4 | `src/pormake/assembly/methyl_symmetry.py` | How much more an overlap counts between blocks than within one. `info["min_contact"]` only knows the first kind. With 1, neighbouring groups of one ring mesh at the cost of other blocks: the closest contact of `fcu` with `N419` and `E205` was 0.690, with 4 it is 0.732 |
+| `OTHER_BLOCK_WEIGHT` | 4 | `src/pormake/assembly/methyl_symmetry.py` | How much more an overlap counts between blocks than within one. `info["min_contact"]` only knows the first kind. With 1, neighboring groups of one ring mesh at the cost of other blocks: the closest contact of `fcu` with `N419` and `E205` was 0.690, with 4 it is 0.732 |
 | `REPULSION_WEIGHT` | 0.01 | `src/pormake/assembly/methyl_symmetry.py` | Weight of the inverse twelfth power of the distance, as a fraction of the van der Waals distance. It chooses between turns without any overlap, and is too small to cause one |
 | `SAME_CONTACT` | 0.002 | `src/pormake/assembly/methyl_choice.py` | If atoms overlap, a symmetric arrangement may have a closest contact that is lower by this. If it is even lower and the overlaps are more than before, the groups stay as they were |
 | `MIN_ARM`, `FADING`, `MIN_DIRECTION` | 0.3, 0.3, 0.05 | `src/pormake/assembly/methyl_symmetry.py` | Atoms closer to the axis of a group than the first (ångström) do not tell where 0 degrees is. The influence of others falls by a factor of e with every step of the second (ångström). If what is left is below the third, as a fraction, a mirror plane tells it |
@@ -268,11 +268,11 @@ derivative.
 | `SAME_CELL` | 1e-3 | `src/pormake/assembly/settling.py` | A cell whose vectors are within this fraction of a symmetric one has the symmetry already |
 | `JOINT_PRECISION` | 1e-3 | `src/pormake/assembly/settling.py` | Largest norm of all weighted gaps, bends and differences of half lengths together for an exact fit. One gap or difference of 0.0001 Å or one bend of 0.015 degrees is as large. That is less than the errors of the blocks and more than those of the solver. It is also the smallest singular value of a rigid fit: with a smaller one, a motion of a whole ångström or radian would go unnoticed |
 | `TURN_LIMITS` | 20, 5, 1 | `src/pormake/assembly/candidates.py` | Largest turn (degrees) of a block when an arrangement is made symmetric. The first value that gives a symmetry is used, and the others as alternatives |
-| `MAX_ASYMMETRY` | 0.2 | `src/pormake/assembly/block_images.py` | A block has a symmetry if its connection points deviate by less than this (ångström). Paddle wheels from crystals are no exact squares, and the cell of HKUST-1 with such a one is cubic nevertheless |
+| `MAX_ASYMMETRY` | 0.2 | `src/pormake/assembly/block_images.py` | A block has a symmetry if its connection points deviate by less than this (ångström). Paddlewheels from crystals are no exact squares, and the cell of HKUST-1 with such a one is cubic nevertheless |
 | `MAX_ATOM_SHIFT` | 0.6 | `src/pormake/assembly/block_images.py` | The same for its atoms |
 | `PART_TOLERANCES` | 0.2, 0.05, 0.01 | `src/pormake/assembly/joint_net.py` | Layers in one cell and nets that interpenetrate are not joined, so where they are is measured. They have a symmetry if every block is this close to the image of another one, in units of the distance between joined blocks. The first value that gives a group is used, and the parts are moved to where the symmetry is exact |
 | `SAME_LENGTH` | 1e-3 | `src/pormake/assembly/joint_net.py` | Lattice vectors of a net are equally short if they differ by less than this fraction. Of these, the net alone chooses the ones that all calculations use |
-| `SAME_PLACE` | 1e-6 | `src/pormake/assembly/joint_net.py` | Two linkers side by side between the same nodes have the same mean of their neighbours. Blocks closer than this fraction of the lattice vectors are at one place, and then the arrangement is found without the symmetry of the net, because a place does not tell which block is the image. Rounding errors are about 1e-15 |
+| `SAME_PLACE` | 1e-6 | `src/pormake/assembly/joint_net.py` | Two linkers side by side between the same nodes have the same mean of their neighbors. Blocks closer than this fraction of the lattice vectors are at one place, and then the arrangement is found without the symmetry of the net, because a place does not tell which block is the image. Rounding errors are about 1e-15 |
 | `MAX_IMAGES` | 1,000,000 | `src/pormake/assembly/joint_symmetry.py` | Bound for the operations times the blocks of one net; limits memory |
 | `HINGE_WEIGHT` | `BEND_WEIGHT / 12` | `src/pormake/assembly/rigid_blocks.py` | How strongly a single atom between two blocks, such as the oxygen of a zeolite, keeps its angle. Five silica crystals have 139 to 160 degrees there. Their cells change by less than 1 % for weights between 0.4 and 3 |
 | `MIN_BEND` | 15 | `src/pormake/assembly/rigid_blocks.py` | A linker is bent if its two bonds deviate from a straight line by more than this (degrees). Then the side to which it points is searched |
@@ -308,7 +308,7 @@ if all of this together is less than `JOINT_PRECISION`.
 
 An exact fit is kept only if it is rigid. For *n* blocks, the blocks and the cell have
 6*n* + 6 motions. Three of them move the whole structure, and each joint fixes five at most.
-The centre of the first block is held, and all other columns of the Jacobian have to be
+The center of the first block is held, and all other columns of the Jacobian have to be
 independent. This tells whether the arrangement can move, not whether there is another one.
 
 Each fit takes at most `MAX_STEPS`, and only models within `MAX_DENSE` are tried. Layers, fixed
@@ -380,7 +380,7 @@ arrangement in Im-3m with a strain of 0.039. In I-43m, one of its subgroups, the
 from 29.15 to 28.48 ångström and the strain falls to 0.0015.
 
 Blocks that were cut from crystals are never quite symmetric, and a lopsided cell can absorb
-this. With a paddle wheel from a crystal, the first cell of HKUST-1 therefore looks better than the
+this. With a paddlewheel from a crystal, the first cell of HKUST-1 therefore looks better than the
 cubic one by 0.003 per joint.
 So the rule also holds for a symmetric arrangement against the given one, but only if the
 symmetric one is as good with blocks that are made exactly symmetric.
@@ -391,19 +391,19 @@ Two sources can describe the same net with other lattice vectors, another order 
 or another orientation. So all calculations use a description that depends on the net alone
 (`src/pormake/assembly/joint_net.py`), and the result is turned back in the end. A net with
 symmetry still leaves a choice. For symmetric blocks it does not matter, but the connection points
-of a paddle wheel from a crystal are no exact square. So the arrangement that was
+of a paddlewheel from a crystal are no exact square. So the arrangement that was
 found is compared with its images under all operations of the net.
 
 The arrangements that the builder made on 32 nets, with bent and straight linkers, were each
 described in three ways. 31 settled to the same structure each time. The other one was `nbo` with a
-paddle wheel from a crystal and a single oxygen atom, which folds up: its strain was 0.23 or 0.27,
+paddlewheel from a crystal and a single oxygen atom, which folds up: its strain was 0.23 or 0.27,
 and the volumes differed by 5 %. With the exact square `N409`, seven descriptions give one result.
 
 The arrangement from which settling starts must not depend on the names either. The builder looks
 for the operations that keep the net and its blocks (`typed_by_blocks` in
 `src/pormake/assembly/equivalence.py`). It does not ask which slots the source calls equivalent. A file
 without a space group gives every node a type of its own, so hardly any operation was left, and
-linkers and paddle wheels lay in any way. Of 24 structures on well known nets, each described in
+linkers and paddlewheels lay in any way. Of 24 structures on well known nets, each described in
 four ways, 10 depended on the description before and 4 do now. Of 28 with random nodes and
 symmetric linkers, it was 12 and is 9. The types of the source count only if `permutations` are
 given, as for a crystal that was taken apart: such a net describes one structure.
@@ -467,7 +467,7 @@ enough: `soc` is drawn with square nodes, the linker is a rectangle, and it is o
 the blocks have settled, it has the least strain of all.
 
 Some nets are not tried. Different blocks must alternate, so a net is left out if that is impossible on
-it: `tfz` came first for copper paddle wheels and BTC, with paddle wheels bonded to each other. Nets that
+it: `tfz` came first for copper paddlewheels and BTC, with paddlewheels bonded to each other. Nets that
 consist of several separate ones and names with `-b` whose plain name is found are left out, too.
 
 One rod has the same period on every node. Turn it about its axis in the same 5 degree steps as
@@ -539,7 +539,7 @@ chooses what is built, and then the strain decides.
 | `MAX_GAP` | 0.5 | `src/pormake/rods_sheets/block_net.py` | A joint with a larger gap is not a bond any more, and the build is refused |
 | `MAX_BEND` | 30.0 | `src/pormake/rods_sheets/block_net.py` | The same for the bend. An ion in the middle of a ring has no direction to it, so this joint has no bend |
 | `LARGE_BEND` | 10.0 | `src/pormake/rods_sheets/joint_doubts.py` | A smaller bend disappears when the structure is relaxed. With a larger one, larger cells are tried, and there is a warning if it stays |
-| `WORTH` | 0.5 | `src/pormake/rods_sheets/larger_cells.py` | A larger cell is taken if at most this much of the misfit is left for each cell of the net. Where neighbours differ in the crystal, almost nothing is left (SBMOF-1: bends of 3 and not 25 degrees). The rod of MIL-53(Al), whose crystal has one kind, gains nothing |
+| `WORTH` | 0.5 | `src/pormake/rods_sheets/larger_cells.py` | A larger cell is taken if at most this much of the misfit is left for each cell of the net. Where neighbors differ in the crystal, almost nothing is left (SBMOF-1: bends of 3 and not 25 degrees). The rod of MIL-53(Al), whose crystal has one kind, gains nothing |
 | `EQUAL_ENDS` | 1e-3 | `src/pormake/rods_sheets/periodic_joints.py` | A linker whose ends can be exchanged this well (ångström, or parts of a unit vector) is tried in one direction on the first search. 65 of the 235 bundled linkers with two ends qualify. Gaps in a crystal are much larger |
 | `BEAM_WIDTH` | 300 | `src/pormake/rods_sheets/combining.py` | Partial arrangements kept during the search. In 114 builds, a search four times wider found nothing better |
 | `N_REFINED` | 48 | `src/pormake/rods_sheets/combining.py` | Arrangements that are refined afterwards, and the most that `build_all` returns. 16 are too few when each straight linker can turn in several ways |
@@ -595,19 +595,19 @@ and crystals that are built again.
 | `_ROUNDS` | 12 | `src/pormake/rods_sheets/block_net.py` | How often blocks are turned and joints closed before all is relaxed together. With 4 or 40 rounds, no arrangement of 79 crystals differed by 0.05 ångström |
 | `_ARM` | 0.5 | `src/pormake/rods_sheets/block_net.py` | Converts a bend into a length in these rounds, as `BEND_LENGTH` does |
 | `_PERIOD_FACTOR`, `_STAY_FACTOR` | 30, 1e-3 | `src/pormake/rods_sheets/block_net.py` | The same as `PERIOD_WEIGHT` in these rounds, and a slight wish to stay, which decides only what no joint does |
-| `_TURN_STEP` | 30 | `src/pormake/rods_sheets/block_net.py` | Step in which linkers with two neighbours are turned about the line between them |
+| `_TURN_STEP` | 30 | `src/pormake/rods_sheets/block_net.py` | Step in which linkers with two neighbors are turned about the line between them |
 | `HOLD_WEIGHT` | 1e-3 | `src/pormake/assembly/resting_blocks.py` | Weight of the squared way (square ångström) of a separate net or a layer from its place when some blocks of a crystal are exchanged. No joint says where they are. Without it, the layers of Zn-bdc-dmf slip by 0.8 ångström when its linker is exchanged for the same one. From 1e-3 to 0.1 their step stays within 0.003 ångström, and the lengths and contacts of COF-300 with other linkers do not change |
 | `NODE_DISTANCE` | 0.01 | `src/pormake/rods_sheets/block_framework.py` | Two blocks with the same middle, such as rods that wind around each other, get nodes that are this far apart (fraction of the cell). Nets are refused if two nodes are closer than 0.002. No atom moves |
 | `BEAM_WIDTH`, `FIRST_WIDTH` | 100, 400 | `src/pormake/rods_sheets/wiring.py` | Partial choices of partners that are kept, and those after the first bond of a block, which says little about its turn |
 | `MAX_ENTRIES` | 1_500_000 | `src/pormake/rods_sheets/wiring.py` | Work per layer across the ways to share bonds. A new turn counts one row per choice. A new bond counts one row per joint of each partial choice. Each row has one entry per block and three for the cell. Stop before solving a batch that exceeds the budget. A spread that triples the rod period can exhaust it before even one draft is done |
 | `MAX_SITES` | 64 | `src/pormake/rods_sheets/rod_neighbors.py` | Rod points in a cell for the second search. This bounds the matrix of angles between bonds at 4096 entries |
-| `MAX_TRIALS` | 10_000 | `src/pormake/rods_sheets/rod_neighbors.py` | Rod frames, direct pairs, finite turns, orders of sites or neighbours and choices of groups tried in total per cell and pass. Count even rejected choices because repeated directions can give factorially many orders |
+| `MAX_TRIALS` | 10_000 | `src/pormake/rods_sheets/rod_neighbors.py` | Rod frames, direct pairs, finite turns, orders of sites or neighbors and choices of groups tried in total per cell and pass. Count even rejected choices because repeated directions can give factorially many orders |
 | `DIRECTION` | 0.002 | `src/pormake/rods_sheets/rod_patterns.py` | Difference of bond cosines when looking for a pair and distance between unit vectors when checking each bond. Nearly parallel pairs within this cosine of parallel or antiparallel do not determine a reliable turn |
 | `START_DIRECTION` | 0.08 | `src/pormake/rods_sheets/rod_patterns.py` | Tolerance in place of `DIRECTION` for proposing partners in the second pass. It allows a difference of about 4.6 degrees between unit vectors. In HOVGEG half the rods' points have no partner within 0.002. The final gap, bend and strain limits stay the same |
 | `SAME_AXIS` | 0.05 | `src/pormake/rods_sheets/rod_patterns.py` | Two projected origins this close (ångström) can be on one rod. Other joints must close within this distance per coordinate modulo whole periods in the first pass, and within `MAX_GAP` after a least squares fit in the second. Refuse cells compressed below this along any direction in the layer |
-| `MAX_ERROR`, `MAX_ANGLE` | 0.1, 0.25 | `src/pormake/rods_sheets/rod_neighbors.py` | To compare a group with the layer net, align both sets of centred vectors in the plane. Keep groups with one minus their normalised inner product below the first limit, and with turns agreeing within the second (radians). The net may give ideal angles even for a distorted layer. The gap and bend limits on the actual joints still apply |
+| `MAX_ERROR`, `MAX_ANGLE` | 0.1, 0.25 | `src/pormake/rods_sheets/rod_neighbors.py` | To compare a group with the layer net, align both sets of centerd vectors in the plane. Keep groups with one minus their normalised inner product below the first limit, and with turns agreeing within the second (radians). The net may give ideal angles even for a distorted layer. The gap and bend limits on the actual joints still apply |
 | `N_SOLVED` | 24 | `src/pormake/rods_sheets/wiring.py` | Complete choices that are relaxed with their atoms |
-| `MAX_DIVISIONS`, `MAX_SPREADS` | 24, 16 | `src/pormake/rods_sheets/wiring.py`, `src/pormake/rods_sheets/along_rods.py` | Ways to share the connection points of a finite block, and of all rods, among their neighbours. The best ones for the directions in the net are tried |
+| `MAX_DIVISIONS`, `MAX_SPREADS` | 24, 16 | `src/pormake/rods_sheets/wiring.py`, `src/pormake/rods_sheets/along_rods.py` | Ways to share the connection points of a finite block, and of all rods, among their neighbors. The best ones for the directions in the net are tried |
 | `HALFWAY` | 0.25 | `src/pormake/rods_sheets/wiring.py` | A linker that reaches a rod between two places is tried at both from this part of a period on |
 | `MAX_ORDERED`, `N_TURNS` | 6, 500 | `src/pormake/rods_sheets/wiring.py` | Up to 6 connection points, all orders of them are looked at. For more, the orders come from 500 directions |
 | `SAME_POINTS` | 0.3 | `src/pormake/rods_sheets/wiring.py` | Two orders are the same if the block is symmetric within this (ångström) |
@@ -629,7 +629,7 @@ and crystals that are built again.
 | --- | --- | --- | --- |
 | `_STEPS` | 3, 0.3, 0.03, 0.003 | `src/pormake/decomposer/taking_places.py` | Steps (degrees) in which a new linker is turned about the line between its ends until it lies like the old one |
 | `_MARGIN` | 0.05 | `src/pormake/decomposer/taking_places.py` | Turns that cost less than this more than the best one after the first steps are followed to the end |
-| `_ATOM_WEIGHT` | 0.1 | `src/pormake/decomposer/taking_places.py` | What it costs if no atom is where one of its element was. It decides between ways that suit the neighbours equally well |
+| `_ATOM_WEIGHT` | 0.1 | `src/pormake/decomposer/taking_places.py` | What it costs if no atom is where one of its element was. It decides between ways that suit the neighbors equally well |
 | `_FAR` | 1.0 | `src/pormake/decomposer/taking_places.py` | Atoms farther apart than this (ångström) are not at the same place at all |
 | `_HAND_GAIN` | 1e-3 | `src/pormake/decomposer/taking_places.py` | The hand that was asked for is kept unless the other one costs less by this much |
 | `_SAME_COST` | 1e-6 | `src/pormake/decomposer/taking_places.py` | Ways whose costs differ by less are equally good, and a rule chooses among them, not rounding. With 1e-4, the cluster of Zn₂(bdc)₂(dabco) would be laid as its own mirror image, which costs 1e-5 more |
@@ -643,9 +643,9 @@ and crystals that are built again.
 
 The projection along parallel rods or sheets drops the corresponding
 coordinates of lattice translations in an integer basis. To compare two
-finite copies held by periodic neighbours, subtract the first neighbour's
+finite copies held by periodic neighbors, subtract the first neighbor's
 image from every image in the ordered list. Compare the unit, the resulting
-neighbours, the linkers and bond counts exactly. Average the centres after
+neighbors, the linkers and bond counts exactly. Average the centers after
 putting them in the same image. No distance cutoff decides which copies
 are one vertex. The cycles must span the remaining directions.
 
@@ -751,14 +751,14 @@ A block on a face belongs to both sides of the cell and is drawn on both. Bent l
 blocks up to 2 Å off the face, by the same length in a small cell and in a large one, while
 large nets have blocks that are closer to a face without being on it. So neither a length nor
 a share of the cell can tell them apart. `src/pormake/web/static/render/faces.js` asks the net
-instead: it puts every block in the middle between its neighbours, which only depends on the
+instead: it puts every block in the middle between its neighbors, which only depends on the
 bonds, and sees which blocks lie in one plane. The plane is on the face if the median of its
 blocks is.
 
 | Constant | Value | Meaning and reason |
 | --- | --- | --- |
 | `EXACT` | 0.1 Å | A plane this close to the face is on it. More than rounding, less than any distance between two planes of blocks |
-| `NEAR` | 1.2 Å | It may be this far away if it is alone there. The centre of a cluster with a group on one side is not on the node |
+| `NEAR` | 1.2 Å | It may be this far away if it is alone there. The center of a cluster with a group on one side is not on the node |
 | `CLEARLY` | 3 | Alone means that the next plane is this many times further away |
 | `MOST` | 0.15 | A block that is further from the face than this share of the cell is not repeated. Bent linkers in small cells reach 0.144 |
 | `SAME` | 1e-4 | Blocks have the same place in the net if they differ by less, in cell lengths. The equations are solved to 1e-8 |
@@ -769,7 +769,7 @@ none. A limit of 1 % of the cell misses 336, 3 % misses 92 and adds 34, and 1.2 
 and adds 14. Structures on `ths` are left out: bent linkers fold that net so much that its
 blocks have no plane any more. In 866 bundled nets, whose nodes are exactly in place, 710 of 260455 places beside a face count as on
 it (1 %: 1031, 3 %: 4746, 1.2 Å: 3640). There the net has another shape than the middle
-between the neighbours gives; one block more is drawn.
+between the neighbors gives; one block more is drawn.
 
 ## Limits of downloads and of the web page
 

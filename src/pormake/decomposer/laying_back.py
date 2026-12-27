@@ -132,7 +132,7 @@ def _lay_one(
             block.atoms.numbers[real] != crystal.atoms.numbers[member.atoms]
         ).any()
     ):
-        raise DecompositionError(f"{unit.name} has other atoms")
+        raise DecompositionError(f"{unit.name} has different atoms")
     index = {i: k for k, i in enumerate(fragment.atoms)}
     # From the atoms of the block to those of the fragment.
     order = np.empty(len(is_real), dtype=int)
@@ -245,7 +245,7 @@ def fit_period(
         or round(abs(np.linalg.det(whole))) != 1
         or (misfit > _PERIOD_ERROR * np.linalg.norm(moved, axis=1)).any()
     ):
-        raise DecompositionError(f"{unit.name} has another period")
+        raise DecompositionError(f"{unit.name} has a different period")
     return matrix, steps
 
 
@@ -266,9 +266,9 @@ def _judge(
     atoms = np.argmax(distances[real] - limits[real])
     if distances[real][atoms] > limits[real][atoms]:
         raise DecompositionError(
-            f"{unit.name} has another shape, its atom for "
+            f"{unit.name} has a different shape; its atom for "
             f"{crystal.labels[member.atoms[atoms]]} is "
-            f"{distances[real][atoms]:.1f} Å from its place"
+            f"{distances[real][atoms]:.1f} Å from the position in the crystal"
         )
     raise DecompositionError(
         f"a connection point of {unit.name} is {distances[points].max():.1f} Å "
@@ -312,7 +312,7 @@ def follow_edges(
         stops.append((network.vertices[edge.ends[1]], edge.cell))
         visited.update(step.fragment for step in edge.steps)
         if len(stops) != len(edge.bonds):
-            raise DecompositionError("an edge of the net has a gap")
+            raise DecompositionError("an edge of the net is missing a bond")
         for (there, place), pairs in zip(stops, edge.bonds, strict=True):
             for p, q in pairs:
                 _follow(crystal, part, (here, cell, p), (there, place, q))
@@ -352,7 +352,7 @@ def _follow(
     reached = subtract(add(add(cell, one.cell_of[i]), image), other.cell_of[j])
     lattice = lattice_basis([*one.lattice, *other.lattice])
     if reduce_cell(subtract(reached, place), lattice) != HOME:
-        raise DecompositionError("an edge of the net leads into another cell")
+        raise DecompositionError("an edge of the net leads to a different cell")
 
 
 def _check_lattice(network: Network) -> None:
@@ -362,7 +362,7 @@ def _check_lattice(network: Network) -> None:
     if (network.images @ network.basis != cells).any() or lattice_basis(
         rows
     ) != lattice_basis(network.part.piece.lattice):
-        raise DecompositionError("the net repeats in another way")
+        raise DecompositionError("the net has a different lattice")
 
 
 def misnamed(framework: FrameworkNet) -> list[str]:

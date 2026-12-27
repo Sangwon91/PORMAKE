@@ -50,7 +50,7 @@ Windows, run `make` in Git Bash.
 | Add a net or building block | `src/pormake/database/`, see [data-sources.md](data-sources.md#how-to-add-or-correct-a-bundled-net) |
 | Change how a block is fitted to a slot | `src/pormake/assembly/locator.py`, or pass your own object to `Builder(locator=...)`. The builder then keeps the orientations it returns |
 | Change how the net is resized | `src/pormake/assembly/scaler.py`, or pass your own object to `Builder(scaler=...)` |
-| Change how one linker turns to suit its neighbours | `src/pormake/assembly/twist.py`, and `src/pormake/assembly/laying_linkers.py` where atoms overlap |
+| Change how one linker turns to suit its neighbors | `src/pormake/assembly/twist.py`, and `src/pormake/assembly/laying_linkers.py` where atoms overlap |
 | Change how equivalent linkers are made alike | `src/pormake/assembly/equivalence.py`; for nodes `src/pormake/assembly/regular_nodes.py` |
 | Add a coordination for nodes of one atom | `GEOMETRIES` in `src/pormake/blocks/single_atoms.py` |
 | Change how long the bonds of a metal are | `src/pormake/blocks/metal_bonds.py`, see [data-sources.md](data-sources.md#nodes-of-one-atom) |

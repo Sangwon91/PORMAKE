@@ -97,7 +97,7 @@ def test_what_names_no_element_is_no_atom(tmp_path, symbol, label, formula):
     assert [site.label for site in content.sites] == ["C1"]
     ((name, reason),) = content.skipped
     assert name == label
-    assert "is no element" in reason
+    assert "is not an element" in reason
     assert any(label in note for note in content.notes)
 
 

@@ -43,7 +43,10 @@ def with_hydrogen(
     left = sum(m.count for m in missing if m.directions is None)
     note = f"{n_new} hydrogen atoms were added to carbon atoms."
     if left:
-        note += f" {left} others were not, because groups that turn hold them."
+        note += (
+            f" {left} others were not, because they belong to groups that can "
+            "rotate."
+        )
     return Crystal(
         crystal.name,
         crystal.atoms + hydrogen,

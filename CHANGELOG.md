@@ -9,45 +9,43 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changes that affect existing scripts
 
-From version 1.0 on, scripts keep running until version 2.0. The README tells
-[what this promise includes](./README.md#what-stays-the-same-in-new-versions).
+From version 1.0 on, scripts that work keep working until version 2.0. The README explains [what
+this promise includes](./README.md#what-stays-the-same-in-new-versions).
 
-Apart from the eight nets below, slot numbers are the same as in 0.2.3, so
-`bbs[33] = block` still means the same slot. The names of the public classes and
-methods are the same as well, but for the older decomposer. Please check these points:
+Apart from the eight nets below, slot numbers are the same as in 0.2.3, so `bbs[33] = block` still
+means the same slot. The names of the public classes and methods are the same as well, except for
+the older decomposer. Please check these points:
 
-- **Building blocks that you extracted with the decomposer can be wrong.** In a crystal
-  whose cell angles are not all 90°, `pormake.experimental.decomposer` put the
-  connection points (`X`) in the wrong place; the other atoms are right. In the bundled
-  blocks, the error was 0.4 Å in the median and up to 1.2 Å. In any crystal, an atom with
-  several cut bonds got only one `X`, and a metal cluster that is bonded directly to its
-  own copy in the next cell got none for these bonds. PORMAKE cannot correct your files.
-  *What to do:* extract these blocks again with `pormake.decompose`, and build again what
-  you built from them.
-- **`pormake.experimental` is gone.** `pormake.decompose` does what its `MOFDecomposer` did.
-  *What to do:* change the script as [below](#removed).
-- **A framework can have several cells of the net.** The blocks of MOF-5 and others only
-  suit each other if neighbors alternate, which one cell of `pcu` cannot hold. `Builder` then
-  builds on a doubled cell as well and returns that structure if it is clearly less
-  strained: MOF-5 comes out with 424 atoms in Fm-3m, as in the crystal, and no longer with 53
-  atoms and rings that are twisted by 90°. `info["supercell"]` tells how many cells there
-  are. The slots of the net keep their numbers, and those of the other cells follow. The same
-  is done for bent linkers if strain is left, as in metal formates on `pcu` or for
-  isophthalate between paddle wheels on `sql`. *What to do:* nothing, or pass
+- **Building blocks that you extracted with the decomposer can be wrong.** In a crystal whose cell
+  angles are not all 90°, `pormake.experimental.decomposer` put the connection points (`X`) in the
+  wrong place; the other atoms are right. In the bundled blocks, the median error was 0.4 Å, and
+  the largest 1.2 Å. In any crystal, an atom with several cut bonds got only one `X`, and a metal
+  cluster bonded directly to its periodic image in the next cell received no `X` for those bonds.
+  PORMAKE cannot correct your files. *What to do:* extract these blocks again with
+  `pormake.decompose`, and rebuild the structures that use them.
+- **`pormake.experimental` is gone.** `pormake.decompose` does what its `MOFDecomposer` did. *What
+  to do:* update your scripts as shown [below](#removed).
+- **A framework can be built on a supercell of the net.** The blocks of MOF-5 and others only fit
+  together if neighbors alternate, which a single unit cell of `pcu` cannot accommodate. `Builder`
+  then builds on a doubled cell as well and returns that structure if it is clearly less strained:
+  MOF-5 comes out with 424 atoms in Fm-3m, as in the crystal, and no longer with 53 atoms and
+  rings that are twisted by 90°. `info["supercell"]` gives the repeat counts along the three cell
+  axes. The slots of the first cell keep their numbers, and those of the added cells follow. The
+  same is done for bent linkers if strain remains, as in metal formates on `pcu` or for
+  isophthalate between paddlewheels on `sql`. *What to do:* nothing, or pass
   `max_enlarged_atoms=0` to always keep the cell of the net.
-- **653 of the 867 bundled building blocks have changed, so cells have another size.**
-  570 of them had the error described above. 58 others were drawn by hand with 1.54 Å for
-  every bond, benzene rings and triple bonds included, which made cells up to 5 % too
-  large. The names, and the indices of all atoms, are the same.
-  [Below](#corrected-building-blocks) is the full list. *What to do:* do not mix
-  structures of this version with older ones in one study. To repeat an old result, take the
-  old file from the repository, for example with
+- **653 of the 867 bundled building blocks have changed, so unit cell sizes change.** 570 of them
+  had the error described above. 58 others were drawn by hand with 1.54 Å for every bond, benzene
+  rings and triple bonds included, which made cells up to 5 % too large. The names, and the
+  indices of all atoms, are the same. [Below](#corrected-building-blocks) is the full list. *What
+  to do:* do not mix structures from this version with older ones in the same study. To reproduce
+  an old result, take the old file from the repository, for example with
   `git show v0.2.3:src/pormake/database/bbs/E14.xyz > E14.xyz`, and load it with
-  `BuildingBlock("E14.xyz")`, or give a folder of such files to `Database(bb_dir=...)`. Then
-  build with `settle=False` and `max_enlarged_atoms=0`, because the old blocks settle in cells
-  of another size, too.
+  `BuildingBlock("E14.xyz")`, or give a folder of such files to `Database(bb_dir=...)`. Then build
+  with `settle=False` and `max_enlarged_atoms=0`, because settling also changes the cell size for
+  the old blocks.
 
-  | Material | Built by 0.2.3 (Å) | Now (Å) | Crystal (Å) |
+  | Material | Cell lengths in 0.2.3 (Å) | Now (Å) | Crystal (Å) |
   | --- | --- | --- | --- |
   | HKUST-1 | 27.14 | 26.37 | 26.34 |
   | MOF-5 | 26.49 | 25.93 | 25.82 |
@@ -55,48 +53,45 @@ methods are the same as well, but for the older decomposer. Please check these p
   | UiO-67 | 26.16, 27.99, 27.73 | 26.90 | 26.88 |
 
   The crystals are cited in the [Handbook](./docs/handbook/verification.md#check-a-build-by-hand).
-- **59 building blocks have atoms that they lacked, so the composition of their structures
-  changes.** Crystal structures often omit hydrogen atoms, and these blocks were cut from such
-  ones. 57 got hydrogen atoms: on water at metal atoms, on hydroxide, on nitrogen, on
-  acids and alcohols, and in CH₂ and CH₃ groups. `N356` got the second oxygen atom of a
-  carboxylate, and `N448` the two of the uranyl ion. The best known one is `N419` of UiO-66:
+- **Missing atoms were added to 59 building blocks, changing the composition of their
+  structures.** Crystal structures often omit hydrogen atoms, and these blocks were cut from such
+  crystals. 57 received hydrogen atoms: on metal-bound water, hydroxide, nitrogen, acids,
+  alcohols, and CH₂ and CH₃ groups. `N356` received the second oxygen atom of a carboxylate, and
+  `N448` received the two oxygen atoms of the uranyl ion. The best known one is `N419` of UiO-66:
   its Zr₆ cluster has four oxides and four hydroxides now, Zr₆O₄(OH)₄ instead of Zr₆O₈.
-  [Below](#corrected-building-blocks) is the full list. The names, the connection points, and
-  the places and indices of all other atoms but 16 hydrogen atoms are the same. *What
-  to do:* nothing, or `Database(repaired=False)` for these blocks without the added atoms, to
+  [Below](#corrected-building-blocks) is the full list. The names, the connection points, and the
+  positions and indices of all other atoms except 16 hydrogen atoms are unchanged. *What to do:*
+  nothing, or load these blocks without the added atoms with `Database(repaired=False)`, to
   compare with older structures. That option does not undo the corrections of the connection
   points above.
-- **Saved `permutations` no longer apply.** The order in which a node lists its
-  neighbors is now defined: by ascending slot number. Before, it came from an
-  unstable sort. *What to do:* build once without `permutations`, and save
-  `framework.info["permutations"]` again. A warning appears when a permutation
-  fits much worse than the best one.
-- **Structures have another geometry.** Linkers, and nodes that fit their slot in
-  several ways, are now turned so that neighboring groups have the angle they prefer: a
-  carboxylate lies in the plane of a benzene ring, and two rings are twisted by about
-  40°. Bent linkers such as imidazolate turn so that their bonds continue those of the
-  nodes. Node blocks can lie slightly off the node positions of the net if that closes gaps
-  between blocks, but not if it pushes atoms into each other. Linkers and clusters that the
-  net makes equivalent are turned alike, so most structures have more symmetry. If the bonds
-  are still bent after the blocks settled, a few other orientations of the nodes are tried.
-  Which atoms are bonded does not change. *What to do:* nothing, or pass
-  `optimize_orientation=False` to `Builder.build` or `build_by_type` to keep the
-  orientation arbitrary and the nodes in place, as before.
+- **Saved `permutations` no longer apply.** The order in which a node lists its neighbors is now
+  well defined: by ascending slot number. Before, it came from an unstable sort. *What to do:*
+  build once without `permutations`, and save `framework.info["permutations"]` again. A warning
+  appears when a permutation fits much worse than the best one.
+- **The geometry of structures has changed.** Linkers, and nodes that fit their slot in several
+  ways, are now rotated so that neighboring groups adopt their preferred dihedral angle: a
+  carboxylate lies in the plane of a benzene ring, and two rings are twisted by about 40°. Bent
+  linkers such as imidazolate rotate so that their bonds align with those of the nodes. Node
+  blocks can shift slightly off the node positions of the net if that closes gaps between blocks
+  without making atoms overlap. Linkers and clusters that are equivalent in the net are oriented
+  in the same way, so most structures have higher symmetry. If the bonds are still bent after the
+  blocks have settled, a few other orientations of the nodes are tried. Which atoms are bonded
+  does not change. *What to do:* nothing, or pass `optimize_orientation=False` to `Builder.build`
+  or `build_by_type` to keep the orientation arbitrary and the nodes in place, as before.
 
-  58 structures were built with 0.2.3 and with this version, but without the next point
-  (`settle=False`). The longest bond between two
-  blocks fell from 1.70 to 1.56 Å in the median, and from 7.69 to 3.95 Å in the worst
-  structure. Atoms closer than half the sum of their van der Waals radii occur in 8
-  structures instead of 28, and no cell collapses any more (2 before). In 8 structures the
-  nodes fit slightly worse (`max_rmsd`), in 8 others better.
-- **Blocks move off the lines of the net, and cells change with them.** Until now, every
-  linker lay on the straight line between two nodes, which bends the bonds of a linker that
-  is itself bent. Now all blocks settle in the end: they move and turn as a whole, together
-  with the cell, until the bonds between them have the right length and direction. Which
-  atoms are bonded, the hand of each block and the permutations stay the same. *What to do:*
-  nothing, or pass `settle=False` to keep the blocks on the lines.
+  58 structures were built with 0.2.3 and with this version, here without the settling described
+  next (`settle=False`). The longest bond between two blocks fell from 1.70 to 1.56 Å in the
+  median, and from 7.69 to 3.95 Å in the worst structure. Atoms closer than half the sum of their
+  van der Waals radii occur in 8 structures instead of 28, and no cell collapses any more (2
+  before). In 8 structures the nodes fit slightly worse (`max_rmsd`), in 8 others better.
+- **Blocks move off the edges of the net, and the cell changes with them.** Until now, every
+  linker lay on the straight line between two nodes, which bends the bonds of a bent linker.
+  Now all blocks settle at the end of a build: they move and rotate as rigid units, together
+  with the cell, until the bonds between them have the right length and direction. Which atoms
+  are bonded, the handedness of each block and the permutations stay the same. *What to do:*
+  nothing, or pass `settle=False` to keep the blocks on the edges of the net.
 
-  | Material | On the lines (Å) | Settled (Å) | Crystal (Å) |
+  | Material | On the edges of the net (Å) | Settled (Å) | Crystal (Å) |
   | --- | --- | --- | --- |
   | ZIF-8 | 16.78 | 16.97 | 17.01 |
   | ZIF-7 | 23.77, 14.56 | 22.86, 15.70 | 22.99, 15.76 |
@@ -104,99 +99,99 @@ methods are the same as well, but for the older decomposer. Please check these p
 
   The cells of HKUST-1, MOF-5, IRMOF-10, UiO-66 and UiO-67 do not change. Of 114 structures with
   blocks chosen at random among those that fit the nodes, 105 changed. The median of the new
-  `info["strain"]` fell from 12.7 to 2.3, and atoms overlapped in 46 instead of 79. In none
-  did an overlap appear or grow. Of 94 structures whose symmetry was measured, 6 gained
-  some and 1 lost some. The blocks of that one do not suit its net.
+  `info["strain"]`, the average distortion of the bonds between blocks, fell from 12.7 to 2.3, and
+  atoms overlapped in 46 structures instead of 79. No overlap appeared or grew in any of them. Of
+  94 structures whose symmetry was measured, 6 gained symmetry and 1 lost some. The blocks of that
+  one do not fit its net.
 
-  Blocks that were cut from one crystal fit together without any gap or bend. If this fit
-  leaves nothing free to move, the builder keeps it, although a ring is then tilted against
-  the angle that it prefers, or the cell is smaller than the scaling of the net suggests. A
-  ring that can turn about its bonds still takes the angle that suits the atoms around it.
-- **`Builder` raises `ValueError` for blocks that cannot belong to the net:** a block with
-  the wrong number of connection points, a missing node block, a linker for a type of edge
-  that the net does not have, or a permutation that is not an order of the connection
-  points. Before, such a linker was left out without an error, and the other cases failed
-  later or gave a wrong structure. *What to do:* correct the input that the message names.
-- **Eight names now mean another net:** `dnv`, `fnf`, `msx`, `pti`, `tfm`, `xay`,
-  `xbo` and `ydq`. The files did not describe the nets that RCSR publishes under
-  these names. *What to do:* do not use old results under these names. The old nets
-  of four files have another name in RCSR: use `dnc` for the old `dnv`, `dnf` for
-  `fnf`, `zbd` for `xbo`, and `ydq-a` for `ydq`; their slot numbers can differ. RCSR
-  does not list the other four.
+  Blocks that were cut from the same crystal fit together without gaps or bent bonds. If this fit
+  leaves no degree of freedom, the builder keeps it, even if a ring is then tilted away from its
+  preferred angle or the cell is smaller than the scaling of the net suggests. A ring that is free
+  to rotate about its bonds still adopts the angle that fits the atoms around it.
+- **`Builder` raises `ValueError` for blocks that do not match the net:** a block with the wrong
+  number of connection points, a missing node block, a linker for an edge type that the net does
+  not have, or a permutation that is not a valid order of the connection points. Before, such a
+  linker was silently ignored, and the other cases failed later or gave a wrong structure. *What
+  to do:* correct the input that the message names.
+- **Eight names now refer to different nets:** `dnv`, `fnf`, `msx`, `pti`, `tfm`, `xay`, `xbo` and
+  `ydq`. The old files did not describe the nets that RCSR publishes under these names. *What to
+  do:* do not use old results under these names. Four of the old nets have different names in
+  RCSR: use `dnc` for the old `dnv`, `dnf` for `fnf`, `zbd` for `xbo`, and `ydq-a` for `ydq`;
+  their slot numbers can differ. RCSR does not list the other four.
 - **Five nets had wrong edges:** `hjm`, `sxt`, `ulf`, `yyz` and `dng-a`. Their names
   and slots are the same, but edges joined the wrong nodes. *What to do:* build
   structures on these nets again.
-- **Unknown names now lead to a download.** `Database.get_topology` asks RCSR for a
-  net that is not in the directory. *What to do:* nothing, or use
-  `Database(download=False)` or the environment variable `PORMAKE_OFFLINE=1` to
-  prevent any connection.
-- **A name that does not exist raises a subclass of `KeyError`**:
-  `TopologyNotFoundError` or `BuildingBlockNotFoundError`. Before, it was a plain
-  `Exception`. If a net is not bundled and RCSR cannot be reached, the error is a
-  `RcsrError`. *What to do:* nothing if you catch `Exception`.
-- **`write_cif` raises an error when it cannot write.** Before, it wrote a message
-  to the log and continued. A file that exists already is left alone. *What to do:*
-  catch the error if a script must continue.
-- **`write_cif` adds `.cif` to a name and never replaces a part of it.** `MOF-1.5` becomes
-  `MOF-1.5.cif`; before, it became `MOF-1.cif`. *What to do:* check scripts that read files
-  under the shortened name.
-- **`Builder.build` raises `TypeError` for an argument it does not know.** Before, a
-  misspelled argument was ignored. `accuracy`, `wrap` and `optimize_orientation` can
-  be given by name only.
-- **No `runtime.log` appears any more.** *What to do:* call
+- **Unknown names of nets now trigger a download.** `Database.get_topology` asks RCSR for a net
+  that is not in the directory. *What to do:* nothing, or use `Database(download=False)` or the
+  environment variable `PORMAKE_OFFLINE=1` to prevent any connection.
+- **A name that does not exist raises a subclass of `KeyError`**: `TopologyNotFoundError` or
+  `BuildingBlockNotFoundError`. Before, it was a plain `Exception`. If a net is not bundled and
+  RCSR cannot be reached, the error is an `RcsrError`. *What to do:* nothing if you catch
+  `Exception`.
+- **`write_cif` raises an error when it cannot write.** Before, it logged a message and continued.
+  An existing file is then left unchanged. *What to do:* catch the error if a script must
+  continue.
+- **`write_cif` appends `.cif` to a name without it and never replaces a part of the name.**
+  `MOF-1.5` becomes `MOF-1.5.cif`; before, it became `MOF-1.cif`. *What to do:* check scripts that
+  read files under the shortened name.
+- **`Builder.build` raises `TypeError` for an unknown argument.** Before, a misspelled argument
+  was ignored. `accuracy`, `wrap` and `optimize_orientation` are now keyword-only.
+- **PORMAKE no longer writes a `runtime.log`.** *What to do:* call
   `pm.log.start_file_log("runtime.log")` if you want the file.
 - **Python 3.12 or newer is required** (0.2.3 accepted 3.10).
 
 ### Added
 
-- Every net of [RCSR](http://rcsr.net) by name, including layers such as `hcb` and
-  `sql`. The data files are downloaded on first use and kept in a cache directory,
-  which `PORMAKE_CACHE_DIR` changes. `Database.rcsr_topology_list` lists the names
-  and `Database.update_topologies()` fetches newer files. ([#27], [#29]) Of the 4041 nets
-  of RCSR, 14 contradict themselves and are refused with a reason.
+- Every net of [RCSR](http://rcsr.net) by name, including 2D nets such as `hcb` and `sql`. The
+  data files are downloaded on first use and kept in a cache directory, which you can change with
+  `PORMAKE_CACHE_DIR`. `Database.rcsr_topology_list` lists the names and
+  `Database.update_topologies()` fetches newer files. ([#27], [#29]) Of the 4041 nets of RCSR, 14
+  have records that contradict themselves; they are rejected with an explanation.
 - `Database(rcsr_files=...)`: the data files of RCSR, given as paths or as text, for programs
   that cannot open a connection, such as Python in a web browser. Neither the network nor
   the cache directory is used then.
 - `Database.rcsr`: the `RcsrClient` that reads these data for a database.
 - `Database(repaired=False)` gives 53 bundled blocks without the atoms that were added to
   them, see [above](#changes-that-affect-existing-scripts).
-- `Database.find_topologies([3, 4])`: the nets for blocks with three and four connection points,
-  the simplest first, with those of RCSR. `pormake nets 3 4` and "Find nets for your blocks" on
-  the web page do the same. A net with two names, such as `raf` and `raa`, is there once.
-- `rank_nets(blocks, linker)` finds nets for finite blocks, layers for a rod and a stack for a
-  sheet. It builds the best matches and ranks them by strain. For the finite blocks of 22
-  crystals, the net of the crystal comes first in 19 cases and is among the first three in all.
-  The command and the web page do the same, also for block files of your own. Try
+- `Database.find_topologies([3, 4])` lists the nets for blocks with three and four connection
+  points, the simplest first, including those of RCSR. `pormake nets 3 4` and "Find nets for your
+  blocks" on the web page do the same. A net with two names, such as `raf` and `raa`, is listed
+  once.
+- `rank_nets(blocks, linker)` finds 3D nets for finite blocks, 2D nets for a rod, and the net
+  `stack()` for a sheet. It builds the best matches and ranks them by strain. For the finite
+  blocks of 22 crystals, the net of the crystal comes first in 19 cases and is among the first
+  three in all. The command and the web page do the same, also for your own block files. Try
   `pormake nets N16 --linker E14` or `pormake nets Zn-MOF-74 --linker dobdc-ring`.
-- `Builder.build` takes the saved `framework.info["permutations"]` as they are, without
-  turning the list into a dictionary first.
+- `Builder.build` accepts saved `framework.info["permutations"]` directly, without converting the
+  list to a dictionary first.
 - A [skill for AI agents](skills/pormake/SKILL.md) that tells them how to choose blocks, build with
   this version, and check the result.
-- Warnings that say what to do: when a block fits its slots poorly, and when
-  `build_by_type` bonds nodes of one type to each other because `edge_bbs` has no linker for
-  them. An explicit `None` there says that this is intended.
-- The option `copies` of `Database.get_topology`, `Topology` and `Topology.from_net`: the
-  number of interpenetrating nets. 12 woven nets of RCSR need it, because their record fits
-  two numbers, for example `database.get_topo("sql-ww", copies=2)`.
-- `.cgd` files in everything that Systre accepts for crystals: synonyms of the keywords,
-  fractions, old and short space group symbols, node labels at both ends of an edge. If a
-  line starts with the label of a node, the label has to be quoted. A net without edges in
-  its file gets those between nearest neighbors, as in Systre. If the next neighbors are
-  nearly as close (within 2 %), PORMAKE refuses the file and asks for a list of the edges.
-  Coordination sequences in the file are compared with the net.
-- Layers and rods as topologies. `Topology.periodicity` tells in how many directions
-  a net repeats.
-- Orientation of linkers and nodes. MOF-5 on `pcu * 2`, built from blocks that were cut
-  from its crystal, agrees with this crystal within 0.03 Å for every atom. `info` of a
-  framework has the new entries `twist_residuals`, `max_twist` and `mean_twist`: how far
-  the angles are from the preferred ones.
-- Equivalent linkers are turned alike. Where many turns of a linker are equally good, as
-  between single metal atoms, each one took its own before, and the structure had no symmetry.
-  Now the operations of the net relate them, as many as the shape of the linker allows. This
-  also sets the order of the ends of a linker that has two different ones. Clusters that fit in
-  several ways follow the symmetry of the net if that costs nothing. The idea comes from
-  [#28], which turned the farthest atom of a linker with the space group and let a force field
-  choose the angle. Here all atoms count, and no force field is needed.
+- Warnings that say what to do when a block fits its slots poorly, and when `build_by_type` bonds
+  nodes of the same type directly to each other because `edge_bbs` has no linker for them. An
+  explicit `None` there says that this is intended.
+- The option `copies` of `Database.get_topology`, `Topology` and `Topology.from_net`: the number
+  of interpenetrating nets. 12 woven nets of RCSR require it, because their records are consistent
+  with two numbers, for example `database.get_topo("sql-ww", copies=2)`.
+- The `.cgd` syntax that Systre accepts for crystals: synonyms of the keywords, fractions, old and
+  short space group symbols, and node labels at both ends of an edge. If a line starts with the
+  label of a node, the label must be quoted. If a file lists no edges, PORMAKE connects nearest
+  neighbors, as Systre does. If the next-nearest neighbors are nearly as close (within 2 %),
+  PORMAKE rejects the file and asks for a list of the edges. Coordination sequences in the file
+  are compared with the net.
+- 2D nets (layers) and 1D nets (rods) as topologies. `Topology.periodicity` gives the number of
+  directions in which a net repeats.
+- Orientation of linkers and nodes. MOF-5 on `pcu * 2`, built from blocks that were cut from its
+  crystal, agrees with this crystal within 0.03 Å for every atom. The `info` of a framework has
+  the new entries `twist_residuals`, `max_twist` and `mean_twist`: how far the dihedral angles are
+  from their preferred values.
+- Equivalent linkers are oriented in the same way. Where many orientations of a linker are equally
+  good, as between single metal atoms, each linker previously took one independently, and the
+  structure had no symmetry. Now the symmetry operations of the net relate as many linkers as the
+  shape of the linker allows. This also fixes the direction of a linker with two different ends.
+  Clusters that fit in several ways follow the symmetry of the net if that does not make the
+  structure worse. The idea comes from [#28], which turned the farthest atom of a linker with the
+  space group and let a force field choose the angle. Here all atoms count, and no force field is
+  needed.
 
   | Blocks, before they settle | Space group before | Now |
   | --- | --- | --- |
@@ -209,259 +204,261 @@ methods are the same as well, but for the older decomposer. Please check these p
 
   The hydrogen atoms of methyl groups are left out here. The next entry is about them.
 
-  In 87 builds with blocks chosen at random among those that fit, 40 gained symmetry and none
-  lost any. The median number of different atoms fell from 212 to 73, and that of the strain
+  In 87 builds with blocks chosen at random among those that fit, 40 gained symmetry and none lost
+  any. The median number of symmetry-independent atoms fell from 212 to 73, and the median strain
   from 3.9 to 3.4.
-- Methyl groups follow the symmetry of the structure. Each one turned to where it has room, so ZIF-8
-  was P1 with 276 different atoms. Now equivalent groups turn together, and all atoms of ZIF-8 have the
-  space group I-43m of the crystal, with 8 different atoms. Where a group lies on a twofold axis,
-  which three hydrogen atoms cannot have, the largest possible subgroup is kept. Fewer overlaps still
-  come before symmetry. No other atom moves. The hydrogen atoms of a group now have equal bond
-  lengths and angles, the mean of those in the block.
-- `Decomposition.verify()` no longer takes a turned methyl group for a linker that is out of place.
-  Its hydrogen atoms still count in `max_displacement`, but not in `without_twist` and the movements.
+- Methyl groups follow the symmetry of the structure. Before, each group rotated independently to
+  where it has room, so ZIF-8 was P1 with 276 symmetry-independent atoms. Now equivalent groups
+  rotate together, and all atoms of ZIF-8 have the space group I-43m of the crystal, with 8
+  symmetry-independent atoms. Where a group lies on a twofold axis, which three hydrogen atoms
+  cannot have, the largest possible subgroup is kept. Fewer overlaps still come before symmetry.
+  No other atom moves. The hydrogen atoms of a group now have equal bond lengths and angles, the
+  mean of those in the block.
+- `Decomposition.verify()` no longer mistakes a rotated methyl group for a misplaced linker. Its
+  hydrogen atoms still count in `max_displacement`, but not in `without_twist` and `movements`.
 - `BuildingBlock.find_symmetry` finds the point group that a block has within a tolerance, and
   `BuildingBlock.symmetrized` returns a copy that has it exactly. The option `symmetrize` of
-  `Builder.build` and `build_by_type`, which the page and `pormake build --symmetrize` have
-  as well, does this for all blocks of a structure, and `info["symmetrized"]` tells how far
-  atoms moved. It is off by default: of 52 structures, 18 got more symmetry and none lost any,
-  but the strain fell in 6 and rose in 9, and structures of known materials did not come
-  closer to their crystals.
-- Nodes of one atom for any element, by name: `N_octahedral_Fe`, `N_square_Cu`. There are 14
-  coordinations with 2 to 12 neighbors. The bonds of 46 metals are as long as in crystals.
-  `pormake.single_atom` makes such nodes with another distance of the connection points. The
-  web page offers them under **Single atom of any element**.
-- The option `settle` of `Builder.build` and `build_by_type`, on by default, and
-  `--no-settle` of `pormake build`: blocks and cell move until the bonds between blocks are
-  as good as they can be, see [above](#changes-that-affect-existing-scripts). New entries of
-  `info`: `settled`, `settled_symmetry` (the space group that was kept), `strain_before`,
-  `strain` and `folded`. A warning tells when the bonds are still badly strained afterwards.
-- Building blocks for zeolites and zeolitic imidazolate frameworks: tetrahedral atoms as
-  nodes (`N_tetrahedral_Zn`, and the same with Al, B, Cd, Co, Ge, P and Si, whose distances
-  come from crystals), and the bent linkers `E_oxide`, `E_imidazolate`, `E_2-methylimidazolate`, `E_2-nitroimidazolate` and
-  `E_benzimidazolate`.
-- Six linkers hold each metal with two atoms. A crystal with `E_oxalate`
-  can take `E_dioxidobenzoquinone`, `E_fluoranilate`, `E_chloranilate`,
-  `E_bromanilate` or `E_bipyrimidine` in its place. A warning explains
-  when a chelate was put on carboxylate carbon.
+  `Builder.build` and `build_by_type`, also on the web page and as `pormake build --symmetrize`,
+  does this for all blocks of a structure, and `info["symmetrized"]` says how far atoms moved. It
+  is off by default: of 52 structures, 18 gained symmetry and none lost any, but the strain fell
+  in 6 and rose in 9, and structures of known materials did not come closer to their crystals.
+- Single-atom nodes for any element, by name: `N_octahedral_Fe`, `N_square_Cu`. There are 14
+  coordination geometries with 2 to 12 neighbors. For 46 metals, the bonds are as long as in
+  crystals. `pormake.single_atom` makes such nodes with another distance of the connection points.
+  The web page offers them under **Single atom of any element**.
+- The option `settle` of `Builder.build` and `build_by_type`, on by default, and `--no-settle` of
+  `pormake build`: blocks and cell move until the bonds between blocks are distorted as little as
+  possible, see [above](#changes-that-affect-existing-scripts). New entries of `info`: `settled`,
+  `settled_symmetry` (the space group that was kept), `strain_before`, `strain` and `folded`. A
+  warning appears if the bonds are still badly strained afterwards.
+- Building blocks for zeolites and zeolitic imidazolate frameworks: tetrahedral atoms as nodes
+  (`N_tetrahedral_Zn`, and the same with Al, B, Cd, Co, Ge, P and Si, whose bond lengths come from
+  crystals), and the bent linkers `E_oxide`, `E_imidazolate`, `E_2-methylimidazolate`,
+  `E_2-nitroimidazolate` and `E_benzimidazolate`.
+- Six chelating linkers: each end binds a metal atom through two donor atoms. A crystal with
+  `E_oxalate` can take `E_dioxidobenzoquinone`, `E_fluoranilate`, `E_chloranilate`,
+  `E_bromanilate` or `E_bipyrimidine` in its place. A warning appears when a chelate is attached
+  to the carbon atom of a carboxylate.
 - Five nodes with three donor pairs build layers on `hcb`. For example,
   use `N_hexaiminotriphenylene` with `N_bischelate_Ni` on the edges for
   Ni₃(HITP)₂. The web page offers single atoms on edges too.
-- Linkers that bind a metal atom with nitrogen, for the nodes of one atom: `E_pyrazine`,
+- Linkers that bind metal atoms through nitrogen, for single-atom nodes: `E_pyrazine`,
   `E_pyrimidine`, `E_bipyridine`, `E_dipyridylethylene`, `E_dipyridylethane`,
-  `E_dipyridylacetylene`, `E_dipyridylbenzene` and `E_dichloroimidazolate`, the linker of
-  ZIF-71. They come from PORMAKE_v2 by geonho42.
-- Missing linkers and clusters: `remove_linkers` and `remove_nodes` leave blocks out by slot,
-  and caps (hydrogen, another element, or a block with one connection point) close the ends of
-  the neighbors. The block `C_water` is a cap for metal atoms, as far from them as in
-  crystals, and a warning says where hydrogen would make a hydride. With `metal_cap`, ends at metal
-  atoms get another cap than all others in the same call, such as water there and hydrogen
+  `E_dipyridylacetylene`, `E_dipyridylbenzene` and `E_dichloroimidazolate`, the linker of ZIF-71.
+  They come from PORMAKE_v2 by geonho42.
+- Missing-linker and missing-cluster defects: `remove_linkers` and `remove_nodes` remove blocks by
+  slot, and caps (hydrogen, another element, or a block with one connection point) close the open
+  ends of the neighbors. The block `C_water` caps metal atoms at the distance found in crystals,
+  and a warning says where hydrogen would make a hydride. With `metal_cap`, ends at metal atoms
+  get a different cap from all others in the same call, such as water there and hydrogen
   elsewhere. The command has `--metal-cap` for this, and the web page **Cap at metal atoms**.
-  Everything that is not next to a defect stays where it is in the whole structure. `cap_ends`
-  and `vacancy` make the single blocks. The command and the web page take out a number or a
-  share of the linkers or nodes at random, always the same ones for the same seed;
-  `draw_linkers` and `draw_nodes` choose them in Python. Rods and sheets are drawn as a whole,
-  and only nodes that can be left out together.
-- `interpenetrate` puts copies of a finished framework into each other, where they have the
-  most room. `max_interpenetration` tells how many fit, whether every second one has to be
-  inverted for that, as on `lon`, and how much room they have. `stack_layers` stacks the layers
-  of a 2D framework in another way: eclipsed, inclined, serrated, staggered or with an offset
-  of your own. The command has `--interpenetrate`, `--inverted` and `--stacking` for this.
-- `pormake.database.net_identity.identify` finds the names of a net that has none, for example of one
-  from your own file. It compares all connections, not only the coordination sequences.
-- Open ends of building blocks: an `X` to which the bond list of the file joins no atom.
-  The block touches its neighbor there, and no bond is made. Nodes and linkers turn so that
-  open ends meet each other, and a warning counts the atoms that lose their partner.
+  Everything that is not next to a defect stays where it is in the complete structure. `cap_ends`
+  and `vacancy` make the single blocks. The command and the web page remove a number or a fraction
+  of the linkers or nodes at random, and the same seed reproduces the same selection;
+  `draw_linkers` and `draw_nodes` make this selection in Python. Rods and sheets are selected as a
+  whole, and only nodes that can be removed together are selected.
+- `interpenetrate` places interpenetrating copies of a finished framework where they have the most
+  room. `max_interpenetration` says how many copies fit, whether every second one must be inverted
+  for that, as on `lon`, and how much room they have. `stack_layers` changes the stacking of a 2D
+  framework: eclipsed, inclined, serrated, staggered or with an offset of your own. The command
+  has `--interpenetrate`, `--inverted` and `--stacking` for this.
+- `pormake.database.net_identity.identify` finds the names of an unnamed net, such as one from
+  your own file. It compares all connections, not only the coordination sequences.
+- Open ends of building blocks: an `X` that no atom is bonded to in the bond list of the file. The
+  block meets its neighbor there without a bond. Nodes and linkers rotate so that open ends meet
+  each other, and a warning counts the atoms that are left without a partner.
   `BuildingBlock.open_ends` and `BuildingBlock.anchors` tell where they are,
-  `BuildingBlock.from_atoms` makes a block without a file, and `BuildingBlock.write` saves
-  one.
+  `BuildingBlock.from_atoms` makes a block without a file, and `BuildingBlock.write` saves one.
 - Three pairs of molecules with hydrogen bonds as linkers: `E_carboxylic_acid_pair`,
   `E_primary_amide_pair` and `E_diaminotriazine_pair`. The hydrogen bonds are not in the bond
   list of the framework or of the CIF file, because simulation programs would take them for
   covalent bonds.
-- `info["max_joint_length"]`, the longest bond between two blocks, tells whether the blocks
-  suit the net.
-- `info["loose_cell"]` tells whether the blocks leave the volume or the shape of the cell
-  open.
-- The option `mirror` of `Builder.build`. By default a chiral node block without a
-  stereocenter is replaced by its mirror image if that fits clearly better, or if the bonds
-  stay strained or atoms overlap otherwise. `info["mirrored"]` lists these nodes, and `mirror=False` prevents it.
+- `info["max_joint_length"]`, the longest bond between two blocks, shows whether the blocks fit
+  the net.
+- `info["loose_cell"]` shows whether the blocks leave the volume or the shape of the cell
+  undetermined.
+- The option `mirror` of `Builder.build`. By default a chiral node block without a stereocenter is
+  replaced by its mirror image if that fits clearly better, or if the bonds otherwise stay
+  strained or atoms overlap. `info["mirrored"]` lists these nodes, and `mirror=False` prevents it.
 - The option `gap` of `Builder.build`: the distance between the atoms of neighboring layers
   or rods, 3.4 Å by default.
-- A warning if a linker that ends in carbon is put on a metal atom, such as `E14` on
-  `N_octahedral_Fe`. Cyanide, carbonyl, alkynyl and carbene groups are known to bind there.
-- Warnings about bonds between blocks that are longer than 3.5 Å, nets that can fold up,
-  and cells without room for their atoms.
+- A warning if a linker that ends in carbon is bonded to a metal atom, such as `E14` on
+  `N_octahedral_Fe`. Cyanide, carbonyl, alkynyl and carbene groups are known to bind there and
+  give no warning.
+- Warnings about bonds between blocks that are longer than 3.5 Å, nets that can fold up, and cells
+  that are too small for their atoms.
 - `maximal_subgroups`, `lower_symmetry` and `to_p1` split node and edge types by removing
   symmetry. They also work in a web browser (Pyodide), as does
   `info["settled_symmetry"]`, because PORMAKE finds the names of space groups without spglib.
-- Symmetry classes of edges (negative numbers) as keys of `edge_bbs`, so that
-  different edges between the same node types can get different linkers. Keys like `(1, 0)`
-  now mean the same as `(0, 1)`; before, only the ascending order worked, and a linker under
-  the other one was left out.
-- Rods and sheets as building blocks: `PeriodicBlock`, `PeriodicBuilder`, and nine
-  blocks cut from published crystals of MOF-74, MIL-53 and pillared-layer MOFs.
-  `cut_blocks` makes others from a crystal; units that do not repeat become an ordinary
-  `BuildingBlock`. Rods without a stereocenter may be mirrored; `info["mirrored"]` says
-  where, and the option `mirror=False` prevents it. Linkers turn to avoid overlap.
-  Where the joints leave rings free to turn, the builder tries turning them together
-  as well as keeping their individual turns. This gives the rings between the sheets
-  of YAYPAR room in the measured cell. If no arrangement fits well, the builder
-  also tries exchanging matching ends and letting bent linkers turn with the cell.
-- `find_doubts(framework)` lists in words what speaks against a structure, the same as the
-  warnings. If atoms overlap, it names the two that are closest, and says if these can be a
-  hydrogen bond. For `Builder`, `info["doubts"]` has the rest.
-- `Framework`, `Decomposition`, `draw_linkers`, `draw_nodes` and `find_doubts` belong to the public
-  names of `pormake`, and the Python code that the web page writes uses the public names. The longer
-  addresses still work.
-- Bonds between rods, sheets and linkers that have the length of their two elements. A pyridine
-  ring is 2.08 Å from the zinc atoms of `Zn2-bdc2`, as the dabco of the crystal is, and carbon is 1.80 Å
-  from the phosphorus atoms of a rod. `info["max_joint_length"]` holds the longest one, as for
-  `Builder`, and a warning names the elements if a length is unusual. The ring of MOF-74,
-  whose ends look alike, is the right way round for all metals.
-- `PeriodicBuilder` takes several cells of the net if rods or sheets only fit when neighbors are
-  turned in different ways, as in many crystals. SBMOF-1 comes out with bonds that are bent by 3° and
-  no longer by 25°, and rods that alternate like the squares of a chessboard are no longer refused.
-  `info["supercell"]` tells how many cells there are, and `max_enlarged_atoms=0` keeps one, as for
-  `Builder`.
+- Symmetry classes of edges (negative numbers) as keys of `edge_bbs`, so that different edges
+  between the same node types can get different linkers. Keys like `(1, 0)` now mean the same as
+  `(0, 1)`; before, only ascending order worked, and a linker given under the reversed key was
+  silently ignored.
+- Rods and sheets as building blocks: `PeriodicBlock`, `PeriodicBuilder`, and nine blocks cut from
+  published crystals of MOF-74, MIL-53 and pillared-layer MOFs. `cut_blocks` cuts others from a
+  crystal; units that do not repeat become an ordinary `BuildingBlock`. Rods without a
+  stereocenter may be mirrored; `info["mirrored"]` says where, and the option `mirror=False`
+  prevents it. Linkers turn to avoid overlap. Where the joints leave rings free to turn, the
+  builder tries rotating them together as well as keeping their individual orientations. This
+  gives the rings between the sheets of YAYPAR room in the measured cell. If no arrangement fits
+  well, the builder also tries swapping matching ends and letting bent linkers rotate with the
+  cell.
+- `find_doubts(framework)` says in words what is suspicious about a structure, the same as the
+  warnings. If atoms overlap, it names the closest pair and says whether they can be a hydrogen
+  bond. For `Builder`, `info["doubts"]` has everything but the overlaps.
+- `Framework`, `Decomposition`, `draw_linkers`, `draw_nodes` and `find_doubts` can be imported
+  from `pormake` itself, and the Python code that the web page writes does so. The longer import
+  paths still work.
+- Bonds between rods, sheets and linkers have the length that belongs to their two elements. A
+  pyridine ring is 2.08 Å from the zinc atoms of `Zn2-bdc2`, like dabco in the crystal, and carbon
+  is 1.80 Å from the phosphorus atoms of a rod. `info["max_joint_length"]` gives the longest of
+  these bonds, as for `Builder`, and a warning names the elements if a length is unusual. The ring
+  of MOF-74, whose two ends look alike, is oriented correctly for all metals.
+- `PeriodicBuilder` builds on a supercell of the net if rods or sheets only fit when neighbors
+  have different orientations, as in many crystals. SBMOF-1 now comes out with bonds that are bent
+  by 3° instead of 25°, and rods that alternate like the squares of a chessboard are no longer
+  rejected. `info["supercell"]` gives the repeat counts, and `max_enlarged_atoms=0` keeps the cell
+  of the net, as for `Builder`.
 - A build with one of the bundled rods and the linker of its crystal takes less than 2 s in the
-  median and less than 8 s for nine of ten, on one core of a laptop and with the search in larger
-  cells (535 builds).
+  median, and less than 8 s for nine out of ten builds, on one core of a laptop and including the
+  search in supercells (535 builds).
 - `seconds=` for `PeriodicBuilder.build`, `build_by_type` and `build_all`: the search
   gives up after this time with a `PeriodicBuildError`.
-- Longer rods, larger sheets and defects in them. A layer net that is repeated across its layers,
-  such as `sql * (2, 1, 3)`, has a layer for each period of the rods, so every linker has a
-  slot of its own; a chain does the same for sheets along `a` and `b`. `remove_linkers`,
+- Longer rods, larger sheets and defects in them. A 2D net that is repeated across its layers,
+  such as `sql * (2, 1, 3)`, has one layer for each period of the rods, so every linker has a slot
+  of its own; a chain does the same for sheets along `a` and `b`. `remove_linkers`,
   `remove_nodes`, `cap_ends`, `vacancy` and `draw_linkers` work there as they do for other
   frameworks, and so do the command and the web page. A rod or sheet is always taken out as a
-  whole. A larger cell gives the same crystal as the smallest one, which was not always
-  found before.
-- Rods and sheets next to ordinary blocks, and rods in several directions. On a layer or a
-  chain, `PeriodicBuilder` takes ordinary blocks on some of the nodes, for example linkers with
-  three or four connection points between rods. On a net that repeats in three directions, a rod
-  takes a whole strand of nodes and edges, so MOF-74 can be built on `etb` and MIL-53 on `sra`.
-  `find_strands` lists the strands of a net. Defects and repeated nets work there, too. Blocks that do not fit
-  are refused, and the error names the joint that is farthest from closing. The web page does all
-  of this: it offers the strands of a net, and only blocks whose connection points can match.
-- 1,691 rods and 404 sheets from crystals of CoRE MOF 2019, called `R1`, `S1` and so on. Each is
-  from a crystal that PORMAKE has built again from its blocks, and names it. `find_periodic_blocks`
-  finds them by their elements, connection points, net or linker; the command `pormake topology` and the page
-  list those that fit on a net, and `decompose` recognizes them in crystals. Not every net and linker
-  of the crystals go together. Of the 714 pairs tried, the 471 that leave no doubts are listed in
-  `combinations`. Blocks with one for the net or linker that you ask for come first. Rules check every
-  block for atoms that cannot be, such as two places of one atom or carbon without its hydrogen.
-  Some numbers are missing, as wrong blocks were taken out; loading one says why. Where rods
-  differ only by hydrogen, `hydrogen` and `twins` of an entry tell which one is complete, and
-  `source` names the crystal of every block.
+  whole. A supercell gives the same crystal as the smallest cell, which was not always found
+  before.
+- Rods and sheets combined with finite blocks, and rods in several directions. On a 2D net or a
+  chain, `PeriodicBuilder` accepts finite blocks on some of the nodes, for example linkers with
+  three or four connection points between rods. On a 3D net, a rod occupies a whole strand of
+  nodes and edges, so MOF-74 can be built on `etb` and MIL-53 on `sra`. `find_strands` lists the
+  strands of a net. Defects and supercells of the net work there, too. Blocks that do not fit are
+  refused, and the error names the joint that is farthest from closing. The web page does all of
+  this: it offers the strands of a net, and only blocks whose connection points can match.
+- 1,691 rods and 404 sheets from crystals of CoRE MOF 2019, called `R1`, `S1` and so on. Each
+  comes from a crystal that PORMAKE has rebuilt from its blocks, and names it.
+  `find_periodic_blocks` finds them by their elements, connection points, net or linker; the
+  command `pormake topology` and the page list those that fit on a net, and `decompose` recognizes
+  them in crystals. Not every net and linker from these crystals fit together. Of the 714 pairs
+  tried, the 471 without any doubt are listed in `combinations`. Blocks with a listed combination
+  for the net or linker that you ask for come first. Rules check every block for impossible atoms,
+  such as one atom listed at two positions or carbon without its hydrogen. Some numbers are
+  missing, because wrong blocks were removed; loading one says why. Where rods differ only in
+  hydrogen atoms, `hydrogen` and `twins` of an entry say which one is complete, and `source` names
+  the crystal of every block.
 - `Database.get_bb` loads the bundled rods, sheets and their linkers by name, and rods and
   sheets from the folder of your own blocks.
-- `BuildingBlock` has `periodicity`, `lattice` and `transformed`, as `PeriodicBlock` does, so code for
-  both needs no question about the kind of a block.
-- Layers can be multiplied by two numbers, `hcb * (2, 1)`, and chains by one, `chain * (2,)`.
-- `PeriodicBuilder.build_all` returns up to 48 arrangements of the same rods or sheets.
-  Those without overlapping atoms come first, then those that fit best. If bonds were bent
-  on purpose to make room, the arrangement comes after all that fit as well without.
+- `BuildingBlock` has `periodicity`, `lattice` and `transformed`, as `PeriodicBlock` does, so code
+  for both does not need to check the kind of a block.
+- 2D nets can be expanded into supercells with two numbers, `hcb * (2, 1)`, and chains with one,
+  `chain * (2,)`.
+- `PeriodicBuilder.build_all` returns up to 48 arrangements of the same rods or sheets. Those
+  without overlapping atoms come first, then those that fit best. Arrangements whose bonds were
+  bent on purpose to make room come after all that fit equally well without that.
 - Rounding errors do not decide between arrangements that fit equally well, so
   `PeriodicBuilder` returns the same ones in the same order on every platform.
-- `info["min_contact"]`, the closest contact relative to the van der Waals radii. Atoms in
-  the same block do not count, but those in its periodic images do, and so do two caps that
-  replace one block. Below about 0.75, atoms overlap, and a warning says so.
-- A connection point of a finite building block can hold all bonds to one neighbour.
-  `BuildingBlock.holders` lists the atoms at each point. XYZ files with
-  `pormake=joint-bonds` list every bond to that point. `Builder` pairs the atoms,
-  settles the blocks and writes all bonds to the CIF file. A chelating oxalate with
-  two neighbours is a linker, as is a triazolate linker in MFU-4.
-- `pormake.decompose` takes the CIF file of a crystal apart into building blocks and their
-  net, and accounts for every other atom in it: guests, ions, disorder, missing hydrogen.
-  `verify` lays the blocks back into the crystal, follows the edges of the net from bond to
-  bond, and builds the crystal again from both, on its own net and on the ideal one, which is
-  drawn from the connections alone if RCSR does not know it; `replace`
-  exchanges blocks, `nets` names the net under five conventions, among them the points of
-  extension by which frameworks with rods are usually named, and `write` saves
-  everything. Rods, sheets, frameworks without metal atoms, interpenetrating frameworks
-  and, as an option, frameworks held by hydrogen bonds are included. Of a disordered
-  crystal it takes the arrangement that agrees with the occupancies, and refuses an
-  ambiguous framework by default. With `ambiguous="accept"` it can try to keep a
-  linker intact when the first choice leaves only molecules. It reports the doubt
-  and any difference in composition. Of arrangements that agree equally well, it
-  takes one with the highest symmetry:
+- `info["min_contact"]`, the closest contact between atoms relative to the sum of their van der
+  Waals radii. Atoms in the same block do not count, but those in its periodic images do, and so
+  do two caps that replace one block. Below about 0.75, atoms overlap, and a warning says so.
+- A connection point of a finite building block can hold all bonds to one neighbor.
+  `BuildingBlock.holders` lists the atoms at each point. XYZ files with `pormake=joint-bonds` list
+  every bond to that point. `Builder` pairs the atoms, settles the blocks and writes all bonds to
+  the CIF file. A chelating oxalate with two neighbors is a linker, as is a triazolate linker in
+  MFU-4.
+- `pormake.decompose` takes the CIF file of a crystal apart into building blocks and their net,
+  and accounts for every other atom in it: guests, ions, disorder, missing hydrogen. `verify` puts
+  the blocks back into the crystal, follows the edges of the net from bond to bond, and rebuilds
+  the crystal from both, on its own net and on the ideal one, which is generated from the
+  connectivity alone if RCSR does not have it; `replace` replaces blocks, `nets` names the net
+  under five conventions, including the points of extension that are commonly used for frameworks
+  with rods, and `write` saves everything. Rods, sheets, frameworks without metal atoms,
+  interpenetrating frameworks and, as an option, hydrogen-bonded frameworks are supported. For a
+  disordered crystal it takes the arrangement that agrees with the occupancies, and it rejects an
+  ambiguous framework by default. With `ambiguous="accept"` it can try to keep a linker intact
+  when the first choice leaves only molecules. It reports the ambiguity and any difference in
+  composition. Of arrangements that agree equally well, it takes one with the highest symmetry:
   ZIF-8 has the space group I23 with one position of each methyl group, not P1.
-  `parts.net.blocks_by_type` gives a net with the units for its types, to go on with
-  `build_by_type` of `Builder`, or of `PeriodicBuilder` for rods and sheets. Tests compare the nets and units of 35 crystals with the publications.
-  The web page does the same under "Crystal to blocks", where a crystal can also be cut by
-  hand. It works in a web browser (Pyodide), too.
-- Phosphates, dense oxides and other frameworks whose metal atoms are joined through single
-  atoms in every direction can be taken apart, too. Every metal atom is a unit of theirs, and
-  whole ligands can be exchanged for others of about the same size.
-- `build`, `replace` and `verify` of a crystal that was taken apart work for all rods and sheets, whatever
-  is between them and in whichever directions they run. Of 410 such crystals of CoRE MOF 2019 that were
-  not used in the development, 407 are built with the right bonds, and 378 with all atoms but hydrogen
-  within 0.5 Å. `verify` begins with nothing but the bonds between the blocks, and
-  says so if it had to start from the places in the crystal (`Check.start`), as does the web page.
+  `parts.net.blocks_by_type` gives a net and the units for its types, ready for `build_by_type` of
+  `Builder`, or of `PeriodicBuilder` for rods and sheets. Tests compare the nets and units of 35
+  crystals with the publications. The web page does the same under "Crystal to blocks", where a
+  crystal can also be cut by hand. It works in a web browser (Pyodide), too.
+- Phosphates, dense oxides and other frameworks whose metal atoms are joined through single atoms
+  in every direction can be taken apart, too. Every metal atom becomes a unit of its own, and
+  whole ligands can be replaced by others of about the same size.
+- `build`, `replace` and `verify` of a decomposed crystal work for all rods and sheets, whatever
+  connects them and in whichever directions they run. Of 410 such crystals of CoRE MOF 2019 that
+  were not used in the development, 407 are built with the right bonds, and 378 with all atoms but
+  hydrogen within 0.5 Å. `verify` begins with nothing but the bonds between the blocks, and says
+  so if it had to start from the atomic positions in the crystal (`Check.start`), as does the web
+  page.
 - `Decomposition.replace(...).build()` changes the crystal itself. All interpenetrating nets and
-  layers are there, each unit that stays keeps its shape and its turn, and nothing moves that a new
-  block does not push or pull. A new block is turned like the one that was there, and mirrored
-  where that one was. With the linker of UiO-67 in UiO-66, the cell is 26.84 Å long,
-  and 26.83 Å in the published crystal. Where a new linker does not fit like the old one, other
-  turns of it are tried. Rounding errors, which differ between computers, do not choose the result.
-  `framework=0` builds one of several nets alone, `net="ideal"` uses the regular geometry of the
-  net, known or not, and `info["units"]` names the unit for every slot. Linkers in chains and in layers
-  of rods can be exchanged as well.
-- `Decomposition.rank_blocks("linker1")` finds the blocks that suit the place of a unit of a crystal. It
-  tells how far their bonds miss the directions of those of the unit, builds the best 20 in the crystal
-  and sorts them by the strain; blocks of your own can be compared in the same way.
-  `Design.rank_blocks` does this after other exchanges, and `rank_blocks_in_steps` tells what is known
-  in between. The web page does the same with "Find the best" next to a unit.
-- Defects and larger cells in finished frameworks: crystals that were built from their parts, stacked
-  layers, interpenetrating nets, and structures whose atoms were relaxed. `make_supercell` repeats
-  the cell, `draw_blocks` chooses blocks at random by their names, such as `linker1`, and `remove_blocks`
-  takes them out and puts caps on the ends. No other atom moves. For UiO-66, MOF-5, HKUST-1 and
-  MIL-53, the result is what the builders give for the same missing blocks. The web page has this
-  under **Crystal to blocks**, as **Larger cell and defects**.
-- `pormake.Library` does this for many files, with limits on time and memory for
-  each, and collects their distinct blocks. Files that were read by another version of
-  PORMAKE are read again when they are added. `Library.merge` puts libraries together that
-  several programs have filled at the same time.
-- The command `pormake` with `build` and `topology`, and `pormake web`, a web page
-  that runs on your own computer and needs no other package. Both build with rods and
-  sheets, too: the page shows every arrangement that was found, and the command chooses one
-  with `--arrangement` and `--mirror`. Programs that use the addresses of the page under `/api/` must
-  send the header `X-Pormake: 1`.
-- The 3D view of this page shows nets, blocks and structures as if they existed: solid
-  spheres and bonds with measured colors of metals, soft shadows and reflections, and path
-  tracing as soon as the picture rests. Blocks on the faces of the cell are drawn whole,
-  hydrogen bonds as dashed lines, and layers or nets can each have a color of their own.
-  In motion it is as sharp as the computer has time for. A click finds atoms and bonds up to
-  12 pixels away, and the line around what is selected is wide enough for large crystals.
-  You can choose the style, material and light, see coordination polyhedra, the pore
-  surface and the largest sphere that fits, fly through the pores, measure distances
-  and angles, and save pictures up to 4K (PNG), a film of a turn (MP4) and the model for
-  Blender or a phone (GLB). It needs a browser with WebGL2, and was tried in Chrome, in
-  Firefox and in WebKit, the engine of Safari. Where path tracing is not possible, the
-  picture at rest is the one in motion, and the page says so.
+  layers are kept, each unit that stays keeps its shape and its orientation, and nothing moves
+  unless a new block pushes or pulls it. A new block is oriented like the one that it replaces,
+  and mirrored where that one was. With the linker of UiO-67 in UiO-66, the cell is 26.84 Å long,
+  compared with 26.83 Å in the published crystal. Where a new linker does not fit like the old
+  one, other orientations of it are tried. Rounding errors, which differ between computers, do not
+  affect the result. `framework=0` builds one of several nets alone, `net="ideal"` uses the ideal
+  geometry of the net, named or not, and `info["units"]` names the unit for every slot. Linkers in
+  chains and in layers of rods can be replaced as well.
+- `Decomposition.rank_blocks("linker1")` finds the blocks that fit in the place of a unit of a
+  crystal. It measures how far the directions of their bonds deviate from those of the unit,
+  builds the best 20 in the crystal and sorts them by strain; your own blocks can be compared in
+  the same way. `Design.rank_blocks` does this after other replacements, and
+  `rank_blocks_in_steps` yields what is known after each build. The web page does the same with
+  "Find the best" next to a unit.
+- Defects and supercells in finished frameworks: crystals that were built from their parts,
+  stacked layers, interpenetrating nets, and structures whose atoms were relaxed. `make_supercell`
+  repeats the cell, `draw_blocks` chooses blocks at random by their names, such as `linker1`, and
+  `remove_blocks` takes them out and puts caps on the ends. No other atom moves. For UiO-66,
+  MOF-5, HKUST-1 and MIL-53, the result is what the builders give for the same missing blocks. The
+  web page has this under **Crystal to blocks**, as **Larger cell and defects**.
+- `pormake.Library` decomposes many CIF files, with limits on time and memory for each, and
+  collects their distinct blocks. Files that were processed by a different version of PORMAKE are
+  processed again when they are added. `Library.merge` combines libraries that several programs
+  have filled at the same time.
+- The command `pormake` with `build` and `topology`, and `pormake web`, a web page that runs on
+  your own computer and needs no other package. Both build with rods and sheets, too: the page
+  shows every arrangement that was found, and the command chooses one with `--arrangement` and
+  `--mirror`. Programs that call the addresses of the page under `/api/` must send the header
+  `X-Pormake: 1`.
+- The 3D view of this page renders nets, blocks and structures realistically: solid spheres and
+  bonds with measured colors of metals, soft shadows and reflections, and path tracing as soon as
+  the view stops moving. Blocks on the faces of the cell are drawn whole, hydrogen bonds as dashed
+  lines, and layers or nets can each have a color of their own. While it moves, its resolution
+  adapts to the speed of the computer. A click finds atoms and bonds up to 12 pixels away, and the
+  line around what is selected is wide enough for large crystals. You can choose the style,
+  material and light, see coordination polyhedra, the pore surface and the largest sphere that
+  fits, fly through the pores, measure distances and angles, and save pictures up to 4K (PNG), a
+  video of a full rotation (MP4) and a 3D model for Blender or a phone (GLB). It requires a
+  browser with WebGL2 and was tested in Chrome, in Firefox and in WebKit, the engine of Safari.
+  Where path tracing is not possible, the image at rest is the same as in motion, and the page
+  says so.
 - `Topology.from_net` builds a topology from a description that is not in a file, and
   `Topology.get_edge_ends` tells which nodes an edge joins.
-- `Framework.bond_images`: the cell in which the second atom of each bond lies. It stays
-  right when you edit `atoms` or `bonds`, for example when you copy relaxed coordinates
+- `Framework.bond_images`: the periodic image of the second atom of each bond, as a cell offset.
+  It stays correct when you edit `atoms` or `bonds`, for example when you copy relaxed coordinates
   back into a framework and write it with `write_cif`.
-- `Framework.atom_slots` tells which slot of the net each atom belongs to, also after atoms
-  were relaxed or reordered, and for stacked layers and interpenetrating nets.
-- `info["before_settling"]` holds the scaled net and the placed blocks from before they
-  settled. Together with `info["located_bbs"]` and the atoms, it shows the steps of a build
-  in one frame.
+- `Framework.atom_slots` says which slot of the net each atom belongs to, also after atoms were
+  relaxed or reordered, and for stacked layers and interpenetrating nets.
+- `info["before_settling"]` holds the scaled net and the placed blocks from before they settled.
+  Together with `info["located_bbs"]` and the atoms, it gives all steps of a build in the same
+  coordinate frame.
 - `Locator.calculate_rmsds` compares many blocks with one or many local structures. The
   numbers are those of `calculate_rmsd`, and it is 4 to 11 times faster for three or more
   connection points. The command and the web page use it.
-- Other web pages can use the 3D view: `Viewer` shows scenes whose parts move, `Painter`
-  makes pictures without a view, and `destroy` gives everything back. The
-  [Handbook](./docs/handbook/architecture.md#the-3d-view-for-other-pages) says what they can
-  rely on. `onDraw` tells when there is a new picture to copy, and every drawn bond names its
-  two atoms. If the browser takes the graphics processor away, a view gets it back with a
-  new `canvas`. `look({ offset })` keeps the model at any place of the picture while a hand turns
-  it, `allow` leaves the wheel, two fingers or double clicks to the page, `onZoom` lets the page
-  decide how close the model comes, and `shareTable` gives two views on top of each other the
-  same table. With `light({ center, radius })` a page can give one crystal in a row the full
-  detail of the shadows while the camera can still show the whole row.
+- Other web pages can use the 3D view: `Viewer` shows scenes with moving parts, `Painter` renders
+  images without a view, and `destroy` frees all resources. The
+  [Handbook](./docs/handbook/architecture.md#the-3d-view-for-other-pages) says what they can rely
+  on. `onDraw` is called when there is a new image to copy, and every drawn bond names its two
+  atoms. If the browser loses the WebGL context, a view recovers with a new `canvas`.
+  `look({ offset })` keeps the model at any position in the view while the user rotates it,
+  `allow` leaves the wheel, two fingers or double clicks to the page, `onZoom` lets the page limit
+  the zoom, and `shareTable` puts two views on top of each other on the same ground plane. With
+  `light({ center, radius })` a page can give one crystal in a row the full detail of the shadows
+  while the camera can still show the whole row.
 - `pm.log.start_file_log` and `pm.log.stop_file_log`.
 - PORMAKE is tested on Windows. The files that it writes are the same on every system, to the
   last byte, and files of yours with letters such as `é` or `Å` are read correctly there.
@@ -479,21 +476,20 @@ methods are the same as well, but for the older decomposer. Please check these p
 
 ### Changed
 
-- `parts.net.blocks_by_type` also works on unnamed nets, with different units on
-  one type of a known net, and with finite nodes between parallel rods or sheets.
-  `is_own` tells when it uses the crystal's net. Linkers can have negative edge
-  classes or their own two-connected nodes. The web page uses the same choice.
-  `Topology.write_cgd` keeps types in a comment, and `parts.write` includes
-  the file names for a build by type in the JSON.
+- `parts.net.blocks_by_type` also works on unnamed nets, with different units on one type of a
+  known net, and with finite nodes between parallel rods or sheets. `is_own` tells when it uses
+  the crystal's net. Linkers can have negative edge classes or their own two-connected nodes. The
+  web page does the same. `Topology.write_cgd` keeps types in a comment, and `parts.write`
+  includes the file names for a build by type in the JSON.
 
-- The modules are in folders by what they do, for example `pormake.nets.topology` and
-  `pormake.assembly.builder`. Scripts for 0.2 need not change their imports: all addresses
-  of version 0.2.3, such as `pormake.topology` and `pormake.utils`, still work, also for pickled objects.
-  Only type checkers and editors no longer find them; there, use the new addresses or the names in
-  `pormake` itself.
+- The modules are now in folders by what they do, for example `pormake.nets.topology` and
+  `pormake.assembly.builder`. Scripts for 0.2 need not change their imports: all import paths of
+  version 0.2.3, such as `pormake.topology` and `pormake.utils`, still work, also for pickled
+  objects. Only type checkers and editors no longer find the old paths; use the new ones there, or
+  the names in `pormake` itself.
 - The edges of a net are computed from its symmetry and checked against the published
   coordination numbers and sequences. Before, they were guessed from distances.
-- A build writes one line about its result to the log. The single steps are debug messages.
+- A build writes one line about its result to the log. The individual steps are debug messages.
 - `pm.log.disable_print()` hides progress messages. Warnings and errors stay visible.
 - CIF files of nets list every edge once.
 - Topologies are read from their files every time, which is fast enough now. PORMAKE
@@ -501,23 +497,23 @@ methods are the same as well, but for the older decomposer. Please check these p
   can still be loaded; its attribute `net` is `None`.
 - The scaler uses its own gradient in double precision. Cell lengths can differ in
   the last digits.
-- A build gives the same structure on every platform, however the blocks were turned in their
-  files. This includes Python in a web browser (Pyodide), where the integers of NumPy are
-  shorter.
-- Errors of 1e-5 Å, by which computers differ in the scaled net, no longer choose between
-  arrangements of linkers in crowded structures. Of 90 random structures, 5 changed with
+- A build gives the same structure on every platform, however the blocks are oriented in their
+  files. This includes Python in a web browser (Pyodide), where the default integers of NumPy have
+  32 bits.
+- Differences of 1e-5 Å in the scaled net, as they occur between computers, no longer decide which
+  arrangement of linkers is chosen in crowded structures. Of 90 random structures, 5 changed with
   them before, and none does now. One very crowded structure is known that still does.
-- Which places of a net are equivalent follows from the net and the blocks on it, not from the
-  file it came from. A net without a space group, such as one that another program wrote,
-  leads to the same structure as the net of RCSR more often: for 20 instead of 14 of 24
-  structures on well known nets.
-- `Locator.locate` is more than three times faster. With `settle=False`, a build takes as
-  long as before in the median of the 58 structures above (0.20 s; 0.21 s with 0.2.3), but
-  up to 2.5 s instead of 0.6 s where atoms overlap, because more arrangements are compared.
-  Settling adds 0.4 s in the median of 110 random structures, less than 3 s for nine of ten of
-  them, and 16 s for the slowest, which has 9240 atoms. Structures on `mtn`, the net of
-  MIL-101, with 4,700 to 12,800 atoms take 10 to 13 s without it.
-- `Database.serialize()` does nothing except to show a `DeprecationWarning`.
+- Which positions of a net are equivalent follows from the net and the blocks on it, not from the
+  file it came from. A net without a space group, such as one that another program wrote, leads to
+  the same structure as the net of RCSR more often: for 20 instead of 14 of 24 structures on well
+  known nets.
+- `Locator.locate` is more than three times faster. With `settle=False`, the median time of a
+  build is the same as before for the 58 structures above (0.20 s; 0.21 s with 0.2.3), but builds
+  with overlapping atoms take up to 2.5 s instead of 0.6 s, because more arrangements are
+  compared. Settling adds 0.4 s in the median of 110 random structures, less than 3 s for nine out
+  of ten of them, and 16 s for the slowest, which has 9240 atoms. Structures on `mtn`, the net of
+  MIL-101, with 4,700 to 12,800 atoms take 10 to 13 s without settling.
+- `Database.serialize()` does nothing but show a `DeprecationWarning`.
 - The logger is called `pormake`; it was `unique_logger`.
 - `NeighborList` is created from given connections, not from atoms and a method name.
 - The wheel is smaller, and neither figures nor documents are in the source archive.
@@ -526,51 +522,51 @@ methods are the same as well, but for the older decomposer. Please check these p
 
 ### Fixed
 
-- `PeriodicBuilder` could cancel opposite rod periods while choosing the first
-  bonds. It now also matches all bonds of a finite block to rods together
-  when choosing them one at a time fails. Copies can sit at different heights,
-  and a mixed layer can double along one or both axes. `max_enlarged_atoms=0`
-  keeps one cell. `mirror=False` also keeps the hand of each finite block.
+- `PeriodicBuilder` could cancel opposite rod periods while choosing the first bonds. It now also
+  matches all bonds of a finite block to rods together when choosing them one at a time fails.
+  Copies can sit at different heights, and a mixed layer can double along one or both axes.
+  `max_enlarged_atoms=0` keeps one cell. `mirror=False` also preserves the handedness of each
+  finite block.
 - `Builder` can pair two bonds from one atom with two different atoms even
   when that requires reversing a linker.
 - 40 bundled nets that could not be loaded, for example `ddy`, `roa` and `tcb`. Two of
   them, `llw-z` and `mhq`, had wrong coordinates in their files. ([#27])
 - CIF files lost bonds when two atoms were bonded through several cell boundaries, as
   in small cells, and could not hold bonds longer than 6 Å.
-- `Framework.wrap`, and so every build, moved atoms near a face of the cell onto it, which
-  changed bonds by up to 0.15 Å in large cells.
+- `Framework.wrap`, and so every build, moved atoms near a face of the cell onto it, which changed
+  bond lengths by up to 0.15 Å in large cells.
 - `Topology.write_cif` failed for supercells, and for nets with more types than there
   are chemical elements.
 - Importing PORMAKE no longer fails in a directory that is not writable.
 - Bonds that 81 building blocks listed twice appeared twice in CIF files.
 - `BuildingBlock` raises `TypeError` for an invalid `has_metal`.
 - `MOFDecomposer.connecting_bonds` failed when it was read first.
-- `Builder` no longer fails with `LinAlgError: Eigenvalues did not converge` for bent linkers
-  in nets whose neighbors fall together when each block is put at the mean of its neighbors,
-  as in `llw-z`, or `qba` and `qbb` of RCSR.
-- `format_cgd` says which net has no cell or no end points of its edges, as many nets of RCSR.
-  It failed with a `TypeError` that did not tell why.
-- The decomposer recognizes units whatever the order of their atoms. The cluster of UiO-66 was
-  taken for an unknown one in one of eight orders, because the comparison gave up. It takes
-  0.3 ms now instead of 100 ms.
+- `Builder` no longer fails with `LinAlgError: Eigenvalues did not converge` for bent linkers in
+  nets where the neighbors of a node coincide when each block is placed at the mean of its
+  neighbors, as in `llw-z`, or `qba` and `qbb` of RCSR.
+- `format_cgd` now says which net lacks a cell or the end points of its edges, as many nets of
+  RCSR do. It failed with a `TypeError` that did not tell why.
+- The decomposer recognizes units whatever the order of their atoms. The cluster of UiO-66 was not
+  recognized for one in eight orders of its atoms, because the comparison gave up. It takes 0.3 ms
+  now instead of 100 ms.
 - `read_building_block_xyz` is spelled correctly. The old name
   `read_budiling_block_xyz` still works.
 - A net with a node that has one neighbor stopped the build with "SVD did not converge". The
   error now names the node and says what to do: such an end belongs to the block of its neighbor.
-- Blocks that have no directions, because connection points or bonded atoms lie at the same
-  place or a coordinate is not a number, stopped the build with "Eigenvalues did not converge"
-  or "matrix contains invalid numeric entries". The error now names the block and the atoms. The
-  page refuses files with such blocks when they are uploaded.
-- `Locator` failed for nodes with three connection points if `max_n_slices` was 1 or 2, and
-  for those with four if it was 1, because no trial orientation was left. So did
-  `Builder.build` with such an `accuracy` where the locator decides. One orientation is always
-  tried now, and numbers below 1 are refused with a message that says why.
+- Blocks without defined directions, because connection points or bonded atoms lie at the same
+  position or a coordinate is not a finite number, stopped the build with "Eigenvalues did not
+  converge" or "matrix contains invalid numeric entries". The error now names the block and the
+  atoms. The page refuses files with such blocks when they are uploaded.
+- `Locator` failed for nodes with three connection points if `max_n_slices` was 1 or 2, and for
+  those with four if it was 1, because no trial orientation was left. The same happened in
+  `Builder.build` with such an `accuracy` when the locator chose the orientation. One orientation
+  is always tried now, and numbers below 1 are refused with a message that says why.
 
 ### Removed
 
-- `pormake.experimental.decomposer`, the older decomposer. `pormake.decompose` also finds the
-  net, handles rods and disorder, and proves its answer. Importing the old module fails with a
-  message that says so. In a script:
+- `pormake.experimental.decomposer`, the older decomposer. `pormake.decompose` also finds the net,
+  handles rods and disorder, and can check its result by rebuilding the crystal with `verify`.
+  Importing the old module fails with a message that says so. In a script:
 
   | Before | Now |
   | --- | --- |
@@ -580,14 +576,14 @@ methods are the same as well, but for the older decomposer. Please check these p
   | `hash_atoms(atoms)` to find equal blocks | Not needed: equal blocks are one unit |
   | `estimate_atoms_dimension(atoms)` | `unit.is_periodic` for rods and sheets |
 
-- The dependency on networkx, which only the older decomposer used. With this and the next
-  two points, a new environment holds 14 packages instead of 45, and
-  193 MB instead of 568 MB (Python 3.12 on macOS); a web browser (Pyodide) loads 30 MB.
+- The dependency on networkx, which only the older decomposer used. With this and the next two
+  points, a new environment contains 14 packages instead of 45, and 193 MB instead of 568 MB
+  (Python 3.12 on macOS); a web browser (Pyodide) loads 30 MB.
 - The dependency on JAX.
-- The dependency on pymatgen, which was used only for the symmetry operations of the space
-  groups. They are in a table of the package now, in the same order, so all nets are the same
-  to the last digit. If your own script imports pymatgen or spglib, which came with it,
-  install it yourself. ([#36])
+- The dependency on pymatgen, which was used only for the symmetry operations of the space groups.
+  They are now in a table of the package, in the same order, so all nets are the same to the last
+  digit. If your own script imports pymatgen or spglib, which came with it, install it yourself.
+  ([#36])
 - The extra `pormake[web]` with Streamlit. The web page is part of the package.
 - `pillow` and `soupsieve` as direct dependencies; PORMAKE does not import them.
 
@@ -600,23 +596,23 @@ are below the table.
 | Blocks | What changed |
 | --- | --- |
 | 570, among them `N409` and `N419` | Position of the connection points |
-| `N409` | The paddle wheel of copper is an exact square. No atom moved by more than 0.1 Å. HKUST-1 has the space group Fm-3m of the crystal now, and had Pa-3 with the wheel as it was cut from a crystal |
+| `N409` | The copper paddlewheel is now an exact square. No atom moved by more than 0.1 Å. HKUST-1 now has the space group Fm-3m of the crystal; with the paddlewheel as it was cut from a crystal, it had Pa-3 |
 | 58, among them `E14`, `E34`, `E41` and `N10` | Bond lengths and connection points of drawn blocks |
 | 81 | Repeated bonds removed from the list; no atom moved |
 | `N514` | Position of the connection points, recovered from the symmetry of the molecule |
-| `N484`, `N565`, `N684` | Bonds removed between atoms that are only close to each other |
+| `N484`, `N565`, `N684` | Wrong bonds removed between atoms that are only close to each other |
 | `E97`, `N367`, `N468`, `N471`, `N498`, `N662` | Geometry of disordered molecules relaxed |
 | `E115`, `E116`, `E170`, `E213`, `E229`, `N403` | Missing hydrogen atoms added, so the composition changes |
-| `E76`, `E111`, `E119`, `E225`, `N99`, `N190` | A hydrogen atom added to every CH₂ or CH₃ group that lacked one, and those that were there put in their right place. Bond types where they were wrong |
+| `E76`, `E111`, `E119`, `E225`, `N99`, `N190` | A hydrogen atom added to every CH₂ or CH₃ group that lacked one, and those that were there put in their right place. Wrong bond types corrected |
 | `E109`, `E146`, `N500`, `N634` | Hydrogen atoms added on nitrogen |
 | `N9`, `N17`, `N22`, `N30`, `N127`, `N134`, `N171`, `N183`, `N286`, `N342`, `N354`, `N379`, `N400`, `N421`, `N475`, `N572`, `N576`, `N581`, `N642`, `N656`, `N659`, `N674`, `N684`, `N689` | Hydrogen atoms added on water at one metal atom |
 | `N45`, `N138`, `N390` | The same, on water between two metal atoms |
 | `N33`, `N104`, `N419`, `N423`, `N490`, `N510`, `N590`, `N635`, `N651`, `N663` | Hydrogen atoms added on hydroxide between three metal atoms |
 | `N132`, `N373` | Both kinds, water and hydroxide |
-| `N301`, `N655` | Hydrogen atoms added on methanol, and on two carboxylic acids. Two others of `N655` were only 0.57 Å from their oxygen atoms |
+| `N301`, `N655` | Hydrogen atoms added on methanol, and on two carboxylic acids. Two hydrogen atoms that `N655` already had were only 0.57 Å from their oxygen atoms and were corrected |
 | `N356`, `N448` | Oxygen atoms added |
-| `E18` | Bond length of cubane |
-| `N15` | Hydrogen atoms that overlapped |
+| `E18` | Cubane bond lengths corrected |
+| `N15` | Overlapping hydrogen atoms corrected |
 
 <details>
 <summary>All blocks with moved connection points (570)</summary>
@@ -686,8 +682,8 @@ N648, N655, N692, N694, N708, N713, N715.
 
 </details>
 
-Other blocks are doubtful and were left as they are, because their files do not tell what is
-right. The [Handbook](./docs/handbook/data-sources.md#blocks-that-are-doubtful) lists them.
+Some other blocks are doubtful and were left unchanged, because their files do not show what is
+correct. The [Handbook](./docs/handbook/data-sources.md#blocks-that-are-doubtful) lists them.
 
 ## [0.2.3] - 2026-05-30
 

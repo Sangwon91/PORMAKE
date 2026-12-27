@@ -59,8 +59,8 @@ def pair_atoms(
     n, m = len(first), len(second)
     if not can_be_joined(n, m):
         raise IncompatibleJoint(
-            f"a connection that holds {n} atoms cannot meet one that holds {m}: "
-            "nobody knows which are bonded to which"
+            f"a connection point with {n} atoms cannot meet one with {m}: it "
+            "is not clear which atoms are bonded to which"
         )
     if min(n, m) == 1:
         return [(i, j) for i in range(n) for j in range(m)]

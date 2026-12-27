@@ -70,7 +70,7 @@ class OldAddresses(MetaPathFinder):
             # error that names what it looks for, and with it this message.
             raise ModuleNotFoundError(
                 f"{fullname} was removed in version 1.0: {REMOVED[fullname]}. "
-                "CHANGELOG.md tells how to change a script"
+                "CHANGELOG.md explains how to change a script"
             )
         if fullname not in NEW_ADDRESSES:
             return None
