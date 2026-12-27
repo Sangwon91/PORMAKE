@@ -24,7 +24,7 @@ FULL = 0.99
 # atoms that are always there, but two positions of a disordered ring can be as
 # close as that.
 MIN_BOND = 0.6
-_MIN_BOND_DISORDERED = 0.82
+MIN_BOND_DISORDERED = 0.82
 MAX_BOND = 1.2
 
 # Atoms at least this far apart (angstrom) need not be bonded, unless their
@@ -194,7 +194,7 @@ class Positions:
         partial = all(self.is_partial(k) or k in self.overlaid for k in (i, j))
         shortest = MIN_BOND
         if partial and metals != 1:
-            shortest = _METALS_APART if metals else _MIN_BOND_DISORDERED
+            shortest = _METALS_APART if metals else MIN_BOND_DISORDERED
         if ratio < shortest:
             return "excluded", 1.0
         if ratio <= MAX_BOND:

@@ -133,6 +133,8 @@ new = parts.replace({"E14": database.get_bb("E34")}).build()
 
 `build` changes the crystal itself: all interpenetrating nets and layers are there, and what stays keeps its place and turn. `build(framework=0)` gives one net alone, `build(net="ideal")` the regular geometry of the net. `new.info["units"]` names the unit whose place it is for every slot.
 
+In phosphates and dense oxides every metal atom is a unit, and a warning says so. Such a framework is rigid: exchange a ligand only for one of about the same size. If `build` returns overlapping atoms, look whether the crystal had them already (`new.info["crystal_contact"]`).
+
 `solvent="remove"`, `hydrogen="add"` (on carbon only) and `hydrogen_bonds=True` help with files from databases. If a file can be read in several ways, the error names the options.
 
 ## Many structures

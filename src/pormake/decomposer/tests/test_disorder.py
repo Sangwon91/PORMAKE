@@ -1,10 +1,12 @@
 """One arrangement is chosen where atoms have several positions."""
 
-from collections import Counter
+from collections import Counter, defaultdict
+from pathlib import Path
 
 import numpy as np
 import pytest
 
+import pormake as pm
 from pormake.decomposer import disorder
 from pormake.decomposer.crystal import read_crystal
 from pormake.decomposer.selection import select
@@ -223,6 +225,37 @@ def test_both_positions_listed_as_if_they_were_always_there(tmp_path):
     assert not crystal.conflicts
     (warning,) = crystal.warnings
     assert "4 atoms are only 0.82 to 0.82" in warning
+
+
+CRYSTALS = Path(__file__).parents[4] / "tests/data/core_mof_2019"
+
+
+def test_a_linker_in_two_positions_stays_whole():
+    # Some of its atoms are 0.55 angstrom from their second position and some 0.97,
+    # which is far enough for a short bond.
+    parts = pm.decompose(CRYSTALS / "KINMUR.cif")
+
+    # Copper and TCNQF4, C12F4N4, on the net of tetrahedra and squares.
+    formula = parts.crystal.atoms.symbols.formula.count()
+    assert formula == {"Cu": 2, "C": 24, "F": 8, "N": 8}
+    assert parts.net.names[0] == "pts"
+    assert not parts.doubts
+
+
+def test_rings_in_two_positions_stay_closed():
+    # Next to a position that is in doubt, atoms seem to have all their neighbors.
+    crystal = pm.decompose(CRYSTALS / "QUQQOJ.cif", ambiguous="accept").crystal
+
+    around = defaultdict(list)
+    for i, j in crystal.bonds[:, :2]:
+        around[i].append(crystal.atoms.symbols[j])
+        around[j].append(crystal.atoms.symbols[i])
+    beside_nitrogen = [
+        sorted(around[i])
+        for i in np.flatnonzero(crystal.atoms.symbols == "C")
+        if around[i].count("N") == 1 and "H" in around[i]
+    ]
+    assert beside_nitrogen == [["C", "H", "N"]] * 16
 
 
 def cage(name, turn, twist, symbols="CCCCCC"):

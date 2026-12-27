@@ -188,7 +188,11 @@ class Puzzle:
                 if here is not None and left < 0:
                     self.problem.clashes.append((here,))
                 else:
-                    self.problem.limits.append((here, open_ones, max(left, 0)))
+                    # If the others are in doubt, they are no reason to leave out all.
+                    least = int(not self.positions.overlaid.isdisjoint(bonds))
+                    self.problem.limits.append(
+                        (here, open_ones, max(left, least))
+                    )
             if i not in self.index:
                 elements = defaultdict(list)
                 for j in dict.fromkeys(bonds):
