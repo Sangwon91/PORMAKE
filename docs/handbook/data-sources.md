@@ -426,8 +426,10 @@ of the metals themselves do not: with them, bonds of zirconium, titanium and the
 0.2, and those of zinc, cobalt, nickel and cadmium in an octahedron too short by as much. To measure again:
 
 ```bash
-make data-metal-bonds ARGS="core-mof-2019-asr --leave-out tests/data/samples/*.txt"
+make data-metal-bonds ARGS="core-mof-2019-asr --leave-out tests/data/samples/*-{first,second,test}.txt"
 ```
+
+The table is older than the third and the fourth sample, so their crystals are part of it.
 
 For another coordination of the same metal, the one with the closest number of neighbors counts.
 Metals that are not in the table, such as platinum, have their covalent radius.

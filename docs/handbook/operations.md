@@ -167,8 +167,8 @@ Which number comes next depends on what users notice:
 | New names, options or blocks, or better structures | 1.1.0 |
 | Something gone or different in `tests/data/interface.json` | 2.0.0 |
 
-`.github/workflows/release.yml` then checks that the tag equals the version and that
-the changelog has a section for it, runs all checks again, uploads the files that
+`.github/workflows/release.yml` then checks that the tag equals the version, that
+the changelog has a section for it and that the version is [stable](stable.md), runs all checks again, uploads the files that
 the `build` job of these checks has made to PyPI, and creates a release on GitHub with the text of the changelog.
 
 You can test a tag before you push it. This prints the text of the release, or what is
@@ -184,18 +184,19 @@ make release-check TAG=vX.Y.Z
 > identifies the publisher by both, and publishing would fail. A version on PyPI
 > cannot be replaced; a mistake needs a new version number.
 
-### Try a release out first
+### Candidates
 
-A release with many changes goes out as a candidate, `1.0.0rc1`, and becomes `1.0.0` after some
-weeks without a serious problem. uv and pip install a candidate only for those who ask for this
-version, and GitHub marks it as a pre-release. The steps are those above, with these differences:
+A version from 1.0.0 on must be [stable](stable.md), and `make release-check` refuses one that is not. The
+last limit can only be measured with a package that is on PyPI, so a candidate, `1.0.0rc1`, goes
+there first. If it can be installed everywhere, the same code becomes `1.0.0` on the same day. uv and pip
+install a candidate only for those who ask for this version, and GitHub marks it as a
+pre-release. The steps are those above, with these differences:
 
 - The section `## [1.0.0rc1]` of the changelog holds everything since the last full version.
-- If somebody finds a problem, correct it in a pull request to `main` and release `1.0.0rc2`. Its
+- If something is wrong, correct it in a pull request to `main`, measure again, and release `1.0.0rc2`. Its
   section lists only what is different from `1.0.0rc1`. A number is never used twice: PyPI refuses
   a second file for it, even if the first one was deleted.
-- Only corrections go into the next candidate. New features wait for `1.1.0`, because they would
-  have to be tried out as long again.
+- Only corrections go into the next candidate. New features wait for `1.1.0`.
 - A name or an argument can still change between candidates. Edit the records by hand then.
 - If a candidate does harm, such as a wrong structure without a warning, yank it on PyPI as well.
   It stays there for those who named this version, and nobody else gets it.

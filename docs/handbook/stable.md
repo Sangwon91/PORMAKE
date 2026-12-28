@@ -1,0 +1,90 @@
+# When a version is stable
+
+> **At a glance**
+>
+> A version is stable when one commit reaches the ten limits below, and for no other reason. The
+> limits are fixed before anything is measured. Nobody waits for reports of users: few people try a
+> candidate, nobody has to report a problem, and silence looks the same as success.
+
+## A serious defect
+
+One of these four. Anything else is an ordinary issue and does not stop a release.
+
+1. The composition, a bond or a connection is wrong, and no warning says so.
+2. An internal error ends the work, instead of a structure or a refusal that says what to change.
+3. A step in the documentation does not do what the text says.
+4. A script for an earlier version breaks, and [CHANGELOG.md](../../CHANGELOG.md) does not name the change.
+
+A refusal with a reason is no defect, and neither is a [known limit](purpose.md#known-limits).
+
+## The limits
+
+`.github/scripts/stable/limits.py` holds the numbers that the programs use, and
+`tests/test_stable.py` compares them with this table.
+
+| | What | Limit | Why this number |
+| ---: | --- | --- | --- |
+| 1 | Unknown crystals: errors | No serious defect in 950 MOFs and 250 COFs that the development never used | With none in 1,200, fewer than 0.25 % of such crystals have one (95 % confidence) |
+| 2 | Unknown crystals: accuracy | The share that is built within 0.5 Å is at most 5 points below that of the MOFs of the development. 950 unknown ones and 1000 of the development are measured by the same program | The difference has an error of about 2 points by chance alone. A larger one means that the rules suit only the crystals they were made with |
+| 3 | Known materials | The cell lengths of the 10 materials that are [checked by hand](verification.md#check-a-build-by-hand) are off by at most 1.5 % | Quartz is the worst with 1.0 % |
+| 4 | Everything in the package | All 2404 nets, 903 building blocks, 1695 rods and 406 sheets are tried at least once, without a serious defect. At least 95 % of the nets and of the building blocks can be built. No build takes more than 10 minutes or 4 GB | Users choose any of them. A laptop has 8 GB |
+| 5 | The same everywhere | 100 builds and the 35 test crystals come out with the same atoms and bonds, and with cell lengths within 0.001 Å, in 5 environments on 3 operating systems, with the oldest and the newest libraries | One paper, two computers. Files are written with more digits than that |
+| 6 | Tests that notice errors | All 22 jobs on GitHub pass; one that did not run has not passed. The tests reach 95 % of the lines, and find 90 % of 200 errors that were put into the code on purpose | Lines that are reached are not yet checked. Only errors on purpose show that |
+| 7 | Old scripts | All 38 pieces of code in the README, the scripts and the notebooks of 0.2.3 run, unless the changelog names the change. The record of the interface has no loss | They are what users copied |
+| 8 | Speed | The 10 known materials take at most 1.5 times the recorded time and memory on the same computer | Less is within the noise of a shared computer |
+| 9 | Installation | The package from PyPI works in 9 clean environments: 3 operating systems with 3 versions of Python each | A file on PyPI can never be replaced |
+| 10 | Nothing left to find | Testers who know only the public documents solve 60 tasks per round. 2 rounds in succession end without a serious defect | Tests find what their author thought of |
+
+## How they are measured
+
+Each limit has a program in `.github/scripts/stable/`, listed in `PROGRAMS` of `limits.py`:
+
+```bash
+make stable ARGS="builds --out FOLDER"
+```
+
+It writes the values and the commit into the folder, never a verdict: `make release-check` compares
+the values with the limits whenever it is asked. A program refuses to measure a package with
+changes that are in no commit.
+
+- **Crystals (1 and 2).** The names of two samples, `third` and `fourth`, are in
+  [`tests/data/samples`](../../tests/data/samples/README.md) since before the first run. Composition, bonds and connections are compared by code that uses pymatgen,
+  spglib and networkx, and nothing of PORMAKE but its answers. Accuracy is compared among
+  crystals of the same kind, finite blocks or rods and sheets, and the shares of refusals and of both
+  kinds are reported.
+- **Everything in the package (4).** Every net gets, on each type of node, the block with the right
+  number of connection points that fits best among a few. Every block gets a net. Rods and sheets
+  get the nets and linkers of [their index](data-sources.md#what-can-be-built). The bonds of the structure are
+  compared with the edges of the net, and the CIF file is read again.
+- **Errors on purpose (6).** One operator, constant or condition is changed at a random place of
+  `src/pormake`, chosen with a fixed seed. One that changes no result does not count; somebody
+  who did not write the program confirms this for each.
+- **Testers (10).** Two testers start each round without any knowledge but the public documents and
+  the installed package. Each solves 30 tasks, five for each of the
+  [six questions](purpose.md#why-each-part-exists). No task comes twice. A finding counts when a script shows it,
+  whatever the author of the code thinks.
+
+## The procedure
+
+1. **Freeze.** The programs are ready and were tried on crystals of the development only. From now on
+   `main` takes only corrections of what fails here. Everything else waits for the next version.
+2. **Measure** limits 1 to 8 on one commit, and then 10.
+3. **If something fails,** write a test that fails, correct it, and measure all of it again on the new
+   commit. If an unknown crystal led to the correction, the fourth sample takes the place of the third.
+4. **Stop** if the fourth sample fails as well, or if testers still find a serious defect in the
+   fifth round. The version is not stable, and a new plan is needed.
+5. **Record.** `make stable-report` writes `docs/releases/` with every value, commit and command.
+   This changes no file of the package, so what was measured stays valid.
+6. **Publish** a candidate, `1.0.0rc1`, only to measure 9, and let a project that depends on
+   PORMAKE run its tests with it. If both pass, the same code becomes `1.0.0` on the same day. See
+   [how to release a version](operations.md#release-a-version).
+
+`make release-check`, which runs before anything goes to PyPI, refuses a version if a limit was not
+measured, was missed, or was measured with other files of the package than those in the tag. No
+limit changes once the first measurement for a version has begun.
+
+| Version | Limits it needs |
+| --- | --- |
+| Candidate, such as 1.0.0rc1 | All but 9 |
+| 1.0.0, 1.1.0, 2.0.0 | All |
+| 1.0.1, with corrections only | 3 to 9 |
