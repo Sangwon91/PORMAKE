@@ -226,10 +226,15 @@ class Crowd:
 
 
 def full_cell(task: ParallelTask, solution: Solution) -> NDArray[np.float64]:
-    """Return the unit cell with all layers that are built."""
+    """Return the unit cell with all layers that are built.
+
+    A net without a third dimension can be laid on the rods with either face up.
+    All vectors are turned around if they would be left-handed. A CIF file has only
+    their lengths and angles, so it would show the mirror image.
+    """
     cell = solution.cell.copy()
     cell[task.block_axes] *= np.array(task.counts)[:, np.newaxis]
-    return cell
+    return cell if np.linalg.det(cell) > 0 else -cell
 
 
 def closest(
