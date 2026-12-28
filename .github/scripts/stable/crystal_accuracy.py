@@ -197,13 +197,14 @@ def accuracy(parts, result):
                 if check.reason:
                     result.warnings.append(f"{check.kind}: {check.reason}")
                 continue
-            if check.reason or check.is_mirrored:
+            if check.reason:
                 continue
             claimed = check.max_heavy_displacement
             require(
                 np.isfinite(claimed) and claimed >= 0, "invalid displacement"
             )
-            if claimed <= 0.5:
+            # Not the mirror image, and not a cell of another shape.
+            if check.is_reproduced:
                 measured = maximum(net, check.framework, claimed)
                 result.distances.append(
                     (

@@ -213,7 +213,7 @@ def test_a_wrong_claim_of_accuracy_counts(gate, cif):
         framework=parts.build(),
         max_heavy_displacement=0.0,
         reason="",
-        is_mirrored=False,
+        is_reproduced=True,
     )
     proof = SimpleNamespace(checks=[[check]])
     fake = SimpleNamespace(frameworks=parts.frameworks, verify=lambda: proof)
@@ -230,17 +230,17 @@ def test_same_method_must_work_for_every_framework(gate, monkeypatch):
     """A mirror image or success on a different method is insufficient."""
     import crystal_accuracy as accuracy
 
-    def check(kind, mirrored=False):
+    def check(kind, is_reproduced=True):
         """Describe a build exactly at the inclusive threshold."""
         return SimpleNamespace(
             kind=kind,
             reason="",
-            is_mirrored=mirrored,
+            is_reproduced=is_reproduced,
             max_heavy_displacement=0.5,
             framework=None,
         )
 
-    checks = [[check("own net")], [check("ideal net"), check("own net", True)]]
+    checks = [[check("own net")], [check("ideal net"), check("own net", False)]]
     proof = SimpleNamespace(checks=checks)
     parts = SimpleNamespace(frameworks=[None, None], verify=lambda: proof)
     monkeypatch.setattr(accuracy, "maximum", lambda *_: 0.5)
