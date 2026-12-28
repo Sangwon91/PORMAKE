@@ -515,7 +515,10 @@ the older decomposer. Please check these points:
   MIL-101, with 4,700 to 12,800 atoms take 10 to 13 s without settling.
 - `Database.serialize()` does nothing but show a `DeprecationWarning`.
 - The logger is called `pormake`; it was `unique_logger`.
-- `NeighborList` is created from given connections, not from atoms and a method name.
+- `NeighborList` is created from given connections, not from atoms and a method name. Its methods
+  `distance_based_build` and `nearest_two_based_build` are gone.
+- `Topology.describe` prints to the present `sys.stdout`, so that `contextlib.redirect_stdout`
+  catches its text. Before, it kept the one from when PORMAKE was imported.
 - The wheel is smaller, and neither figures nor documents are in the source archive.
 - Lower bounds of the dependencies: `numpy>=1.26` and `scipy>=1.11.2` are now listed
   because PORMAKE imports them directly.
