@@ -9,7 +9,7 @@ from ase.geometry import cell_to_cellpar
 from net_tools import layer_net
 
 import pormake
-from pormake.assembly import settling
+from pormake.assembly import leaning_linkers, settling
 from pormake.assembly.block_images import Shapes
 from pormake.assembly.candidates import choose_candidate
 from pormake.assembly.fits import good_fits
@@ -216,6 +216,20 @@ def test_search_does_not_repeat_its_work(monkeypatch):
     settled = settle(*joined_blocks(build(*RHO)))
     assert settled.space_group == "I-43m"
     assert n_strains < 1000
+
+
+def test_opposite_bends_survive_the_budget_for_free_blocks():
+    directions = [np.array(v) for v in ((1, 0), (-1, 0), (0, 1), (0, -1))]
+    choices = [directions] * 3
+    budget = leaning_linkers.MAX_RELAXED_BLOCKS
+    all_sides = leaning_linkers._combinations(choices, 0)
+    assert len(all_sides) == 4
+    np.testing.assert_array_equal(
+        leaning_linkers._combinations(choices, budget // 4), all_sides
+    )
+    opposite = leaning_linkers._combinations(choices, budget)
+    assert len(opposite) == 2
+    np.testing.assert_array_equal(opposite[0], -np.array(opposite[1]))
 
 
 def test_a_start_that_atoms_lead_elsewhere_is_not_left_out():
