@@ -499,8 +499,8 @@ the older decomposer. Please check these points:
 - The scaler uses its own gradient in double precision. Cell lengths can differ in
   the last digits.
 - A build gives the same structure on every platform, however the blocks are oriented in their
-  files. This includes Python in a web browser (Pyodide), where the default integers of NumPy have
-  32 bits.
+  files, and also where the net has several equally short cell vectors. This includes Python in a
+  web browser (Pyodide), where the default integers of NumPy have 32 bits.
 - Differences of 1e-5 Å in the scaled net, as they occur between computers, no longer decide which
   arrangement of linkers is chosen in crowded structures. Of 90 random structures, 5 changed with
   them before, and none does now. One very crowded structure is known that still does.
