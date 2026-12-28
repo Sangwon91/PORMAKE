@@ -184,6 +184,10 @@ class PeriodicBuilder:
     ) -> Framework:
         """Build a framework from a block for every slot of the net.
 
+        For parallel rods or sheets, the search uses the partners recorded
+        at the cuts to help decide which points to join. The log and
+        :func:`~pormake.find_doubts` list changes of partner element.
+
         Parameters
         ----------
         topology : Topology

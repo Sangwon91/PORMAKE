@@ -17,10 +17,12 @@ import numpy as np
 from numpy.typing import ArrayLike, NDArray
 
 from ..assembly.block_periods import bond_steps
+from ..assembly.bond_partners import describe_changes, points_of
 from ..assembly.contacts import closest_contact, number_parts
 from ..assembly.edge_ends import Image
 from ..assembly.framework import Framework
 from ..assembly.several_bonds import join
+from ..blocks.partners import PARTNERS
 from ..blocks.periodic_block import Block
 from ..nets.net import plain_net
 from ..nets.periodic_graph import lattice_basis
@@ -614,7 +616,24 @@ def merge(
     info = _describe(
         solution, pieces, topology, met, joined, contact, set(mirrored)
     )
+    info["doubts"].extend(_changed_bonds(pieces, met, known is None))
     return Framework(atoms, pairs, types, dict(info), wrap, crossed)
+
+
+def _changed_bonds(
+    pieces: Sequence[Piece], met: Sequence[_Met], searched: bool
+) -> list[str]:
+    """Compare joints made by the search with the original cuts."""
+    if searched and any(PARTNERS in p.block.atoms.arrays for p in pieces):
+        points = [points_of(piece.block) for piece in pieces]
+        return describe_changes(
+            (
+                (points[m.one][m.p].ends[0], points[m.two][m.q].ends[0])
+                for m in met
+            ),
+            periodic=True,
+        )
+    return []
 
 
 def _bonds_between(

@@ -7,6 +7,7 @@ from typing import NamedTuple
 import numpy as np
 from numpy.typing import NDArray
 
+from ..assembly.bond_partners import End
 from ..blocks.periodic_block import rotation
 from .overlays import TWIST_WEIGHT, misfits
 from .parallel_task import ParallelTask
@@ -76,6 +77,23 @@ class Solution(Layout):
     """A refined arrangement with the misfit of its gaps and bends alone."""
 
     misfit: float
+
+    def cuts(self, task: ParallelTask, slot: int) -> Iterator[tuple[End, End]]:
+        """Yield the bonds with a known partner on this edge in one layer."""
+        for laid in self.links[slot]:
+            for a, b in task.linkers[slot].pairs(
+                laid.link.order, laid.targets.arms
+            ):
+                if a.cut or b.cut:
+                    yield a.end, b.end
+
+    def changes(self, task: ParallelTask) -> int:
+        """Count ends bonded to another element in one layer."""
+        return sum(
+            a.difference(b)[0] + b.difference(a)[0]
+            for edge in task.edges
+            for a, b in self.cuts(task, edge.slot)
+        )
 
 
 def lay(

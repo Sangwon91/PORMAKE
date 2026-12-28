@@ -76,6 +76,14 @@ class Arranged:
             return math.inf
         return self.free[0].misfit / math.prod(self.cells)
 
+    def keeps_more_bonds(self, other: "Arranged") -> bool:
+        """Break ties between cells when all arrangements have overlaps."""
+        if self.free or other.free:
+            return False
+        own = self.overlapping[0].changes(self.task)
+        theirs = other.overlapping[0].changes(other.task)
+        return own * math.prod(other.cells) < theirs * math.prod(self.cells)
+
     def only_better_than(self, misfit: float) -> "Arranged":
         """Return this without what is not worth the size of the cell."""
         limit = WORTH * misfit * math.prod(self.cells)
@@ -149,6 +157,10 @@ def arrange(
             raise refusal
         return [larger]
     if larger is not None:
+        # If every arrangement has overlaps, a larger cell can still
+        # restore bonds that the smaller cell cannot accommodate.
+        if larger.keeps_more_bonds(found):
+            return [larger, found]
         larger = larger.only_better_than(found.misfit)
     if larger is None or not larger.free:
         return [found.with_more_turns()]
@@ -199,7 +211,11 @@ def _best_larger(
                     return best
                 continue
             found = Arranged(larger, free, overlapping, cells)
-            if best is None or found.misfit < WORTH * best.misfit:
+            if (
+                best is None
+                or found.keeps_more_bonds(best)
+                or found.misfit < WORTH * best.misfit
+            ):
                 best = found
         if best is not None and best.suits:
             break

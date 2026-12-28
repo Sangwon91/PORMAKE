@@ -16,16 +16,23 @@ from functools import lru_cache
 from typing import NamedTuple
 
 import numpy as np
-from ase.data import atomic_numbers, covalent_radii
+from ase.data import atomic_numbers, chemical_symbols, covalent_radii
 from numpy.typing import NDArray
 
+from ..assembly.bond_partners import End, points_of
 from ..blocks.building_block import BuildingBlock
 from ..blocks.metals import is_metal
+from ..blocks.partners import PARTNERS
 from ..blocks.periodic_block import PeriodicBlock
 
 # Two connection points as far from their atoms (angstrom) are the two halves of one
 # bond. The bond has the sum of both, whatever is joined.
 SAME_ARM = 0.05
+
+# A change of partner costs as much as a gap of 1 angstrom. A change
+# only in its neighbors costs as much as a gap of 0.2 angstrom.
+CHANGED_ELEMENT = 1.0
+CHANGED_NEIGHBORS = 0.04
 
 # How long a bond is, relative to the sum of the covalent radii. For the bundled rods
 # and sheets, bonds of metal atoms to nitrogen and oxygen measure 0.83 to 1.29 times
@@ -79,6 +86,12 @@ class Arm(NamedTuple):
     number: int
     length: float
     is_cut: bool
+    cut: End | None = None
+
+    @property
+    def end(self) -> End:
+        """Return the atom and its former partner if known."""
+        return self.cut or End(chemical_symbols[self.number])
 
 
 def find_arms(block: BuildingBlock | PeriodicBlock) -> list[Arm]:
@@ -90,20 +103,31 @@ def find_arms(block: BuildingBlock | PeriodicBlock) -> list[Arm]:
         case PeriodicBlock():
             is_cut, (anchors, vectors) = True, block.find_anchors()
     return arms_of(
-        block.atoms.numbers[anchors], np.linalg.norm(vectors, axis=1), is_cut
+        block.atoms.numbers[anchors],
+        np.linalg.norm(vectors, axis=1),
+        is_cut,
+        block,
     )
 
 
 def arms_of(
-    numbers: NDArray[np.int64], lengths: NDArray[np.float64], is_cut: bool
+    numbers: NDArray[np.int64],
+    lengths: NDArray[np.float64],
+    is_cut: bool,
+    block: BuildingBlock | PeriodicBlock,
 ) -> list[Arm]:
     """Return arms from the elements and lengths of one block."""
-    return [
+    arms = [
         Arm(number, length, is_cut)
         for number, length in zip(
             numbers.tolist(), lengths.tolist(), strict=True
         )
     ]
+    if PARTNERS in block.atoms.arrays:
+        for i, point in enumerate(points_of(block)):
+            if point.ends:
+                arms[i] = arms[i]._replace(cut=point.ends[0])
+    return arms
 
 
 @lru_cache(maxsize=100_000)
@@ -150,21 +174,29 @@ def strangeness(one: Arm, other: Arm) -> float:
     """Return how little two connection points were made for each other.
 
     The ring of MOF-74 has two ends for carboxylates and two for oxygen atoms. All of
-    them are carbon atoms and can be joined to either, and only the lengths of their
-    arms tell them apart: each should be half of the usual bond to its partner. Bonds
-    of metal atoms differ too much for that. As the length of an arm only counts
-    against the element of its partner, joints between the same elements are all alike.
+    them are carbon atoms. Without a record of the cut, the length of an arm
+    should be half the usual bond length to its partner. Bonds of metal atoms
+    differ too much for that. A recorded partner counts even for a metal.
 
     Returns
     -------
     float
-        Counts like the squares of two gaps (square angstrom): what the bonds that
-        were cut are off the usual length.
+        Sum of squared deviations from usual lengths and penalties for
+        changes of partner (square angstrom).
     """
+    penalty = 0.0
+    if one.cut or other.cut:
+        for a, b in ((one, other), (other, one)):
+            changed, different = a.end.difference(b.end)
+            penalty += changed * CHANGED_ELEMENT + different * CHANGED_NEIGHBORS
     if is_metal(one.number) or is_metal(other.number):
-        return 0.0
+        return penalty
     usual = usual_length(one.number, other.number)
-    return (2 * one.length - usual) ** 2 + (2 * other.length - usual) ** 2
+    return (
+        penalty
+        + (2 * one.length - usual) ** 2
+        + (2 * other.length - usual) ** 2
+    )
 
 
 def usual_length(one: int, other: int) -> float:

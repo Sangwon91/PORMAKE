@@ -11,6 +11,7 @@ from dataclasses import replace
 import numpy as np
 from numpy.typing import NDArray
 
+from ..assembly.bond_partners import describe_changes
 from ..assembly.edge_ends import Image
 from ..assembly.framework import Framework
 from ..blocks.periodic_block import Block
@@ -68,6 +69,18 @@ def make_framework(
         ),
         "supercell": cells,
     }
+    info["doubts"].extend(
+        describe_changes(
+            (
+                pair
+                for edge in whole.edges
+                for k in range(len(whole.steps))
+                if whole.slots[edge.slot, k] not in stand_ins
+                for pair in solution.cuts(whole, edge.slot)
+            ),
+            periodic=True,
+        )
+    )
     return Framework(
         merged.atoms,
         merged.bonds,

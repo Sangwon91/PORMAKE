@@ -144,8 +144,7 @@ class Linker:
         signs = np.sign(np.sum(turned.normals * other.normals, axis=1))
         return (
             np.allclose(own.lengths, other.lengths, atol=EQUAL_ENDS)
-            and [arm.number for arm in own.arms]
-            == [arm.number for arm in other.arms]
+            and own.arms[0].end == own.arms[1].end
             and np.allclose(turned.points, other.points, atol=EQUAL_ENDS)
             and np.allclose(
                 turned.directions, other.directions, atol=EQUAL_ENDS
@@ -205,7 +204,7 @@ class Linker:
         list of float
             In this order (angstrom).
         """
-        steps = [extension(*pair) for pair in self._pairs(order, arms)]
+        steps = [extension(*pair) for pair in self.pairs(order, arms)]
         if self.sites is NO_LINKER:
             # Its two ends share the bond.
             return [steps[0] / 2] * 2
@@ -217,9 +216,9 @@ class Linker:
         See :func:`~pormake.rods_sheets.joint_lengths.strangeness`. The parameters
         are those of :meth:`steps`.
         """
-        return total_strangeness(self._pairs(order, arms))
+        return total_strangeness(self.pairs(order, arms))
 
-    def _pairs(
+    def pairs(
         self, order: Sequence[int], arms: Sequence[Arm]
     ) -> list[tuple[Arm, Arm]]:
         """Return the two sides of every bond that it makes."""

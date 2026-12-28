@@ -141,7 +141,9 @@ def arrange_in_cell(
         else:
             free.append(turned)
     bent, overlapping = make_room(task, tight, vital=not free)
-    return _ordered(task, free, bent), overlapping
+    order = _ordered(task, free, bent)
+    order.sort(key=lambda s: s.changes(task))
+    return order, overlapping
 
 
 def _ordered(
