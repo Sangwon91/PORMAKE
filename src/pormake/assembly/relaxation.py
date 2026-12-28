@@ -210,6 +210,7 @@ class Relaxable(ABC):
         else:
             sparse, prepared = motions, _prepared(motions)
         is_full = isinstance(prepared, np.ndarray)
+        order = _BlockOrder(self.n_motions)
         damping = 1e-2
         self.find_pairs(arrangement)
         rows = self._rows(arrangement)
@@ -223,7 +224,7 @@ class Relaxable(ABC):
             gradient = reduced.T @ rows.vector()
             if np.abs(gradient).max() < 1e-9:
                 return Path(arrangement, strains, True)
-            solve = _damped_solver(_normal(reduced), gradient, self.n_motions)
+            solve = _damped_solver(_normal(reduced), gradient, order)
             # What is worse than another arrangement need not be known well.
             hopeless = goal is not None and strain > goal
             least = NEARLY_CONVERGED if hopeless else CONVERGED
@@ -355,10 +356,47 @@ def _normal(
             return jacobian.T @ jacobian
 
 
+class _BlockOrder:
+    """Reuse the ordering while the normal equations have the same pattern."""
+
+    def __init__(self, n_motions: int) -> None:
+        self.body = n_motions - 6
+        self._last: scipy.sparse.csc_matrix | None = None
+        self._entries: scipy.sparse.csc_matrix
+        self._columns: NDArray[np.int64]
+
+    def ordered(
+        self, normal: scipy.sparse.csc_matrix
+    ) -> tuple[NDArray[np.int64], scipy.sparse.csc_matrix]:
+        """Permute the current values, rebuilding the map when contacts change."""
+        last = self._last
+        if (
+            last is None
+            or not np.array_equal(last.indptr, normal.indptr)
+            or not np.array_equal(last.indices, normal.indices)
+        ):
+            self._last = normal
+            columns = _block_order(normal, self.body)
+            self._columns = columns
+            # Permute entry numbers once, so later steps need only a gather.
+            indices = scipy.sparse.csc_matrix(
+                (np.arange(normal.nnz), normal.indices, normal.indptr),
+                shape=normal.shape,
+            )
+            self._entries = indices[:, columns][columns].tocsc()
+            self._entries.sort_indices()
+        entries = self._entries
+        matrix = scipy.sparse.csc_matrix(
+            (normal.data[entries.data], entries.indices, entries.indptr),
+            shape=normal.shape,
+        )
+        return self._columns, matrix
+
+
 def _damped_solver(
     normal: NDArray[np.float64] | scipy.sparse.csc_matrix,
     gradient: NDArray[np.float64],
-    n_motions: int,
+    order: _BlockOrder,
 ) -> Callable[[float], NDArray[np.float64]]:
     """Return a function that solves the damped normal equations.
 
@@ -369,8 +407,8 @@ def _damped_solver(
         half is used.
     gradient : numpy.ndarray of shape (m,)
         Right-hand side.
-    n_motions : int
-        Number of motions before symmetry restrictions.
+    order : _BlockOrder
+        Ordering for this descent.
 
     Returns
     -------
@@ -384,9 +422,8 @@ def _damped_solver(
         case scipy.sparse.csc_matrix():
             if size <= MAX_DENSE:
                 return _dense_solver(normal.toarray(), gradient)
-            body = n_motions - 6
-            if size >= body >= 6 * MIN_BLOCKS_FOR_ORDER:
-                return _block_solver(normal, gradient, body)
+            if size >= order.body >= 6 * MIN_BLOCKS_FOR_ORDER:
+                return _block_solver(normal, gradient, order)
             ones = scipy.sparse.identity(size, format="csc")
             return lambda damping: scipy.sparse.linalg.splu(
                 (normal + damping * ones).tocsc(),
@@ -396,10 +433,10 @@ def _damped_solver(
             ).solve(gradient)
 
 
-def _block_solver(
-    normal: scipy.sparse.csc_matrix, gradient: NDArray[np.float64], body: int
-) -> Callable[[float], NDArray[np.float64]]:
-    """Order three motions at a time and keep that order for shorter steps.
+def _block_order(
+    normal: scipy.sparse.csc_matrix, body: int
+) -> NDArray[np.int64]:
+    """Order three motions at a time.
 
     Shifts and turns each come in threes whether interleaved or separate.
     The cell couples all blocks, so eliminate its remaining strains last.
@@ -419,12 +456,20 @@ def _block_solver(
         diag_pivot_thresh=0.0,
         options={"SymmetricMode": True},
     ).perm_c
-    columns = np.append(
+    columns: NDArray[np.int64] = np.append(
         3 * np.argsort(order)[:, None] + np.arange(3),
-        np.arange(body, len(gradient)),
+        np.arange(body, normal.shape[0]),
     )
-    matrix = normal[:, columns][columns].tocsc()
-    matrix.sort_indices()
+    return columns
+
+
+def _block_solver(
+    normal: scipy.sparse.csc_matrix,
+    gradient: NDArray[np.float64],
+    order: _BlockOrder,
+) -> Callable[[float], NDArray[np.float64]]:
+    """Solve in block order for any damping."""
+    columns, matrix = order.ordered(normal)
     rhs = gradient[columns]
     ones = scipy.sparse.identity(len(gradient), format="csc")
 

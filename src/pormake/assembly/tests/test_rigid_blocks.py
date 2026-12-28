@@ -247,12 +247,15 @@ def test_block_order_solves_the_same_damped_equations(monkeypatch):
     gradient = jacobian.T @ residuals
     monkeypatch.setattr(relaxation, "MAX_DENSE", 0)
     monkeypatch.setattr(relaxation, "MIN_BLOCKS_FOR_ORDER", 0)
-    solve = relaxation._damped_solver(normal, gradient, model.n_motions)
-    for damping in (0.01, 0.06):
-        step = solve(damping)
-        np.testing.assert_allclose(
-            normal @ step + damping * step, gradient, rtol=1e-9, atol=1e-9
-        )
+    order = relaxation._BlockOrder(model.n_motions)
+    diagonal = scipy.sparse.identity(model.n_motions, format="csc")
+    for matrix in (normal, 2 * normal, diagonal, normal):
+        solve = relaxation._damped_solver(matrix, gradient, order)
+        for damping in (0.01, 0.06):
+            step = solve(damping)
+            np.testing.assert_allclose(
+                matrix @ step + damping * step, gradient, rtol=1e-9, atol=1e-9
+            )
 
 
 def test_a_cell_is_held_at_its_smallest_volume():
