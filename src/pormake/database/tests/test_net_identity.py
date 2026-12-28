@@ -140,6 +140,16 @@ def check(graph, topology, found):
     assert (found.by_edge_slot.slots == topology.edge_indices).all()
 
 
+@pytest.mark.parametrize("given", ["pcu", None])
+def test_what_is_no_graph_is_refused(bundled, given):
+    """A net has to be made into a graph first, and the message says how."""
+    wrong = given and bundled.get_topology(given)
+    with pytest.raises(TypeError, match="graph_from_topology makes"):
+        identify(wrong, bundled)
+    with pytest.raises(TypeError, match="graph_from_topology makes"):
+        identify_as(wrong, bundled.get_topology("pcu"))
+
+
 @pytest.mark.parametrize("basis", [UNIT_CELL, SUPERCELL])
 @pytest.mark.parametrize(
     "name",
