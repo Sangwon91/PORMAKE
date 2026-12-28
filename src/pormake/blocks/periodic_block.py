@@ -46,6 +46,7 @@ from ..platform.input_checks import (
     check_positions,
     check_type,
     read_bonds,
+    read_turn,
 )
 from .block_file import read_building_block_xyz, write_building_block_xyz
 from .building_block import BuildingBlock, Caps, number_caps
@@ -381,6 +382,9 @@ class PeriodicBlock:
 
     def coincides_with(self, other: "PeriodicBlock") -> bool:
         """Return whether a block with the same lattice differs only by a shift."""
+        check_type(other, PeriodicBlock, "a rod or a sheet")
+        if self.atoms.numbers.tolist() != other.atoms.numbers.tolist():
+            return False
         numbers = self.atoms.numbers
         kinds, counts = np.unique(numbers, return_counts=True)
         rare = np.flatnonzero(numbers == kinds[np.argmin(counts)])
@@ -437,7 +441,13 @@ class PeriodicBlock:
         PeriodicBlock
             The transformed block, with its lattice vectors transformed
             accordingly.
+
+        Raises
+        ------
+        ValueError
+            If the matrix would stretch the block.
         """
+        matrix = read_turn(matrix)
         block = self.copy()
         block.atoms.set_positions(
             self.atoms.positions @ matrix + np.asarray(shift)

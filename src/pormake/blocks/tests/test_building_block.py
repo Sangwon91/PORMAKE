@@ -312,7 +312,6 @@ def test_open_ends_can_be_looked_at(make_block, tmp_path):
     ("symbols", "positions", "bonds", "said"),
     [
         ("CX2", [np.nan, 1, -1], [(0, 1), (0, 2)], "not a finite number"),
-        ("CX2", [0, 1, -1], [(0, 1), (0, 3)], "an atom outside 0 to 2"),
         ("CX2", [0, 1, 1], [(0, 1), (0, 2)], "at the center of all"),
         ("CX2", [0, 0, 0], [(0, 1), (0, 2)], "at the center of all"),
         ("C2X2", [0, 1, 0, 2], [(0, 1), (0, 2), (1, 3)], "point 2 .* atom 0"),
@@ -330,6 +329,15 @@ def test_a_block_without_directions_is_refused(symbols, positions, bonds, said):
     block = pormake.BuildingBlock.from_atoms(atoms, "odd", bonds=bonds)
     with pytest.raises(ValueError, match=f"odd cannot be used: .*{said}"):
         refuse_defects([None, block])
+
+
+def test_a_bond_of_an_atom_that_does_not_exist_is_refused(make_block):
+    """A file can have it, and nothing looks at the bonds while it is read."""
+    odd = make_block("odd", "3\n\nC 0 0 0\nX 1 0 0\nX -1 0 0\n0 1 S\n0 3 S\n")
+    with pytest.raises(ValueError, match="an atom outside 0 to 2"):
+        refuse_defects([odd])
+    with pytest.raises(ValueError, match="bond 1 joins the atoms 0 and 3"):
+        pormake.BuildingBlock.from_atoms(odd.atoms, "odd", [(0, 1), (0, 3)])
 
 
 def test_the_blocks_of_the_database_have_no_defects(database):

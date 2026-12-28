@@ -7,6 +7,7 @@ from pormake.platform.input_checks import (
     check_positions,
     check_type,
     read_bonds,
+    read_turn,
 )
 
 
@@ -40,6 +41,22 @@ def test_bonds_that_are_no_pairs_of_integers_are_refused(bonds):
     """Six numbers in rows of three are not three bonds."""
     with pytest.raises(ValueError, match="pairs of atom indices"):
         read_bonds(bonds, 4, "block")
+
+
+@pytest.mark.parametrize(
+    "matrix",
+    [2.0, "turn", [None], np.eye(2), 2 * np.eye(3), np.full((3, 3), np.nan)],
+)
+def test_a_matrix_that_would_stretch_a_block_is_no_turn(matrix):
+    """The bonds of the block would have other lengths afterwards."""
+    with pytest.raises(ValueError, match="must be an orthogonal matrix"):
+        read_turn(matrix)
+
+
+def test_rotations_and_reflections_are_turns():
+    """Nested lists do as well as an array."""
+    mirror = [[1, 0, 0], [0, 0, 1], [0, 1, 0]]
+    assert read_turn(mirror).tolist() == mirror
 
 
 def test_bonds_come_back_as_an_array_of_pairs():

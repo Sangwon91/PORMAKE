@@ -63,9 +63,12 @@ def _check_topology_name(name: str) -> None:
 
     Raises
     ------
+    TypeError
+        If ``name`` is something else than a name.
     ValueError
         If ``name`` is empty or contains a path.
     """
+    check_type(name, str, 'the name of a net, such as "pcu"')
     # The colon would select a drive on Windows.
     if not name or ".." in name or not set(name).isdisjoint("/\\:\0"):
         raise ValueError(f"invalid topology name: {name!r}")

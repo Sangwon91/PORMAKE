@@ -22,7 +22,7 @@ from ase.neighborlist import natural_cutoffs
 from numpy.typing import ArrayLike, NDArray
 
 from ..platform.cif import write_molecule_cif
-from ..platform.input_checks import check_atoms
+from ..platform.input_checks import check_atoms, read_bonds, read_turn
 from ..platform.local_structure import LocalStructure, Normalization
 from ..platform.log import logger
 from .block_file import (
@@ -163,7 +163,7 @@ class BuildingBlock:
         if joint_bonds and bonds is None:
             raise ValueError("joint_bonds needs an explicit list of bonds")
         if bonds is not None:
-            bonds = np.array(bonds, dtype=int).reshape(-1, 2)
+            bonds = read_bonds(bonds, len(atoms), name)
             bond_types = list(bond_types or ["S"] * len(bonds))
             if len(bonds) != len(bond_types):
                 raise ValueError(
@@ -312,10 +312,15 @@ class BuildingBlock:
         -------
         BuildingBlock
             The moved block.
+
+        Raises
+        ------
+        ValueError
+            If the matrix would stretch the block.
         """
         block = self.copy()
         block.atoms.set_positions(
-            self.atoms.positions @ matrix + np.asarray(shift)
+            self.atoms.positions @ read_turn(matrix) + np.asarray(shift)
         )
         return block
 
