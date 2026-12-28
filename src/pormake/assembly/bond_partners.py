@@ -71,11 +71,11 @@ def points_of(block: Block) -> list[Point]:
 
 def _restore(own: list[str], saved: str, listed: list[int]) -> tuple[End, ...]:
     """Put the recorded bonds in holder order, even after renumbering."""
-    if not saved:
-        return tuple(End(atom) for atom in own)
-    partners = [pair.split("-")[1] for pair in saved.split(",")]
+    partners = [pair.split("-")[1] for pair in saved.split(",") if pair]
+    # Someone who edits a block can give a point other bonds. The record
+    # then no longer says which atom had which partner.
     if len(partners) != len(own):
-        raise ValueError("The number of partners differs from the listed bonds")
+        return tuple(End(atom) for atom in own)
     # Entries follow the bonds to this X. Holders follow atom numbers.
     if len(partners) > 1:
         order = sorted(range(len(listed)), key=listed.__getitem__)

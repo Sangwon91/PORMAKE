@@ -7,6 +7,7 @@ import numpy as np
 import pytest
 
 import pormake as pm
+from pormake.assembly.bond_partners import End, Point, points_of
 from pormake.nets.net import NetDescription, NetNode
 
 AXES = np.array([[1, 0, 0], [0, 1, 0], [-1, 0, 0], [0, -1, 0]])
@@ -193,6 +194,20 @@ def test_equivalent_holders_keep_their_own_partners(tmp_path):
         (1, 0),
         (2, 1),
     ]
+
+
+def test_a_point_with_other_bonds_forgets_its_partners(tmp_path):
+    """Two atoms shared a point. Someone replaced them by a single one."""
+    path = tmp_path / "metals.xyz"
+    path.write_text(
+        "3\npormake=joint-bonds pormake_partners=Fe-N,Cu-O\n"
+        "Fe 0 0 0\nCu 1 0 0\nX 0.5 1 0\n0 2 S\n1 2 S\n"
+    )
+    pair = pm.BuildingBlock(path)
+    [point] = points_of(pair)
+    assert [end.partner for end in point.ends] == ["N", "O"]
+    single = pm.BuildingBlock.from_atoms(pair.atoms[1:], "single", [(0, 1)])
+    assert points_of(single) == [Point((End("Cu"),), (1,))]
 
 
 def test_each_metal_can_bond_to_an_oxygen_only_once(tmp_path):
