@@ -10,6 +10,7 @@ import numpy as np
 import pytest
 from ase import Atoms
 from ase.io import write
+from net_tools import DATA
 
 import pormake as pm
 
@@ -29,6 +30,7 @@ def gate():
         "crystals",
         "crystal_checks",
         "crystal_accuracy",
+        "larger_cells",
         "limits",
         "record",
     ):
@@ -353,6 +355,28 @@ def cif(tmp_path_factory):
         positions.extend(axis * x for x in (2, 3.2, 4.6, 5.8))
     write(path, Atoms("Zn" + "NCCN" * 3, positions, cell=[7.8] * 3, pbc=True))
     return path
+
+
+def test_a_linker_next_to_other_nodes_in_a_larger_cell_is_found(gate):
+    """The crystal is right, but its slots are those of another cell."""
+    from crystal_checks import Difference
+    from larger_cells import larger_cell
+
+    built = pm.decompose(DATA / "crystals" / "MOF-5.cif").build()
+    larger_cell(built)
+    net, located = built.info["topology"], [*built.info["located_bbs"]]
+    # The cell is repeated along the first axis, and so goes this edge.
+    slot = next(
+        slot
+        for slot in net.edge_indices
+        if abs(net.neighbor_list[slot][0].distance_vector[0]) > 1
+    )
+    linker = located[slot].copy()
+    linker.atoms.positions -= net.atoms.cell.array[0]
+    located[slot] = linker
+    built.info["located_bbs"] = located
+    with pytest.raises(Difference, match="but its edge joins"):
+        larger_cell(built)
 
 
 def example(symbols, positions, bonds):

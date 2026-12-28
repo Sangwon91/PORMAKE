@@ -72,10 +72,17 @@ const rest = (viewer, what) => new Promise((resolve, reject) => {
 });
 // A hand turns the model and lets go while it moves. Returns how the model is turned then.
 async function swing({ element, camera }) {
-  const send = (type, clientX) => element.dispatchEvent(new PointerEvent(type, { clientX, clientY: 0, pointerId: 1, buttons: 1, bubbles: true }));
+  // On its own clock. When the computer is busy, the hand would hold still before it lets go.
+  let now = performance.now();
+  const send = (type, clientX) => {
+    const event = new PointerEvent(type, { clientX, clientY: 0, pointerId: 1, buttons: 1, bubbles: true });
+    Object.defineProperty(event, "timeStamp", { value: now });
+    element.dispatchEvent(event);
+  };
   send("pointerdown", 0);
   for (let i = 1; i <= 5; i += 1) {
     await sleep(5);
+    now += 5;
     send("pointermove", 6 * i);
   }
   send("pointerup", 30);

@@ -16,6 +16,7 @@ from numpy.typing import NDArray
 
 from ..assembly.contacts import CLASH_FRACTION
 from ..assembly.doubts import find_doubts
+from ..assembly.edge_cells import on_their_edges
 from ..assembly.framework import Framework
 from ..assembly.resting_blocks import Newcomer, compare_ends
 from ..blocks.periodic_block import Block, PeriodicBlock
@@ -160,7 +161,11 @@ def build_in_crystal(
     framework.info["units"] = slots.holding(placed.names)
     if not has_rods:
         # As the finite builder has it.
-        framework.info["located_bbs"] = slots.holding(solution.blocks)
+        framework.info["located_bbs"] = on_their_edges(
+            topology,
+            slots.holding(solution.blocks),
+            framework.info["junctions"],
+        )
     if framework.info["min_contact"] < CLASH_FRACTION:
         own = (
             build_in_crystal(frameworks, {}, is_whole=is_whole)

@@ -185,8 +185,8 @@ and hydrogen on the other. Tin, lead, bismuth, mercury and their like bind carbo
 metal atoms here unless carbon was bonded to them before. Where a linker was cut out
 of a crystal in the middle of its bond to a metal, as `dabco` was, the cap keeps the longer
 distance. Two water molecules have no room in the place of a linker as short as
-`E_imidazolate`, which is refused, and little in that of `E_pyrazine` or `dabco`, where a
-warning tells of the overlap. The metal atoms do not move to make room.
+`E_oxide`, which is refused, and little in that of `E_imidazolate`, `E_pyrazine` or `dabco`,
+where a warning tells of the overlap. The metal atoms do not move to make room.
 
 Such a block remembers the one it `replaces`. `Builder` arranges the whole structure
 without defects and exchanges these blocks at the end. So a defect moves nothing but the caps.

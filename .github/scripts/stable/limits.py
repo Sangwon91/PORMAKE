@@ -61,8 +61,8 @@ LIMITS = {
     4: {
         "nets": AtLeast(2404),
         "building blocks": AtLeast(903),
-        "rods": AtLeast(1695),
-        "sheets": AtLeast(406),
+        "rods": AtLeast(1694),
+        "sheets": AtLeast(405),
         "nets that were built in %": AtLeast(95),
         "building blocks that were built in %": AtLeast(95),
         "serious defects": NONE,

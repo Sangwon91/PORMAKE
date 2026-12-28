@@ -400,11 +400,13 @@ class Library:
             entry["reproduced"] is None and entry["options"]["verify"]
             for entry in done
         )
+        n_skipped = sum(not entry["options"]["verify"] for entry in done)
         lines = [
             f"{len(self.entries)} files: "
             + ", ".join(f"{n} {state}" for state, n in states.most_common()),
             f"{rebuilt} of {len(done)} were rebuilt with all atoms in place"
-            + (f", {open_ones} reached the time limit" if open_ones else ""),
+            + (f", {open_ones} reached the time limit" if open_ones else "")
+            + (f", {n_skipped} not verified" if n_skipped else ""),
             "Nets: " + ", ".join(f"{n} {net}" for net, n in nets.most_common()),
             f"{len(self)} distinct blocks",
         ]

@@ -607,6 +607,8 @@ line that it cannot read. These constants find numbers that can be read and are 
 | `N_ROUNDS` | 5 | `src/pormake/assembly/cap_places.py` | Caps next to each other are turned again until none changes any more, but no more often than this many times the number of caps |
 | `SAME_PLACE` | 1e-6 | `src/pormake/blocks/building_block.py` | If the connection points of a block and of the one it replaces are farther apart, it was moved, and it is treated like any other block |
 | `SAME_DISTANCE` | 1e-3 | `src/pormake/blocks/building_block.py` | Two atoms are equally far from a connection point if their distances, in units of the covalent radii, differ by less than this. Both oxygen atoms of a chelating group are. Then the first bond in the file counts, and not rounding |
+| `SAME_PLACE` | 0.7 | `src/pormake/assembly/edge_cells.py` | A linker leads to a node of the net if the place of the node and the slot differ by less (ångström), along whatever a rod or sheet does not repeat. The slots of two rods in one place are moved apart by up to 1 % of the cell, and unit cells differ by several ångström |
+| `JOINED` | 1.0 | `src/pormake/assembly/edge_cells.py` | Two linkers on one edge are joined from end to end if their free connection points are this close (ångström). Joints that miss each other by more than 0.5 are refused |
 
 ## Rods and sheets
 

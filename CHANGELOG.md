@@ -151,7 +151,7 @@ the older decomposer. Please check these points:
   that cannot open a connection, such as Python in a web browser. Neither the network nor
   the cache directory is used then.
 - `Database.rcsr`: the `RcsrClient` that reads these data for a database.
-- `Database(repaired=False)` gives 53 bundled blocks without the atoms that were added to
+- `Database(repaired=False)` gives 59 bundled blocks without the atoms that were added to
   them, see [above](#changes-that-affect-existing-scripts).
 - `Database.find_topologies([3, 4])` lists the nets for blocks with three and four connection
   points, the simplest first, including those of RCSR. `pormake nets 3 4` and "Find nets for your
@@ -340,7 +340,7 @@ the older decomposer. Please check these points:
   strands of a net. Defects and supercells of the net work there, too. Blocks that do not fit are
   refused, and the error names the joint that is farthest from closing. The web page does all of
   this: it offers the strands of a net, and only blocks whose connection points can match.
-- 1,691 rods and 404 sheets from crystals of CoRE MOF 2019, called `R1`, `S1` and so on. Each
+- 1,690 rods and 403 sheets from crystals of CoRE MOF 2019, called `R1`, `S1` and so on. Each
   comes from a crystal that PORMAKE has rebuilt from its blocks, and names it. Its bonds have
   types, so that the CIF file tells aromatic rings and carboxylates from single bonds.
   `find_periodic_blocks` finds them by their elements, connection points, net or linker; the
@@ -412,12 +412,14 @@ the older decomposer. Please check these points:
   the same way. `Design.rank_blocks` does this after other replacements, and
   `rank_blocks_in_steps` yields what is known after each build. The web page does the same with
   "Find the best" next to a unit.
-- Defects and supercells in finished frameworks: crystals that were built from their parts,
-  stacked layers, interpenetrating nets, and structures whose atoms were relaxed. `make_supercell`
-  repeats the cell, `draw_blocks` chooses blocks at random by their names, such as `linker1`, and
-  `remove_blocks` takes them out and puts caps on the ends. No other atom moves. For UiO-66,
-  MOF-5, HKUST-1 and MIL-53, the result is what the builders give for the same missing blocks. The
-  web page has this under **Crystal to blocks**, as **Larger cell and defects**.
+- Defects and supercells in finished frameworks: crystals that were built from their parts, stacked
+  layers, interpenetrating nets, and structures whose atoms were relaxed. `make_supercell` repeats
+  the cell, `draw_blocks` chooses blocks at random by their names, such as `linker1`, and
+  `remove_blocks` takes them out and puts caps on the ends. No other atom moves. For UiO-66, MOF-5,
+  HKUST-1 and MIL-53, the result is what the builders give for the same missing blocks on the same
+  net. With rods, a build on a larger net and `make_supercell` can choose other cell vectors, and
+  then the missing blocks form another pattern. The web page has this under **Crystal to blocks**,
+  as **Larger cell and defects**.
 - `pormake.Library` decomposes many CIF files, with limits on time and memory for each, and
   collects their distinct blocks. Files that were processed by a different version of PORMAKE are
   processed again when they are added. `Library.merge` combines libraries that several programs

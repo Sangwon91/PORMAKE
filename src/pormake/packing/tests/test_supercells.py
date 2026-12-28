@@ -9,7 +9,7 @@ from net_tools import DATA
 import pormake as pm
 from pormake.assembly.doubts import measure_contact
 from pormake.assembly.framework import bond_images_of
-from pormake.assembly.owners import blocks_of
+from pormake.assembly.owners import blocks_of, find_owners
 
 
 @pytest.fixture(scope="module")
@@ -94,6 +94,134 @@ def test_slots_are_those_of_the_larger_net(database, builder):
         folded = found.copy()
         folded.set_cell(small.atoms.cell)
         assert away_from(folded, wanted.positions).max() < 1e-3
+
+
+def linkers_by_node(framework):
+    """Return the edges with a linker at every node, by the bonds and by the net.
+
+    All periods of a rod or sheet are one node.
+    """
+    net, slots = framework.info["topology"], framework.atom_slots
+    parts = find_owners(framework).parts
+    node_of = dict(zip(slots.tolist(), parts.tolist(), strict=True))
+    nodes = set(net.node_indices.tolist())
+    bonded, listed = {}, {}
+    for i, j in framework.bonds:
+        for one, other in ((i, j), (j, i)):
+            if slots[one] in nodes and slots[other] not in nodes:
+                bonded.setdefault(int(parts[one]), set()).add(int(slots[other]))
+    for slot in nodes:
+        listed.setdefault(node_of[slot], set()).update(
+            int(neighbor.index)
+            for neighbor in net.neighbor_list[slot]
+            if blocks_of(framework.info["located_bbs"][neighbor.index])
+        )
+    return bonded, listed
+
+
+@pytest.mark.parametrize(
+    "name",
+    ["MOF-5", "UiO-66", "ZIF-8", "COF-320", "MIL-53-Cr", "Zn2-bdc2-dabco"],
+)
+@pytest.mark.parametrize("repeats", [(3, 1, 1), (1, 3, 2)])
+def test_linkers_are_next_to_the_nodes_of_the_net(crystal, name, repeats):
+    """Otherwise a node that is taken out takes other linkers along."""
+    large = pm.make_supercell(crystal(name), repeats)
+    bonded, listed = linkers_by_node(large)
+    assert bonded == listed
+
+    # What is known about the joints is about the same blocks.
+    slots = large.atom_slots
+    pairs = {
+        tuple(pair)
+        for bond in slots[large.bonds].tolist()
+        for pair in (bond, bond[::-1])
+    }
+    assert all((j.edge, j.node) in pairs for j in large.info["junctions"])
+
+
+@pytest.mark.parametrize("repeats", [1, (3, 1, 1), (1, 3, 2)])
+def test_joints_name_the_right_copy_of_a_block(repeats):
+    """QEKLUP has two equal blocks per period of its rods, both on one node."""
+    net = pm.decompose(DATA / "core_mof_2019" / "QEKLUP.cif").net
+    choice = net.blocks_by_type
+    built = pm.PeriodicBuilder().build_by_type(
+        choice.topology, choice.node_bbs, choice.edge_bbs
+    )
+    assert 2 in [len(blocks_of(entry)) for entry in built.info["located_bbs"]]
+    large = pm.make_supercell(built, repeats)
+
+    located, joints = large.info["located_bbs"], large.info["junctions"]
+    # Without linkers, two blocks meet at every connection point.
+    places = np.array(
+        [
+            blocks_of(located[joint.node])[joint.copy].atoms.positions[
+                joint.connection_point
+            ]
+            for joint in joints
+        ]
+    )
+    moves = np.linalg.solve(large.atoms.cell.array.T, places[::2].T).T
+    moves -= np.linalg.solve(large.atoms.cell.array.T, places[1::2].T).T
+    np.testing.assert_allclose(moves, np.rint(moves), atol=1e-3)
+    ends = {
+        (joint.node, joint.copy, joint.connection_point) for joint in joints
+    }
+    assert len(ends) == len(joints)
+
+    # The nodes are those that the bonds and the net name.
+    bonds = large.atom_slots[large.bonds].tolist()
+    pairs = {tuple(sorted(bond)) for bond in bonds}
+    net = large.info["topology"]
+    for one, other in zip(joints[::2], joints[1::2], strict=True):
+        assert one.edge == other.edge
+        assert tuple(sorted((one.node, other.node))) in pairs
+        assert one.node in {end.index for end in net.neighbor_list[one.edge]}
+
+
+def test_a_node_takes_its_own_linkers_along(crystal):
+    """In MOF-5, it has six of them, and 12 others stay without a neighbor."""
+    small = crystal("MOF-5")
+    large = pm.make_supercell(small, (3, 1, 1))
+    slots = large.atom_slots
+    for node in large.info["topology"].node_indices.tolist():
+        ends = slots[large.bonds]
+        own = {
+            slot
+            for pair in ends[(ends == node).any(axis=1)].tolist()
+            for slot in pair
+        }
+        assert len(own) == 7
+        left = pm.remove_blocks(large, node, None)
+        assert set(slots.tolist()) - set(left.atom_slots.tolist()) == own
+
+
+@pytest.mark.parametrize("name", ["MOF-5", "COF-300", "MIL-68-In"])
+@pytest.mark.parametrize("cap", ["H", None])
+def test_a_node_can_be_taken_out_before_or_after(crystal, name, cap):
+    """It is missing in every small cell, with the linkers that it has there."""
+    small, repeats = crystal(name), (3, 1, 2)
+    net = small.info["topology"]
+    node = int(net.node_indices[-1])
+    before = pm.make_supercell(pm.remove_blocks(small, node, cap), repeats)
+    slots = [node + k * net.n_slots for k in range(6)]
+    after = pm.remove_blocks(pm.make_supercell(small, repeats), slots, cap)
+    for one, other in (
+        (
+            before.atoms.symbols.get_chemical_formula(),
+            after.atoms.symbols.get_chemical_formula(),
+        ),
+        (np.bincount(before.atom_slots), np.bincount(after.atom_slots)),
+    ):
+        np.testing.assert_array_equal(one, other)
+    assert len(before.bonds) == len(after.bonds)
+    joints = [
+        sorted(
+            (j.edge, j.node, j.connection_point) for j in f.info["junctions"]
+        )
+        for f in (before, after)
+    ]
+    assert joints[0] == joints[1]
 
 
 def test_the_number_of_cells_of_the_net_is_known(database, builder):

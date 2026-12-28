@@ -97,6 +97,41 @@ def test_layers_of_the_net_are_periods_of_the_blocks(
     assert same_bonds(longer.atoms, whole.atoms)
 
 
+@pytest.mark.parametrize(
+    ("net", "rod", "linker", "repeats"),
+    [
+        ("sql", "Al-MIL-53", "phenylene", (1, 1, 2)),
+        ("sql", "Al-MIL-53", "phenylene", (2, 1, 3)),
+        ("hcb", "Zn-MOF-74", "dobdc-ring", (2, 1, 2)),
+    ],
+)
+def test_a_larger_cell_can_be_made_before_or_after(
+    net, rod, linker, repeats, request
+):
+    """A slot has the same atoms, up to whole cells of the small framework."""
+    net = request.getfixturevalue(net)
+    small = build(net, load(rod), load(linker))
+    built = build(net * repeats, load(rod), load(linker))
+    repeated = pm.make_supercell(small, repeats)
+
+    def assert_whole_cells(vectors):
+        """Every vector leads from one small cell to the same place in another."""
+        numbers = vectors @ np.linalg.inv(small.atoms.cell.array)
+        assert np.allclose(numbers, np.rint(numbers), atol=1e-4)
+
+    # The large cells can differ, but only by cells of the small framework.
+    assert_whole_cells(built.atoms.cell.array - repeated.atoms.cell.array)
+    assert built.atoms.get_volume() == pytest.approx(
+        repeated.atoms.get_volume()
+    )
+    shift = built.atoms.positions[0] - repeated.atoms.positions[0]
+    for slot in range(len(repeated.info["located_bbs"])):
+        one = built.atoms[built.atom_slots == slot]
+        other = repeated.atoms[repeated.atom_slots == slot]
+        assert one.numbers.tolist() == other.numbers.tolist()
+        assert_whole_cells(one.positions - other.positions - shift)
+
+
 def test_every_slot_of_a_long_rod_has_its_own_atoms(sql):  # noqa: F811
     """A rod is divided into its periods, one for each layer of the net."""
     net = sql * (2, 1, 3)

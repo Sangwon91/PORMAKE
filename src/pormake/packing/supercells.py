@@ -1,11 +1,13 @@
 """Make the cell of a finished framework larger."""
 
+import dataclasses
 from collections.abc import Iterable
 from typing import Any
 
 import numpy as np
 from numpy.typing import NDArray
 
+from ..assembly.edge_cells import cells_of_nodes
 from ..assembly.framework import (
     Framework,
     bond_images_of,
@@ -41,6 +43,10 @@ def make_supercell(
         cell. If ``i`` is a slot of the given net, which has ``n`` of them, it
         is slot ``((a * repeats[1] + b) * repeats[2] + c) * n + i`` in the cell
         ``(a, b, c)``, the same as in ``framework.info["topology"] * repeats``.
+        A :class:`~pormake.PeriodicBuilder` can give a framework on that net other
+        cell vectors, which differ by whole periods of the rods. It is the same
+        framework, but if a block is missing in each cell, the places where it is
+        missing form another pattern.
 
     Raises
     ------
@@ -81,6 +87,8 @@ def make_supercell(
     info = carry_info(framework, unit, placements, cell)
     if unit.part is not None:
         info["topology"] = unit.part.net * numbers.tolist()
+        if "junctions" in info:
+            info["junctions"] = _repeat_junctions(framework.info, numbers)
     # The surroundings of every atom are the same.
     if "min_contact" in framework.info:
         info["min_contact"] = framework.info["min_contact"]
@@ -99,6 +107,25 @@ def make_supercell(
         wrap=True,
         bond_images=(reached // numbers).reshape(-1, 3),
     )
+
+
+def _repeat_junctions(
+    info: dict[str, Any], numbers: NDArray[np.int64]
+) -> list[Any]:
+    """Return the joints of all cells. One can lead to the node of the next cell."""
+    net, joints = info["topology"], info["junctions"]
+    ends = cells_of_nodes(net, info["located_bbs"], joints)
+    return [
+        dataclasses.replace(
+            junction,
+            edge=junction.edge + net.n_slots * k,
+            node=junction.node
+            + net.n_slots
+            * int(np.ravel_multi_index(step + end, numbers, mode="wrap")),
+        )
+        for k, step in enumerate(np.ndindex(*numbers.tolist()))
+        for junction, end in zip(joints, ends, strict=True)
+    ]
 
 
 def _read(repeats: int | Iterable[int]) -> NDArray[np.int64]:

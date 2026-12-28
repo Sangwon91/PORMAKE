@@ -25,6 +25,7 @@ from ..assembly.bond_partners import (
     recounted,
 )
 from ..assembly.contacts import closest_contact, number_parts
+from ..assembly.edge_cells import on_their_edges
 from ..assembly.edge_ends import Image
 from ..assembly.framework import Framework
 from ..assembly.several_bonds import join
@@ -706,7 +707,9 @@ def _describe(
     is_node = np.zeros(topology.n_slots, dtype=bool)
     is_node[topology.node_indices] = True
     held = defaultdict(list)
+    copies = []
     for piece in pieces:
+        copies.append(len(held[piece.slot]))
         held[piece.slot].append(piece.block)
     located = [
         blocks[0]
@@ -734,6 +737,7 @@ def _describe(
                     gap=float(solution.gaps[number]),
                     bend=float(solution.bends[number]),
                     twist=twist,
+                    copy=copies[k],
                 )
             )
             gaps[edge].append(junctions[-1].gap)
@@ -743,7 +747,7 @@ def _describe(
     misfit = np.sum(solution.gaps**2) + BEND_LENGTH**2 * np.sum(bends**2)
     return {
         "topology": topology,
-        "located_bbs": located,
+        "located_bbs": on_their_edges(topology, located, junctions),
         "junctions": junctions,
         "max_joint_length": max((m.length for m in met), default=0.0),
         "max_gap": max((j.gap for j in junctions), default=0.0),

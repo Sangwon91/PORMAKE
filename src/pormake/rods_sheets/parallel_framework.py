@@ -12,6 +12,7 @@ import numpy as np
 from numpy.typing import NDArray
 
 from ..assembly.bond_partners import End, describe_changes, points_of
+from ..assembly.edge_cells import on_their_edges
 from ..assembly.edge_ends import Image
 from ..assembly.framework import Framework
 from ..blocks.partners import PARTNERS
@@ -47,9 +48,12 @@ def make_framework(
     for junction in junctions:
         gaps[junction.edge].append(junction.gap)
     rmsds = [np.sqrt(np.mean(np.square(g))) for g in gaps.values()]
+    net = _final_net(whole, solution)
     info: PeriodicInfo = {
-        "topology": _final_net(whole, solution),
-        "located_bbs": located.by_slot(whole.topology.n_slots),
+        "topology": net,
+        "located_bbs": on_their_edges(
+            net, located.by_slot(net.n_slots), junctions
+        ),
         "junctions": junctions,
         "max_joint_length": max((j.length for j in junctions), default=0.0),
         "max_gap": max((j.gap for j in junctions), default=0.0),
