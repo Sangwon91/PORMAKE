@@ -8,6 +8,7 @@ package.
 import copy
 import inspect
 import itertools
+from pathlib import Path
 
 import ase
 import numpy as np
@@ -148,6 +149,7 @@ def test_values_without_a_meaning_are_refused(parts, tmp_path):
     rod = pm.load_periodic_block("Zn2-bdc2")
     locate = pm.Locator().locate_with_permutation
     slot = net.local_structure(0)
+    bundled = Path(pm.__file__).parent / "database" / "bbs"
     atoms = node.atoms
     for error, message, function in [
         (TypeError, "mirror=True or", lambda: build(net, *blocks, mirror="x")),
@@ -169,6 +171,16 @@ def test_values_without_a_meaning_are_refused(parts, tmp_path):
         (TypeError, "locator must", lambda: pm.Builder(locator="fast")),
         (TypeError, "locator must", lambda: pm.Builder(locator=pm.Locator)),
         (TypeError, "scaler must be a Scaler", lambda: pm.Builder(scaler=42)),
+        (
+            TypeError,
+            "local_structure_func must be a function",
+            lambda: pm.Topology.from_net(net.net, "unit"),
+        ),
+        (
+            TypeError,
+            "local_structure_func must be a function",
+            lambda: pm.BuildingBlock(bundled / "N16.xyz", "unit"),
+        ),
         (
             ValueError,
             "pairs of atom indices",

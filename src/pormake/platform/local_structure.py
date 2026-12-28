@@ -21,6 +21,19 @@ from .cif import write_molecule_cif
 type Normalization = Callable[[ArrayLike], ArrayLike]
 
 
+def checked(function: Normalization | None) -> Normalization | None:
+    """Return the function that a block or net was given to keep.
+
+    It is not called before a build, so a wrong object would fail far from here.
+    """
+    if function is not None and not callable(function):
+        raise TypeError(
+            "local_structure_func must be a function that takes the positions "
+            f"around a slot and returns directions, or None, not {function!r}"
+        )
+    return function
+
+
 class LocalStructure:
     """Describe a slot as a set of unit direction vectors.
 

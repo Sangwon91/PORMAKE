@@ -29,7 +29,7 @@ from ..platform.input_checks import (
     read_bonds,
     read_turn,
 )
-from ..platform.local_structure import LocalStructure, Normalization
+from ..platform.local_structure import LocalStructure, Normalization, checked
 from ..platform.log import logger
 from .block_file import (
     JOINT_BONDS,
@@ -204,7 +204,7 @@ class BuildingBlock:
             bonds, types = drop_repeated_bonds(self.name, atoms, bonds, types)
         self._bonds, self._bond_types = bonds, types
         self._has_metal: bool | None = None
-        self.local_structure_func = local_structure_func
+        self.local_structure_func = checked(local_structure_func)
         self._replaces: BuildingBlock | None = None
         self.caps: Caps | None = None
 
