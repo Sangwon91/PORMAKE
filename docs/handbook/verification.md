@@ -398,8 +398,8 @@ RCSR or a mistake in your change.
 layers from bundled blocks, crystals that were taken apart and built again, supercells,
 interpenetrated nets, gaps, and rankings of nets. It is output of this code, so it cannot say that a
 result is right. It says that a change of the code altered one. No crystal shows that an atom has
-moved by a tenth of an ångström, and errors put into the code on purpose showed that the other tests
-do not notice this either.
+moved by a tenth of an ångström. Some errors that were put into the code on purpose moved atoms like
+this, and no other test noticed them.
 
 If `tests/test_results.py` fails, find out which of these it is:
 
