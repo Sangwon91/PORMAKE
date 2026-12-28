@@ -140,3 +140,34 @@ def test_partner_ranking_is_confined_to_equal_misfits():
     exact = SimpleNamespace(misfit=0.0, rms_misfit=0.0, changes=lambda task: 0)
     bent = SimpleNamespace(misfit=1.0, rms_misfit=1.0, changes=lambda task: 0)
     assert _by_bonds(None, [changed, bent, exact]) == [exact, changed, bent]
+
+
+def test_rod_copies_with_different_partners_do_not_repeat():
+    from pormake.blocks.partners import PARTNERS
+    from pormake.nets.repeats import number_blocks
+
+    _, (rod, *_) = rod_and_linker()
+    other = rod.copy()
+    del other.atoms.arrays[PARTNERS]
+    assert number_blocks([rod, rod.copy(), other]) == [0, 0, 1]
+
+
+def test_the_joint_cache_distinguishes_the_cuts():
+    from pormake.blocks.partners import PARTNERS
+    from pormake.rods_sheets.shared import Shared
+
+    _, (rod, *_) = rod_and_linker()
+    other = rod.copy()
+    del other.atoms.arrays[PARTNERS]
+    shared = Shared()
+
+    def kind(block):
+        return shared.turns(
+            block,
+            rod.connection_points,
+            mirror=False,
+            slot=0,
+            check=lambda: None,
+        ).kind
+
+    assert kind(rod) != kind(other)

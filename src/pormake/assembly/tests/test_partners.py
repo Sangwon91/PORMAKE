@@ -386,3 +386,32 @@ def test_equivalent_ends_can_trade_their_partners():
     assert not report("CCC")
     [change] = report("CCN")
     assert "1 C-N (formerly C-C)" in change
+
+
+def test_equal_linkers_can_have_different_records(cyanides):
+    choice = cyanides.net.blocks_on_crystal
+    net = choice.topology
+    marked = reversed_block(choice.edge_bbs[0, 1])
+    blocks = pm.Builder().make_bbs_by_type(
+        net, {i: plain(b) for i, b in choice.node_bbs.items()}, {(0, 1): marked}
+    )
+    blocks[net.edge_indices[0]] = plain(marked)
+    result = pm.Builder().build(net, blocks)
+    assert bonds(result)["C", "Fe"] >= 3
+    assert bonds(result)["Cu", "N"] >= 3
+    located = result.info["located_bbs"]
+    for k, slot in enumerate(net.edge_indices):
+        expected = points_of(plain(marked) if k == 0 else marked)
+        assert points_of(located[slot]) == expected
+    assert not any("partners" in s for s in pm.find_doubts(result))
+
+
+def test_bonds_to_two_kinds_of_nitrogen(tmp_path):
+    path = tmp_path / "nitrogens.xyz"
+    path.write_text(
+        "5\npormake=joint-bonds pormake_partners=N.C-Fe,N.O-Cu\n"
+        "N 0 0 0\nN 1 0 0\nC 0 -1 0\nO 1 -1 0\nX 0.5 1 0\n"
+        "0 2 S\n1 3 S\n1 4 S\n0 4 S\n"
+    )
+    [point] = points_of(pm.BuildingBlock(path))
+    assert tuple(e.partner for e in point.ends) == ("Fe", "Cu")

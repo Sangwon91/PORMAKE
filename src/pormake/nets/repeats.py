@@ -15,6 +15,7 @@ from ase import Atoms
 from numpy.typing import ArrayLike, NDArray
 from scipy.spatial import cKDTree
 
+from ..platform.ase_values import partner_key
 from .operations import primitive_basis
 
 if TYPE_CHECKING:
@@ -154,6 +155,7 @@ def _are_equal(block: _Block, other: _Block) -> bool:
     """Return whether two blocks have the same atoms and bonds."""
     return (
         block.atoms == other.atoms
+        and partner_key(block.atoms) == partner_key(other.atoms)
         and np.array_equal(block.bonds, other.bonds)
         and list(block.bond_types) == list(other.bond_types)
     )

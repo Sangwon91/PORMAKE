@@ -98,16 +98,22 @@ def _restore(own: list[str], saved: str, listed: list[int]) -> tuple[End, ...]:
     # Entries follow the bonds to this X. Holders follow atom numbers.
     if len(partners) > 1:
         order = sorted(range(len(listed)), key=listed.__getitem__)
-        # Recover differing elements even if the file's bond lines moved.
-        # For equivalent atoms only their order in the list distinguishes them.
-        expected = [element(pairs[i][0]) for i in order]
-        actual = list(map(element, own))
-        if sorted(expected) == sorted(actual):
-            by_element: dict[str, list[int]] = defaultdict(list)
+        # Reserve exact matches before matching edited surroundings by
+        # element. Only file order distinguishes indistinguishable atoms.
+        found: dict[int, int] = {}
+        for key in (str, element):
+            available: dict[str, list[int]] = defaultdict(list)
             for i in reversed(order):
-                by_element[element(pairs[i][0])].append(i)
-            order = [by_element[s].pop() for s in actual]
-        partners = [partners[i] for i in order]
+                if i not in found.values():
+                    available[key(pairs[i][0])].append(i)
+            for k, atom in enumerate(own):
+                if k not in found and (options := available[key(atom)]):
+                    found[k] = options.pop()
+        left = (i for i in order if i not in found.values())
+        partners = [
+            partners[found[k] if k in found else next(left)]
+            for k in range(len(own))
+        ]
     return tuple(map(End, own, partners))
 
 

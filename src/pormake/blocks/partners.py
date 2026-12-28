@@ -6,8 +6,7 @@ import ase
 import numpy as np
 from ase.data import atomic_numbers
 
-# ASE moves this array with the atoms, including when their order changes.
-PARTNERS = "pormake_partners"
+from ..platform.ase_values import PARTNERS as PARTNERS
 
 
 def surroundings(symbol: str, neighbors: Iterable[str]) -> str:
