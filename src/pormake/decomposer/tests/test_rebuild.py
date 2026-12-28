@@ -1,7 +1,9 @@
 """Building with blocks whose place and hand are known."""
 
 from dataclasses import replace
+from types import SimpleNamespace
 
+import ase
 import numpy as np
 import pytest
 from scipy.spatial.transform import Rotation
@@ -10,14 +12,50 @@ import pormake as pm
 from pormake.assembly.fits import good_fits
 from pormake.assembly.methyl import find_methyls
 from pormake.decomposer import proof
+from pormake.decomposer.crystal import Crystal
 from pormake.decomposer.matching import fit
+from pormake.decomposer.network import Step
 from pormake.decomposer.proof import SETTLED
 from pormake.decomposer.rebuild import (
     Slot,
+    _chains,
     build_again,
     build_from_slots,
 )
+from pormake.decomposer.units import End, Fragment
 from pormake.platform.time_limit import TimeIsOver
+
+
+@pytest.mark.parametrize("n", [2, 3, 4])
+def test_a_chain_of_linkers_has_two_external_ends(n):
+    """A row of n carbon atoms forms one linker, with n-1 internal bonds."""
+    cell = (0, 0, 0)
+    atoms = ase.Atoms(
+        "C" * (n + 2), [[i * 1.5, 0, 0] for i in range(n + 2)], cell=[20] * 3
+    )
+    crystal = Crystal(
+        "chain",
+        atoms,
+        np.array([[i, i + 1] for i in range(n + 1)]),
+        np.zeros((n + 1, 3), int),
+    )
+    fragments = [
+        Fragment((i,), (cell,), (), (End(i - 1, 1), End(i, 0)))
+        for i in range(1, n + 1)
+    ]
+    edge = SimpleNamespace(
+        steps=[Step(i, cell) for i in range(n)], bonds=[[(1, 0)]] * (n + 1)
+    )
+    net = SimpleNamespace(
+        edges=[edge], part=SimpleNamespace(fragments=fragments)
+    )
+    block, member = _chains(crystal, net)[0]
+    assert block.n_connection_points == 2
+    assert len(block.bonds) == n + 1
+    assert sorted(member.atoms) == list(range(1, n + 1))
+    assert np.linalg.norm(
+        np.subtract(*block.connection_points)
+    ) == pytest.approx(n * 1.5)
 
 
 @pytest.mark.parametrize("residual", [0, 0.49, 0.5, 1])

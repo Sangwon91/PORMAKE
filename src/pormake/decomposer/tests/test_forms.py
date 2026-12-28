@@ -7,7 +7,7 @@ from ase.data import atomic_numbers, chemical_symbols
 
 import pormake as pm
 from pormake.decomposer import decompose
-from pormake.decomposer.forms import compare_forms
+from pormake.decomposer.forms import _Stiff, compare_forms
 from pormake.decomposer.matching import Colors, Shape, isomorphism, superpose
 from pormake.decomposer.recognition import recognize, shape_of_block
 
@@ -144,6 +144,21 @@ def test_cis_and_trans():
 
     assert compare_forms(cis, trans) is None
     assert compare_forms(trans, other) == "same"
+
+
+@pytest.mark.parametrize("saturated", [0, 1])
+def test_a_short_bond_to_a_four_coordinate_carbon_is_single(saturated):
+    """Neither end of a C=C bond can have four neighbors."""
+    pair = alkene(False)
+    assert (0, 1) in _Stiff(pair).doubles
+    extra = pair.positions[saturated] + [0, 0, 1.1]
+    added = Shape(
+        np.append(pair.numbers, 1),
+        np.vstack([pair.positions, extra]),
+        [*pair.bonds, (saturated, 6)],
+        pair.lattice,
+    )
+    assert not {(0, 1), (1, 0)} & _Stiff(added).doubles
 
 
 def test_parts_may_turn_about_single_bonds():

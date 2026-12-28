@@ -15,7 +15,7 @@ from pormake.database.net_identity import (
 )
 from pormake.decomposer import DecompositionError
 from pormake.decomposer.rebuild import drawn_net, ideal_net
-from pormake.decomposer.whole_crystal import _choose_cell
+from pormake.decomposer.whole_crystal import _choose_cell, _short_pair
 
 # Distances (angstrom) of a carboxylate that holds a metal atom with both oxygen
 # atoms, along its axis: to carbon, and to the oxygen atoms and across.
@@ -174,6 +174,15 @@ def test_a_larger_layer_keeps_the_spacing_of_its_net(layer, name):
     same = Correspondence(vertices, edges, vertices, edges, periods, periods)
     result = ideal_net(network, net, same, name)
     np.testing.assert_allclose(result.atoms.cell, net.atoms.cell, atol=1e-9)
+
+
+@pytest.mark.parametrize("scale", [0.1, 1, 10])
+def test_shortening_a_layer_uses_only_in_plane_translations(scale):
+    """A change of units cannot turn the normal into a period."""
+    vectors = scale * np.array([[1, 0, 0], [4, 1, 0]])
+    pair = _short_pair(vectors)
+    assert abs(np.linalg.det(pair)) == pytest.approx(1)
+    np.testing.assert_allclose(np.linalg.norm(pair @ vectors, axis=1), scale)
 
 
 @pytest.mark.parametrize("axis", [0, 1, 2])
