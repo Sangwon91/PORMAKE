@@ -28,6 +28,7 @@ from ..blocks.periodic_block import Block
 from .block_net import BlockNet, PeriodicBuildError, outward
 from .joint_lengths import extension, find_arms, strangeness
 from .overlays import BEND_LENGTH
+from .periodic_joints import ranked
 
 # Partial choices that are kept, and complete ones that are worked out.
 BEAM_WIDTH = 100
@@ -401,16 +402,12 @@ class Puzzle:
         stretch = np.linalg.svd(
             np.linalg.inv(self.cell) @ cells, compute_uv=False
         )
-        skew = np.round(stretch[:, 0] / np.maximum(stretch[:, -1], 1e-9), 2)
-        order = sorted(
+        skew = stretch[:, 0] / np.maximum(stretch[:, -1], 1e-9)
+        order = ranked(
             range(len(states)),
-            key=lambda k: (
-                round(states[k].misfit / _SAME_MISFIT)
-                + round(states[k].strangeness / _SAME_MISFIT),
-                round(states[k].prior, 3),
-                skew[k],
-                k,
-            ),
+            (lambda k: states[k].misfit + states[k].strangeness, _SAME_MISFIT),
+            (lambda k: states[k].prior, _SAME_MISFIT),
+            (lambda k: float(skew[k]), 0.01),
         )
         return [states[k] for k in order]
 
@@ -801,11 +798,8 @@ def divide(
         # What the directions leave open is chosen in the same way every time.
         turn = _rotations(covariance + 1e-3 * np.eye(3))
         misfit = np.sum((out[list(order)] @ turn - wanted) ** 2)
-        found.append(
-            Division([list(p) for p in parts], turn, round(float(misfit), 3))
-        )
-    found.sort(key=lambda division: division.misfit)
-    return found[:MAX_DIVISIONS]
+        found.append(Division([list(p) for p in parts], turn, float(misfit)))
+    return ranked(found, (lambda d: d.misfit, _SAME_MISFIT))[:MAX_DIVISIONS]
 
 
 def _orders(
@@ -860,19 +854,21 @@ def _distinct(states: list[_State]) -> list[_State]:
     Nets and blocks have symmetries, so the same framework is found many times. The
     misfit and the volume tell nearly all different ones apart.
     """
-    groups: defaultdict[int, list[float]] = defaultdict(list)
+    groups: defaultdict[int, list[tuple[float, float]]] = defaultdict(list)
     kept = []
     for state in states:
-        misfit = round(state.misfit / _SAME_MISFIT) + round(
-            state.strangeness / _SAME_MISFIT
-        )
+        misfit = state.misfit + state.strangeness
+        # The bucket only narrows the search. Compare the actual misfits
+        # on both sides of a boundary.
+        bucket = int(misfit / _SAME_MISFIT)
         volume = abs(np.linalg.det(state.cell))
         if any(
-            abs(volume / other - 1.0) < _SAME_VOLUME
-            for k in (misfit - 1, misfit, misfit + 1)
-            for other in groups[k]
+            abs(misfit - cost) <= _SAME_MISFIT
+            and abs(volume / other - 1.0) < _SAME_VOLUME
+            for k in (bucket - 1, bucket, bucket + 1)
+            for cost, other in groups[k]
         ):
             continue
-        groups[misfit].append(volume)
+        groups[bucket].append((misfit, volume))
         kept.append(state)
     return kept

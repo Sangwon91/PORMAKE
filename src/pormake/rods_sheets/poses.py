@@ -25,6 +25,7 @@ from ..blocks.periodic_block import (
     sheet_symmetries,
 )
 from .block_net import PeriodicBuildError, onto_lattice, outward
+from .periodic_joints import ranked
 from .sites import Sites, block_sites
 
 # Rotations about the axis of a rod that are tried, in degrees.
@@ -44,6 +45,7 @@ _AT_ONCE = 32
 
 # Ways whose misfits differ by less than this fit equally well.
 _SAME = 1e-3
+_SAME_DIRECTION = 1e-6
 
 
 @dataclass(frozen=True)
@@ -156,18 +158,19 @@ def find_orientations(
         if np.linalg.det(matrix) < 0 and not mirror:
             continue
         cosines = flat @ matrix @ directions.T
-        ends = np.argmax(cosines.round(6), axis=1)
+        highest = cosines.max(axis=1, keepdims=True)
+        ends = np.argmax(cosines >= highest - _SAME_DIRECTION, axis=1)
         if len(set(ends.tolist())) < len(directions):
             continue
         misfit = np.sum((flat @ matrix - directions[ends]) ** 2)
         key = (variant // n_rotations, tuple(ends.tolist()))
-        if key not in found or misfit < found[key][0] - 1e-6:
+        if key not in found or misfit < found[key][0] - _SAME_DIRECTION:
             found[key] = (misfit, matrix, ends)
 
     poses: list[Orientation] = []
     images: list[PeriodicBlock] = []
-    for _, matrix, ends in sorted(
-        found.values(), key=lambda item: item[0].round(6)
+    for _, matrix, ends in ranked(
+        list(found.values()), (lambda item: float(item[0]), _SAME_DIRECTION)
     ):
         if check is not None:
             check()
@@ -313,15 +316,11 @@ def find_poses(
                 pairing.misfit,
             )
         )
-    order = sorted(
-        range(len(poses)),
-        key=lambda k: (
-            round(poses[k].misfit / _SAME),
-            poses[k].is_mirrored,
-            k,
-        ),
+    return ranked(
+        poses,
+        (lambda pose: pose.misfit, _SAME),
+        (lambda pose: pose.is_mirrored, 0),
     )
-    return [poses[k] for k in order]
 
 
 def _turns(block: PeriodicBlock) -> Iterator[NDArray[np.float64]]:
