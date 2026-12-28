@@ -182,14 +182,14 @@ does not establish that the coordinates agree.
 
 | Extra RMSD allowed on the net | Agree among 39 | Agree among 300 | Median maximum node RMSD after building the 300 |
 | ---: | ---: | ---: | ---: |
-| 0 | 12 | 284 | 0.118 |
-| 0.05 | 19 | 291 | 0.118 |
-| 0.10 | 21 | 291 | 0.118 |
-| 0.15 | 21 | 291 | 0.120 |
+| 0 | 11 | 285 | 0.118 |
+| 0.05 | 19 | 292 | 0.118 |
+| 0.10 | 21 | 292 | 0.118 |
+| 0.15 | 21 | 292 | 0.120 |
 
 At 0.10 the counts reached the best values observed in both groups.
-Without records of the cuts, 278 of the 300 agreed. At 0.10, 14 more
-agreed and one that used to agree had a change of partner element.
+Without records of the cuts, 278 of the 300 agreed. At 0.10, those same
+278 and 14 more agreed.
 Allowing an RMSD of 1.0 regardless of the best fit had recovered 37 of
 the 39, but it could put adjacent arms of a square node on opposite
 sides, raising the RMSD from zero to 0.825. The builder now keeps the
@@ -200,8 +200,9 @@ possible difference of their sums, twice the degree of the node. The search
 also keeps the orders suggested by geometry alone. When pairing atoms at
 a point, one change costs more than the largest possible sum of squared
 distances. If one pair of atoms would occur twice, an integer assignment
-limits each pair to one bond. The first bond in input order that still allows a complete pairing within
-the tolerance of the minimum is taken. The cache of 4096 point comparisons in
+limits each pair to one bond. The first bond in input order that still
+allows a complete pairing within the tolerance of the minimum is taken.
+The cache of 4096 point comparisons in
 `partner_orders.py` saves solving the same assignment at repeated slots.
 
 | Constant | Value | Place | Meaning and reason |

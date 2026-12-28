@@ -126,9 +126,11 @@ For finite blocks with several bonds per point, `arranging.py` can retry a
 refused pairing by choosing bond counts for all neighbors together. It
 tries to match each repeated atom to distinct partners, respecting given
 orders. A linker can need its wider end at either node. If the fits
-selected by partner leave unequal counts, the builder tries the usual
-geometry search with a separate set of fits for each arrangement of bond
-counts. If no pairing works, it rules out incompatible counts jointly
+selected by partner leave unequal counts, geometry decides where the
+wider ends go. The same holds if at each joint all pairings with matching
+counts keep the same number of partners and surroundings. The builder
+keeps a separate set of fits for each distribution of bonds.
+If no pairing works, it rules out incompatible counts jointly
 before comparing the orientations again. At either stage the first
 assignment that still permits a minimum within tolerance breaks a tie.
 

@@ -129,3 +129,25 @@ def test_geometry_decides_between_equal_bond_counts(monkeypatch):
         solve=lambda: ([((0,), 0)], None), costs=lambda states: [0]
     )
     assert partner_orders._choose(task, None, groups, problem) == (1,)
+
+
+def test_bond_counts_alone_leave_the_geometry_search_free():
+    """Two Fe-O joints, one single and one double, keep every element."""
+    from types import SimpleNamespace
+
+    from pormake.assembly.bond_partners import End, Point
+    from pormake.assembly.edge_ends import EdgeEnds
+    from pormake.assembly.fits import Fit
+    from pormake.assembly.partner_orders import choose_orders
+
+    def points(a, b):
+        end = End(a, b)
+        return [Point((end,), (1,)), Point((end, end), (1, 1))]
+
+    task = SimpleNamespace(
+        edges=[EdgeEnds(2 + i, (0, 1), (i, i), (i, 0, 0)) for i in range(2)],
+        points={0: points("Fe", "O"), 1: points("O", "Fe")},
+        permutations=[None] * 4,
+    )
+    fits = [Fit(np.arange(2), False, 0), Fit(np.array([1, 0]), False, 0.4)]
+    assert choose_orders(task, None, {0: fits, 1: fits}) is None

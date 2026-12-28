@@ -82,11 +82,11 @@ def arrange_nodes(
     changes = local_changes(task)
     fits = _list_fits(task, gains, changes=changes)
     if changes:
-        fits, fixed, missing = choose_orders(task, topology, fits)
-        if missing:
-            # An unequal count can create extra bonds. Let the usual
-            # geometry search compare the different counts first.
+        choice = choose_orders(task, topology, fits)
+        if choice is None:
             fits, fixed = _list_fits(task, gains), {}
+        else:
+            fits, fixed = choice
         orders = task.permutations.copy()
         for slot, order in fixed.items():
             orders[slot] = order

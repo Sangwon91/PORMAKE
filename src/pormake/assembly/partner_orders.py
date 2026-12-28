@@ -183,16 +183,27 @@ def _choose(
     return best
 
 
+def _only_counts(tables: list[list[NDArray[np.float64]]], base: int) -> bool:
+    """Do all pairings that match the bond counts cost the same per joint?"""
+    for options in tables:
+        costs = np.stack(options)
+        matched = costs[costs < base**2]
+        if matched.size and matched.min() != matched.max():
+            return False
+    return True
+
+
 def choose_orders(
     task: Task,
     topology: Topology,
     fits: dict[int, list[Fit]],
-) -> tuple[dict[int, list[Fit]], dict[int, NDArray[np.int64]], bool]:
+) -> tuple[dict[int, list[Fit]], dict[int, NDArray[np.int64]]] | None:
     """Choose compatible node patterns and fix only decisive linker orders.
 
     All scores are integers. One change of element outweighs all changes
     of surroundings together. An unavoidable change adds the same to every
-    choice, so it cannot tip the balance.
+    choice, so it cannot tip the balance. Return None to leave different
+    distributions of bond counts to the usual geometry search.
     """
     groups = {
         i: _groups(options, task.points[i]) for i, options in fits.items()
@@ -200,6 +211,10 @@ def choose_orders(
     base = _base(task)
     sizes = list(map(len, groups.values()))
     tables = [_tables(edge, groups, task, base) for edge in task.edges]
+    if any(
+        len(p.ends) > 1 for i in groups for p in task.points[i]
+    ) and _only_counts(tables, base):
+        return None
     joints = []
     indices = {slot: k for k, slot in enumerate(groups)}
     for edge, options in zip(task.edges, tables, strict=True):
@@ -222,13 +237,13 @@ def choose_orders(
     if any(joint.energies.any() for joint in joints):
         states = _choose(task, topology, groups, Problem(sizes, joints, 0.0))
     fixed = {}
-    missing = False
     costs = [np.zeros(size) for size in sizes]
     for edge, joint, options in zip(task.edges, joints, tables, strict=True):
         i, j = joint.first, joint.second
         pair = states[i], states[j]
         best = min(options, key=lambda table: table[pair])
-        missing |= bool(best[pair] >= base**2)
+        if best[pair] >= base**2:
+            return None
         if len(options) == 2 and options[0][pair] != options[1][pair]:
             order = filled(task.permutations, edge.slot)
             fixed[edge.slot] = order if best is options[0] else order[::-1]
@@ -249,7 +264,7 @@ def choose_orders(
             for fit in group
         ]
         chosen[i] = _ordinary(kept, known)
-    return chosen, fixed, missing
+    return chosen, fixed
 
 
 def _relative(table: NDArray[np.float64], state: int) -> NDArray[np.float64]:
