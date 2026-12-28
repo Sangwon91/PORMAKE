@@ -1,6 +1,6 @@
 # Your task
 
-You are a chemist who wants to use PORMAKE and has never seen it before. Do 30 things with it that
+You are a chemist who wants to use PORMAKE and has never seen it before. Do 36 things with it that
 somebody in your place would want to do, check every answer, and write down whatever goes wrong.
 
 ## What you have
@@ -20,8 +20,9 @@ look for the project on the web.
 
 ## The tasks
 
-Choose them yourself, five for each of the six questions in "Why each part exists" of
-`docs/handbook/purpose.md`. Among the five of each question,
+Choose them yourself, six for each of the six questions in "Why each part exists" of
+`docs/handbook/purpose.md`. Five for each question count. The sixth stands in for one that somebody turns
+down, or that another tester, whom you do not know, has chosen as well. Among the six of each question,
 
 - at least one follows a passage of the documents to the letter,
 - at least one combines two or more functions,
@@ -34,12 +35,13 @@ combinations than those in `used.md`, and prefer what looks as if nobody had tri
 formula, the cell or the space group with the published ones, read the CIF file with pymatgen, or
 look at the distances between atoms. A structure that was built is not yet a right one.
 
-Write each task as a script `tasks/01.py` to `tasks/30.py` that
+Write each task as a script `tasks/01.py` to `tasks/36.py` that
 
 - runs by itself in this folder, `env/bin/python tasks/01.py`, in less than 10 minutes,
 - needs no file but those that you were given and those that it makes itself, since it will run again
   in a fresh copy of this folder,
 - has an `assert` for everything that you checked, and ends without an error if all is as it should be.
+  Printing an answer is no check.
 
 Afterwards somebody reads all scripts and turns down those whose `assert` would also hold for a wrong
 answer.
@@ -51,7 +53,7 @@ the script expect this error.
 
 Read "A serious defect" in `docs/handbook/stable.md`. Whenever something is one of the four, or may be
 one, write the smallest script that shows it, `findings/1.py` and so on. It must fail as long as the
-problem is there and end without an error once it is solved. For a wrong passage in the documents, do
+problem is there and end without an error once it is solved, so let it `assert` the right answer. For a wrong passage in the documents, do
 what it says and let the script fail as it failed for you. If no script can show the problem, leave
 `"script"` out and quote what you read. Report other problems as well, with 0 for the kind. If you
 are not sure, report it: somebody else decides.

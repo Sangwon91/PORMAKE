@@ -12,9 +12,12 @@ import pytest
 ROOT = Path(__file__).parents[1]
 FOLDER = ROOT / ".github" / "scripts" / "stable"
 PRESENT = "present"
+THOSE = "those"
 
 GOOD = "assert 'pormake' != {!r}"
 FAILS = "raise AssertionError('three bonds are missing')"
+# Fails unless the package of the round has the correction.
+CORRECTED = "import pathlib\nassert pathlib.Path('env/corrected').exists()"
 SERIOUS = {"serious": True, "reason": "a bond is wrong"}
 HARMLESS = {"serious": False, "reason": "a known limit"}
 
@@ -35,10 +38,14 @@ def scripts():
 
 @pytest.fixture
 def program(monkeypatch):
-    """Return the program for rounds of two tasks, with ``PRESENT`` as hash of the package."""
+    """Return the program for rounds of two tasks.
+
+    ``PRESENT`` is the hash of the package and ``THOSE`` that of the documents.
+    """
     import testers
 
     monkeypatch.setattr(testers.record, "hash_sources", lambda: PRESENT)
+    monkeypatch.setattr(testers, "hash_documents", lambda: THOSE)
     monkeypatch.setattr(testers, "TASKS", 2)
     return testers
 
@@ -73,14 +80,16 @@ def write_round(
     findings=(),
     *,
     sources=PRESENT,
-    documents="those",
+    documents=THOSE,
+    is_corrected=False,
     verdicts=None,
     refused=None,
     reader="somebody else",
 ):
     """Write a round of two testers with one good task each, and return its folder.
 
-    The second one has the ``findings``. The scripts run with the interpreter of the tests.
+    The second one has the ``findings``. The scripts run with the interpreter of the tests, and
+    those with ``CORRECTED`` end only in a round that ``is_corrected`` or before such a round.
     """
     folder = rounds / f"round-{number}"
     for tester in (1, 2):
@@ -91,7 +100,10 @@ def write_round(
             findings if tester == 2 else (),
         )
         (folder / f"given/tester-{tester}").mkdir(parents=True)
-    (folder / "env").symlink_to(sys.prefix)
+    (folder / "env").mkdir()
+    (folder / "env/bin").symlink_to(Path(sys.prefix) / "bin")
+    if is_corrected:
+        (folder / "env/corrected").touch()
     made = {"commit": "0", "sources": sources, "documents": documents}
     (folder / "round.json").write_text(json.dumps(made), "utf-8")
     if reader is not None:
@@ -165,17 +177,31 @@ def test_a_defect_that_is_still_there_leaves_no_round(program, tmp_path):
     assert repeat(program, tmp_path)[0] == (0, 0)
 
 
-def test_a_solved_defect_only_ends_the_succession(program, tmp_path):
+def test_a_corrected_defect_only_ends_the_succession(program, tmp_path):
     """The round that found it does not count, but those after it do."""
     verdicts = {"tester-2/1": SERIOUS}
     write_round(tmp_path, 1)
-    write_round(
-        tmp_path, 2, [(1, "bonds", GOOD.format("x"))], verdicts=verdicts
-    )
-    write_round(tmp_path, 3)
+    write_round(tmp_path, 2, [(1, "bonds", CORRECTED)], verdicts=verdicts)
+    write_round(tmp_path, 3, is_corrected=True)
     values, notes = repeat(program, tmp_path)
     assert values == (1, 2)
     assert "serious, solved" in notes
+
+
+@pytest.mark.parametrize("is_last", [True, False])
+def test_a_script_that_never_failed_shows_no_correction(
+    program, tmp_path, is_last
+):
+    """Its tester printed the wrong answer, or took it for the right one."""
+    verdicts = {"tester-2/1": SERIOUS}
+    write_round(
+        tmp_path, 1, [(1, "bonds", GOOD.format("x"))], verdicts=verdicts
+    )
+    if not is_last:
+        write_round(tmp_path, 2, is_corrected=True)
+    values, notes = repeat(program, tmp_path)
+    assert values == (0, 0)
+    assert "still there" in notes
 
 
 @pytest.mark.parametrize("script", ["", FAILS])
@@ -199,10 +225,8 @@ def test_the_fifth_round_is_the_last_one_that_may_find_something(
     for each in range(1, number):
         write_round(tmp_path, each)
     verdicts = {"tester-2/1": SERIOUS}
-    write_round(
-        tmp_path, number, [(1, "bonds", GOOD.format("x"))], verdicts=verdicts
-    )
-    write_round(tmp_path, number + 1)
+    write_round(tmp_path, number, [(1, "bonds", CORRECTED)], verdicts=verdicts)
+    write_round(tmp_path, number + 1, is_corrected=True)
     assert repeat(program, tmp_path)[0][0] == rounds
 
 
@@ -228,16 +252,21 @@ def test_a_task_that_was_turned_down_does_not_count(program, tmp_path):
         {"reader": "tester-1"},
         {"verdicts": {"tester-2/1": {"serious": False, "reason": ""}}},
         {"verdicts": {"tester-2/1": {"serious": "no", "reason": "a"}}},
+        {"verdicts": {"tester-2/1": SERIOUS | {"solved": " "}}},
+        {"verdicts": {"tester-2/1": SERIOUS | {"solved": True}}},
         {"verdicts": {"tester-2/2": HARMLESS}},
+        {"verdicts": {"tester-1/tasks/1.py": HARMLESS}},
         {"verdicts": {"tester-1/1": HARMLESS}},
         {"refused": {"tester-1/tasks/1.py": ""}},
         {"refused": {"tester-1/tasks/2.py": "a"}},
+        {"refused": {"tester-2/1": "a"}},
+        {"refused": ["tester-1/tasks/1.py"]},
     ],
 )
 def test_a_verdict_that_says_too_little_is_refused(program, tmp_path, change):
     """It has no reason or no reader, or is on something that is not there."""
     write_round(tmp_path, 1, [(1, "a finding", FAILS)], **change)
-    with pytest.raises(ValueError, match=r"judged\.json|no reason"):
+    with pytest.raises(ValueError, match=r"judged\.json"):
         repeat(program, tmp_path)
 
 
@@ -254,12 +283,18 @@ def test_other_code_or_documents_start_the_count_again(
     assert repeat(program, tmp_path)[0] == (1, 2)
 
 
-def test_there_is_nothing_to_run_after_a_change_of_the_package(
-    program, tmp_path
+@pytest.mark.parametrize(
+    "change", [{"sources": "other"}, {"documents": "other"}]
+)
+def test_a_change_after_the_last_round_leaves_no_round(
+    program, tmp_path, change
 ):
-    """The environment of the last round holds other code than the present."""
-    write_round(tmp_path, 1, sources="other")
-    assert repeat(program, tmp_path) == ((0, 0), "")
+    """What the testers used is not what is going to be published."""
+    write_round(tmp_path, 1, **change)
+    write_round(tmp_path, 2, **change)
+    values, notes = repeat(program, tmp_path)
+    assert values == (0, 0)
+    assert "another package or other documents" in notes
 
 
 def test_a_task_of_an_earlier_round_does_not_count_again(program, tmp_path):
@@ -275,6 +310,7 @@ def test_a_task_of_an_earlier_round_does_not_count_again(program, tmp_path):
     values, notes = repeat(program, tmp_path)
     assert values == (0, 0)
     assert "round-2 — 0 tasks" in notes
+    assert "round-2/tester-2/tasks/1.py — the same as round-1" in notes
 
 
 def test_the_same_task_of_both_testers_counts_once(program, tmp_path):
@@ -289,10 +325,14 @@ def test_the_same_task_of_both_testers_counts_once(program, tmp_path):
 def test_another_sign_makes_another_task(program):
     """Spaces and marks do not, but a shift to the other side is something else."""
     tasks = [
-        (program.Task(1, f"Shift a layer by {shift} Å", "a", ""), f"f({shift})")
+        (
+            shift,
+            program.Task(1, f"Shift a layer by {shift} Å", "a", ""),
+            f"f({shift})",
+        )
         for shift in ("+1", "-1")
     ]
-    assert program.count_tasks(tasks, set()) == 2
+    assert program.TaskCount().count(tasks) == (2, {})
 
 
 def test_a_round_with_too_few_tasks_ends_the_succession(program, tmp_path):
@@ -325,20 +365,22 @@ def test_only_five_tasks_of_each_question_count(program):
     """Many easy tasks do not make up for a question that nobody tried."""
     tasks = [
         (
+            f"{question} {number}",
             program.Task(question, f"{question} {number}", "a", ""),
             f"{question}{number}x",
         )
         for question, times in ((1, 28), (2, 2))
         for number in range(times)
     ]
-    assert program.count_tasks(tasks, set()) == 7
+    assert program.TaskCount().count(tasks) == (7, {})
 
 
 @pytest.mark.parametrize(
     "script",
     [
         "import pormake",
-        "assert True",
+        "assert True  # pormake",
+        "assert 2 > 1",
         "assert 'pormake' == 'a structure'",
         "assert 'pormake' is (",
     ],
@@ -350,6 +392,19 @@ def test_a_script_that_shows_nothing_is_no_task(program, tmp_path, script):
     notes = repeat(program, tmp_path)[1]
     assert "round-1 — 1 tasks" in notes
     assert "round-1/tester-1/tasks/1.py" in notes
+
+
+@pytest.mark.parametrize(
+    "script",
+    [
+        "import pormake as pm\nassert pm",
+        "import pormake\nnp.testing.assert_allclose(1, 1)",
+        "subprocess.run(['example/script/1.py'])\nassert made",
+        "import pormake\nif not made:\n    raise SystemExit(1)",
+    ],
+)
+def test_every_way_to_check_something_counts(program, script):
+    assert program.checks_something(script)
 
 
 TASK = {"question": 1, "text": "a", "check": "b", "script": "tasks/1.py"}
@@ -436,6 +491,8 @@ def test_a_script_gets_what_its_tester_got(program, tmp_path, monkeypatch):
 def test_no_tester_gets_a_crystal_of_a_sample(program, tmp_path):
     """Their names are all that anybody may know of them before the measurement."""
     names = (ROOT / "tests/data/samples/mofs-fourth.txt").read_text("utf-8")
+    with pytest.raises(ValueError, match=r"no \.cif files"):
+        program.choose_crystals(tmp_path, "round-1 tester-1")
     for name in ("one.cif", "two.cif"):
         (tmp_path / name).touch()
     assert len(program.choose_crystals(tmp_path, "round-1 tester-1")) == 2
@@ -511,12 +568,15 @@ def test_a_round_that_could_not_be_made_leaves_nothing(
 def test_the_briefs_ask_for_what_the_program_reads(program, tmp_path):
     """Both examples can be read, and the numbers are those of the program."""
     examples = [
-        (FOLDER / name).read_text("utf-8").split("```json\n")[1].split("```")[0]
+        part.split("```")[0]
         for name in ("testers.md", "readers.md")
+        for part in (FOLDER / name).read_text("utf-8").split("```json\n")[1:]
     ]
+    report = json.loads(examples[0])
+    report["findings"].append({"kind": 0, "text": "no script shows it"})
     for tester in program.TESTERS:
         write_tester(tmp_path / tester, [])
-        (tmp_path / tester / "report.json").write_text(examples[0], "utf-8")
+        (tmp_path / tester / "report.json").write_text(json.dumps(report))
         for name in ("tasks/01.py", "findings/1.py"):
             (tmp_path / tester / name).touch()
     reports = {
@@ -529,6 +589,7 @@ def test_the_briefs_ask_for_what_the_program_reads(program, tmp_path):
     }
     (tmp_path / "judged.json").write_text(json.dumps(judged), "utf-8")
     assert program.read_judged(tmp_path, reports).findings["tester-2/1"].serious
+    program.Verdict(**json.loads(examples[2]))
     brief = (FOLDER / "testers.md").read_text("utf-8")
-    assert "five for each of the six questions" in brief
-    assert "to `tasks/30.py`" in brief
+    assert program.TASKS_PER_QUESTION == 5
+    assert "Five for each question count" in brief

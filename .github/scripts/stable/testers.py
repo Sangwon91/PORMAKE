@@ -11,13 +11,14 @@ neither the code nor a report follows ``readers.md`` and writes ``judged.json``.
 The second command believes no report. It runs every script again in a clean copy, with the
 package that was made for the last round. A round counts if
 
-- it was made with the present files of the package, and with the documents of the last round,
+- it was made with the present files of the package and the present documents,
 - a reader has read it, and 60 tasks are left whose script checks something, runs to its end
   and was not turned down,
 - every finding was judged, and none is a serious defect.
 
 A serious defect that is not corrected in the end, or found in the fifth round or later, leaves
-no round that counts, whatever came after it.
+no round that counts, whatever came after it. It is corrected if its script fails with the
+package of its own round and ends with that of the last one, or if a reader says how.
 """
 
 from __future__ import annotations
@@ -34,7 +35,6 @@ import shutil
 import signal
 import subprocess
 import tempfile
-from collections import Counter
 from collections.abc import Iterable, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
@@ -59,6 +59,9 @@ PUBLIC = (
     "docs/handbook",
     "example",
     "skills",
+)
+BRIEFS = tuple(
+    f".github/scripts/stable/{name}.md" for name in ("testers", "readers")
 )
 SAMPLES = record.ROOT / "tests" / "data" / "samples"
 # What a tester may need to check an answer without PORMAKE.
@@ -120,9 +123,11 @@ class Verdict:
     solved: str = ""
 
     def __post_init__(self) -> None:
-        """Refuse a verdict without a reason."""
+        """Refuse a verdict without a reason, and an empty text on a correction."""
         if not isinstance(self.serious, bool) or not is_text(self.reason):
             raise ValueError(f"no verdict or no reason: {self}")
+        if self.solved != "" and not is_text(self.solved):
+            raise ValueError(f"solved needs a text: {self}")
 
 
 @dataclass(frozen=True)
@@ -193,36 +198,54 @@ def read_judged(folder: Path, reports: dict) -> Judged:
         given = json.loads(path.read_text("utf-8"))
         judged = Judged(
             given["reader"],
-            {name: Verdict(**each) for name, each in given["findings"].items()},
-            given["tasks"],
+            {
+                name: Verdict(**each)
+                for name, each in given.get("findings", {}).items()
+            },
+            dict(given.get("tasks", {}).items()),
         )
-    except (KeyError, TypeError, ValueError) as error:
+    except (AttributeError, KeyError, TypeError, ValueError) as error:
         raise ValueError(f"{path}: {error!r}") from error
     if not is_text(judged.reader) or judged.reader in TESTERS:
         raise ValueError(f"{path}: it needs a reader who is no tester")
     if not all(map(is_text, judged.tasks.values())):
         raise ValueError(f"{path}: a task was turned down without a reason")
-    known = {
-        f"{name}/{part}"
-        for name, (tasks, findings) in reports.items()
-        for part in (
-            *(task.script for task in tasks),
-            *range(1, len(findings) + 1),
-        )
+    scripts = {
+        f"{name}/{task.script}"
+        for name, (tasks, _) in reports.items()
+        for task in tasks
     }
-    if lost := sorted({*judged.findings, *judged.tasks} - known):
-        raise ValueError(f"{path}: the reports do not have {lost}")
+    numbers = {
+        f"{name}/{number}"
+        for name, (_, findings) in reports.items()
+        for number in range(1, len(findings) + 1)
+    }
+    lost = {*judged.tasks} - scripts | {*judged.findings} - numbers
+    if lost:
+        raise ValueError(f"{path}: the reports do not have {sorted(lost)}")
     return judged
 
 
 def checks_something(script: str) -> bool:
-    """Return whether a script uses PORMAKE and can fail when the answer is wrong."""
+    """Return whether a script uses PORMAKE and may fail when the answer is wrong.
+
+    This finds only empty tasks. Whether a check is worth something, a reader has to say.
+    """
     try:
-        parts = ast.walk(ast.parse(script))
+        parts = [*ast.walk(ast.parse(script))]
     except SyntaxError:
         return False
-    return "pormake" in script and any(
-        isinstance(part, (ast.Assert, ast.Raise)) for part in parts
+    return ("pormake" in script or "example/" in script) and any(
+        isinstance(part, ast.Raise)
+        or (
+            isinstance(part, ast.Assert)
+            and not isinstance(part.test, ast.Constant)
+        )
+        or (
+            isinstance(part, ast.Call)
+            and ast.unparse(part.func).split(".")[-1].startswith("assert")
+        )
+        for part in parts
     )
 
 
@@ -284,98 +307,93 @@ def names_of(task: Task, script: str) -> set[str]:
     }
 
 
-def count_tasks(tasks: Iterable[tuple[Task, str]], known: set[str]) -> int:
-    """Return how many tasks of one tester count, and add all of them to ``known``.
+class TaskCount:
+    """The tasks that count, over all rounds.
 
-    Each comes with the text of its script. More than five on one question do not make up for
-    another question, and a task or script that was there before does not count again.
+    More than five of one tester on one question do not make up for another question, and a
+    task or script that was there before does not count again.
     """
-    counted = Counter()
-    for task, script in tasks:
-        names = names_of(task, script)
-        counted[task.question] += not names & known
-        known |= names
-    return sum(min(number, TASKS_PER_QUESTION) for number in counted.values())
+
+    def __init__(self) -> None:
+        """Start before the first round."""
+        self.known: dict[str, str] = {}
+
+    def count(self, tasks: Iterable[tuple[str, Task, str]]) -> tuple[int, dict]:
+        """Return how many tasks of one tester count, and which were there before.
+
+        Each comes with its place, such as ``round-1/tester-1/tasks/07.py``, and the text of
+        its script. The answer names the place of the earlier one.
+        """
+        counted = dict.fromkeys(QUESTIONS, 0)
+        repeated = {}
+        for place, task, script in tasks:
+            names = names_of(task, script)
+            if earlier := sorted(names & self.known.keys()):
+                repeated[place] = self.known[earlier[0]]
+            else:
+                counted[task.question] += 1
+            self.known |= dict.fromkeys(names - self.known.keys(), place)
+        total = sum(
+            min(number, TASKS_PER_QUESTION) for number in counted.values()
+        )
+        return total, repeated
 
 
 class Repeated:
     """All rounds in a folder, repeated with the package that was made for the last one."""
 
     def __init__(self, rounds: Path, processes: int) -> None:
-        """Keep the tasks that were there before, over all rounds."""
+        """Read what each round was made with."""
         self.folders = list_rounds(rounds)
         self.processes = processes
-        self.known: set[str] = set()
-        self.made = [
-            json.loads((folder / "round.json").read_text("utf-8"))
+        self.counter = TaskCount()
+        present = {
+            "sources": record.hash_sources(),
+            "documents": hash_documents(),
+        }
+        #: The rounds about the present package and documents.
+        self.valid = {
+            folder
             for folder in self.folders
-        ]
-
-    def is_valid(self, made: dict[str, str]) -> bool:
-        """Return whether a round is about the present package and the last documents."""
-        return (
-            made["sources"] == record.hash_sources()
-            and made["documents"] == self.made[-1]["documents"]
-        )
+            if present.items() <= read_json(folder / "round.json").items()
+        }
 
     def repeat(self) -> list[Round]:
         """Return what counts of each round.
 
-        Nothing runs if the last round is about another package, since there is none to run
-        the scripts with.
+        Nothing runs if the last round is about something else, since the present package is
+        in none of the environments then.
         """
-        if not self.made or not self.is_valid(self.made[-1]):
+        if not self.folders:
             return []
+        last = self.folders[-1]
+        if last not in self.valid:
+            note = f"{last.name} — made with another package or other documents"
+            return [Round(number_of(last), 0, 0, 0, False, (note,))]
         with ThreadPoolExecutor(self.processes) as pool:
-            return [
-                self._repeat_round(folder, self.is_valid(made), pool)
-                for folder, made in zip(self.folders, self.made, strict=True)
-            ]
+            return [self._repeat_round(folder, pool) for folder in self.folders]
 
-    def _repeat_round(
-        self, folder: Path, is_valid: bool, pool: ThreadPoolExecutor
-    ) -> Round:
+    def _repeat_round(self, folder: Path, pool: ThreadPoolExecutor) -> Round:
         """Run the scripts of a round. Of one that is not valid only the findings matter."""
         reports = {name: read_report(folder / name) for name in TESTERS}
         judged = read_judged(folder, reports)
-        env = self.folders[-1] / "env"
-        wanted = [
-            (name, each.script)
-            for name, (tasks, findings) in reports.items()
-            for each in (*(tasks if is_valid else ()), *findings)
-            if each.script
-        ]
-        answers = pool.map(
-            lambda pair: run_again(
-                folder / "given" / pair[0], folder / pair[0], pair[1], env
-            ),
-            wanted,
-        )
-        stopped = dict(zip(wanted, answers, strict=True))
-        total, serious, left, notes = 0, 0, 0, []
-        for name, (tasks, findings) in reports.items():
-            solved, why = self._sort_tasks(folder, name, tasks, stopped, judged)
-            total += count_tasks(solved, self.known)
-            notes += why if is_valid else []
-            for number, finding in enumerate(findings, 1):
-                key = f"{name}/{number}"
-                verdict = judged.findings.get(
-                    key, Verdict(True, "Nobody has read it.")
-                )
-                shown = stopped.get((name, finding.script))
-                is_left = not verdict.solved and (shown is None or bool(shown))
-                serious += verdict.serious
-                left += verdict.serious and is_left
-                notes.append(
-                    f"{folder.name}/{key} — kind {finding.kind}, "
-                    f"{'serious' if verdict.serious else 'not serious'}"
-                    f"{', solved' if verdict.serious and not is_left else ''}. "
-                    f"{finding.text} — {judged.reader or 'No reader'}: "
-                    f"{verdict.reason} {verdict.solved} "
-                    f"({shown or 'no script fails'})"
-                )
+        findings = {
+            f"{name}/{number}": (name, finding)
+            for name, (_, found) in reports.items()
+            for number, finding in enumerate(found, 1)
+        }
+        total, notes = 0, []
+        for name, (tasks, _) in reports.items():
+            if folder in self.valid:
+                counted, why = self._count(folder, name, tasks, judged, pool)
+                total += counted
+                notes += why
+            else:
+                # Nobody shall choose them again, whether they were right or not.
+                self.counter.count(self._read(folder, name, tasks))
+        serious, left, why = self._judge(folder, findings, judged, pool)
         head = f"{folder.name} — {total} tasks, {serious} serious defects"
-        if not is_valid:
+        if folder not in self.valid:
             head += ", with another package or other documents"
         elif not judged.reader:
             head += ", read by nobody"
@@ -384,26 +402,103 @@ class Repeated:
             total if judged.reader else 0,
             serious,
             left,
-            is_valid,
-            (head, *notes),
+            folder in self.valid,
+            (head, *notes, *why),
+        )
+
+    def _run(self, folder, scripts, env, pool) -> dict[tuple[str, str], str]:
+        """Return why each script of a round, given with its tester, stopped in ``env``."""
+        return dict(
+            zip(
+                scripts,
+                pool.map(
+                    lambda pair: run_again(
+                        folder / "given" / pair[0],
+                        folder / pair[0],
+                        pair[1],
+                        env / "env",
+                    ),
+                    scripts,
+                ),
+                strict=True,
+            )
         )
 
     @staticmethod
-    def _sort_tasks(folder, name, tasks, stopped, judged):
-        """Return the tasks that were solved with their scripts, and notes on the others."""
+    def _read(folder, name, tasks) -> list[tuple[str, Task, str]]:
+        """Return the tasks of a tester with their places and the text of their scripts."""
+        return [
+            (
+                f"{folder.name}/{name}/{task.script}",
+                task,
+                (folder / name / task.script).read_text("utf-8"),
+            )
+            for task in tasks
+        ]
+
+    def _count(
+        self, folder, name, tasks, judged, pool
+    ) -> tuple[int, list[str]]:
+        """Return how many tasks of a tester count, and notes on the others."""
+        scripts = [(name, task.script) for task in tasks]
+        stopped = self._run(folder, scripts, self.folders[-1], pool)
         solved, notes = [], []
-        for task in tasks:
-            script = (folder / name / task.script).read_text("utf-8")
-            reason = stopped.get((name, task.script), "")
+        for place, task, script in self._read(folder, name, tasks):
+            reason = stopped[name, task.script]
             if not checks_something(script):
                 reason = "checks nothing"
             if refused := judged.tasks.get(f"{name}/{task.script}"):
                 reason = f"turned down, {refused}"
             if reason:
-                notes.append(f"{folder.name}/{name}/{task.script} — {reason}")
+                notes.append(f"{place} — {reason}")
             else:
-                solved.append((task, script))
-        return solved, notes
+                solved.append((place, task, script))
+        total, repeated = self.counter.count(solved)
+        notes += [
+            f"{place} — the same as {repeated[place]}" for place in repeated
+        ]
+        return total, notes
+
+    def _judge(
+        self, folder, findings, judged, pool
+    ) -> tuple[int, int, list[str]]:
+        """Return how many findings are serious and are still there, with notes on all."""
+        scripts = [
+            (name, each.script)
+            for name, each in findings.values()
+            if each.script
+        ]
+        now = self._run(folder, scripts, self.folders[-1], pool)
+        then = now
+        if folder != self.folders[-1]:
+            then = self._run(folder, scripts, folder, pool)
+        serious, left, notes = 0, 0, []
+        for key, (name, finding) in findings.items():
+            verdict = judged.findings.get(
+                key, Verdict(True, "Nobody has read it.")
+            )
+            before = then.get((name, finding.script), "")
+            after = now.get((name, finding.script), "")
+            is_solved = bool(verdict.solved or (before and not after))
+            serious += verdict.serious
+            left += verdict.serious and not is_solved
+            state = "serious" if verdict.serious else "not serious"
+            if verdict.serious:
+                state += ", solved" if is_solved else ", still there"
+            shown = after or (
+                "its script ends now" if before else "no script fails"
+            )
+            notes.append(
+                f"{folder.name}/{key} — kind {finding.kind}, {state}. {finding.text} — "
+                f"{judged.reader or 'No reader'}: "
+                f"{' '.join(filter(None, (verdict.reason, verdict.solved)))} ({shown})"
+            )
+        return serious, left, notes
+
+
+def read_json(path: Path) -> dict:
+    """Return the object in a file."""
+    return json.loads(path.read_text("utf-8"))
 
 
 def number_of(folder: Path) -> int:
@@ -443,7 +538,7 @@ def count_rounds(rounds: Sequence[Round]) -> dict[str, float]:
 def choose_crystals(crystals: Path, seed: str) -> list[Path]:
     """Return some crystals for a tester, the same ones for the same ``seed``.
 
-    Raises ``ValueError`` if the folder has one of the samples, which nobody may open.
+    Raises ``ValueError`` if there are none, or if one is in a sample, which nobody may open.
     """
     kept = {
         line.strip()
@@ -451,6 +546,8 @@ def choose_crystals(crystals: Path, seed: str) -> list[Path]:
         for line in sample.read_text("utf-8").splitlines()
     }
     files = sorted(crystals.glob("*.cif"))
+    if not files:
+        raise ValueError(f"no .cif files in {crystals}")
     if secret := [each.name for each in files if each.name in kept]:
         raise ValueError(
             f"{len(secret)} crystals are in a sample: {secret[:3]}"
@@ -470,12 +567,7 @@ def prepare(rounds: Path, crystals: Path) -> Path:
     ``given`` that nobody writes to, and the folder in which the tester works. If anything
     fails, nothing is left of it.
     """
-    if record.git(
-        "status", "--porcelain", "--", "src/pormake", "pyproject.toml", *PUBLIC
-    ):
-        raise RuntimeError(
-            "commit the changes of the package and documents first"
-        )
+    require_commit()
     earlier = list_rounds(rounds)
     used = [
         f"- {task.text}"
@@ -498,8 +590,8 @@ def prepare(rounds: Path, crystals: Path) -> Path:
         for name in TESTERS:
             given = folder / "given" / name
             shutil.unpack_archive(archive, given, filter="data")
-            brief = Path(__file__).with_suffix(".md")
-            shutil.copy(brief, given / "TASK.md")
+            brief = record.git("show", f"HEAD:{BRIEFS[0]}")
+            (given / "TASK.md").write_text(brief + "\n", "utf-8")
             (given / "used.md").write_text("\n".join(used) + "\n", "utf-8")
             (given / "crystals").mkdir()
             for crystal in chosen[name]:
@@ -521,6 +613,20 @@ def prepare(rounds: Path, crystals: Path) -> Path:
     return folder
 
 
+def require_commit() -> None:
+    """Refuse a package, document or brief with changes that are in no commit."""
+    documents = record.git(
+        "status", "--porcelain", "--untracked-files=no", "--", *PUBLIC, *BRIEFS
+    )
+    package = record.git(
+        "status", "--porcelain", "--", "src/pormake", "pyproject.toml"
+    )
+    if documents or package:
+        raise RuntimeError(
+            f"commit these changes first:\n{package}\n{documents}"
+        )
+
+
 def install(wheel: Path, env: Path) -> None:
     """Make an environment with the package and the libraries for checks."""
     run("uv", "venv", "--python", "3.12", str(env))
@@ -530,9 +636,7 @@ def install(wheel: Path, env: Path) -> None:
 
 def hash_documents() -> str:
     """Return a hash of the documents and briefs that testers get."""
-    listed = record.git(
-        "ls-tree", "-r", "HEAD", *PUBLIC, ".github/scripts/stable/testers.md"
-    )
+    listed = record.git("ls-tree", "-r", "HEAD", *PUBLIC, *BRIEFS)
     return hashlib.sha256(listed.encode("utf-8")).hexdigest()
 
 
@@ -551,6 +655,7 @@ def main(arguments: Sequence[str]) -> None:
             parser.error("--prepare needs --crystals")
         print(prepare(given.rounds, given.crystals))
         return
+    require_commit()
     rounds = Repeated(given.rounds.resolve(), given.processes).repeat()
     values = count_rounds(rounds)
     notes = [note for each in rounds for note in each.notes]

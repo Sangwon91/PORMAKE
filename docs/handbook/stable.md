@@ -60,13 +60,13 @@ changes that are in no commit.
   `src/pormake`, chosen with a fixed seed. One that changes no result does not count; somebody
   who did not write the program confirms this for each.
 - **Testers (10).** Two testers start each round without any knowledge but the public documents and
-  the installed package. Each solves 30 tasks, five for each of the
-  [six questions](purpose.md#why-each-part-exists), and checks every answer without PORMAKE. No task
-  comes twice. `testers.md`, next to the programs, is all that they are told. A reader who wrote
-  neither the code nor a report follows `readers.md`: it turns down tasks that check too little, and
-  decides which findings are serious, with a reason that the report repeats. The program runs every
-  script again in a clean copy. A round with a serious defect never counts, and none counts as long as
-  one is not solved.
+  the installed package, and check every answer without PORMAKE. Of each tester, five tasks count for
+  each of the [six questions](purpose.md#why-each-part-exists). No task comes twice. `testers.md`, next
+  to the programs, is all that they are told. A reader who wrote neither the code nor a report
+  follows `readers.md`: it turns down tasks that check too little, and decides which findings are
+  serious, with a reason that the report repeats. The program runs every script again in a clean copy.
+  A round with a serious defect never counts, and none counts as long as one is not solved. After any
+  change of the package or the documents, two new rounds are needed.
 
 ## The procedure
 
