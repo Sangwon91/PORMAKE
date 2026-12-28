@@ -62,9 +62,11 @@ changes that are in no commit.
 - **Testers (10).** Two testers start each round without any knowledge but the public documents and
   the installed package. Each solves 30 tasks, five for each of the
   [six questions](purpose.md#why-each-part-exists), and checks every answer without PORMAKE. No task
-  comes twice. `.github/scripts/stable/testers.md` is all that they are told. The program runs their scripts
-  again. A finding counts if its script still fails. Only a second reader, who wrote neither the code
-  nor the finding, can say that it is none of the four serious defects, and the report gives the reason.
+  comes twice. `testers.md`, next to the programs, is all that they are told. A reader who wrote
+  neither the code nor a report follows `readers.md`: it turns down tasks that check too little, and
+  decides which findings are serious, with a reason that the report repeats. The program runs every
+  script again in a clean copy. A round with a serious defect never counts, and none counts as long as
+  one is not solved.
 
 ## The procedure
 

@@ -3,6 +3,7 @@
 import json
 import os
 import sys
+import tarfile
 import time
 from pathlib import Path
 
@@ -10,10 +11,16 @@ import pytest
 
 ROOT = Path(__file__).parents[1]
 FOLDER = ROOT / ".github" / "scripts" / "stable"
-SOURCES = "present"
+PRESENT = "present"
 
 GOOD = "assert 'pormake' != {!r}"
 FAILS = "raise AssertionError('three bonds are missing')"
+SERIOUS = {"serious": True, "reason": "a bond is wrong"}
+HARMLESS = {"serious": False, "reason": "a known limit"}
+
+pytestmark = pytest.mark.skipif(
+    os.name == "nt", reason="the maintainers measure this on macOS or Linux"
+)
 
 
 @pytest.fixture(scope="module", autouse=True)
@@ -28,34 +35,53 @@ def scripts():
 
 @pytest.fixture
 def program(monkeypatch):
-    """Return the program, for a package whose files have the hash ``SOURCES``."""
+    """Return the program for rounds of two tasks, with ``PRESENT`` as hash of the package."""
     import testers
 
-    monkeypatch.setattr(testers.record, "hash_sources", lambda: SOURCES)
+    monkeypatch.setattr(testers.record, "hash_sources", lambda: PRESENT)
+    monkeypatch.setattr(testers, "TASKS", 2)
     return testers
 
 
 def write_tester(folder, tasks, findings=()):
     """Write a report with the scripts of tasks and findings, and return its folder.
 
-    ``tasks`` are (question, text, script) and ``findings`` (kind, text, script).
+    ``tasks`` are (question, text, script) and ``findings`` (kind, text, script), where a
+    finding without a script has an empty one.
     """
     report = {"tasks": [], "findings": []}
-    for part, key, rows in (
-        ("tasks", "question", tasks),
-        ("findings", "kind", findings),
-    ):
+    for part in report:
         (folder / part).mkdir(parents=True)
-        for number, (value, text, script) in enumerate(rows, 1):
-            name = f"{part}/{number}.py"
-            (folder / name).write_text(script, "utf-8")
-            report[part].append({key: value, "text": text, "script": name})
+    for number, (question, text, script) in enumerate(tasks, 1):
+        name = f"tasks/{number}.py"
+        (folder / name).write_text(script, "utf-8")
+        row = {"question": question, "text": text, "check": "counted by hand"}
+        report["tasks"].append(row | {"script": name})
+    for number, (kind, text, script) in enumerate(findings, 1):
+        row = {"kind": kind, "text": text}
+        if script:
+            row["script"] = f"findings/{number}.py"
+            (folder / row["script"]).write_text(script, "utf-8")
+        report["findings"].append(row)
     (folder / "report.json").write_text(json.dumps(report), "utf-8")
     return folder
 
 
-def write_round(rounds, number, findings=(), sources=SOURCES):
-    """Write a round of two testers with one good task each, and return its folder."""
+def write_round(
+    rounds,
+    number,
+    findings=(),
+    *,
+    sources=PRESENT,
+    documents="those",
+    verdicts=None,
+    refused=None,
+    reader="somebody else",
+):
+    """Write a round of two testers with one good task each, and return its folder.
+
+    The second one has the ``findings``. The scripts run with the interpreter of the tests.
+    """
     folder = rounds / f"round-{number}"
     for tester in (1, 2):
         text = f"task of tester {tester} in round {number}"
@@ -64,106 +90,191 @@ def write_round(rounds, number, findings=(), sources=SOURCES):
             [(tester, text, GOOD.format(text))],
             findings if tester == 2 else (),
         )
-    made = {"commit": "0", "sources": sources}
+        (folder / f"given/tester-{tester}").mkdir(parents=True)
+    (folder / "env").symlink_to(sys.prefix)
+    made = {"commit": "0", "sources": sources, "documents": documents}
     (folder / "round.json").write_text(json.dumps(made), "utf-8")
+    if reader is not None:
+        judged = {
+            "reader": reader,
+            "findings": verdicts or {},
+            "tasks": refused or {},
+        }
+        (folder / "judged.json").write_text(json.dumps(judged), "utf-8")
     return folder
 
 
-def values(program, rounds):
-    """Return both values of the limit for a folder with rounds."""
-    return tuple(program.measure(rounds, 4)[0].values())
+def repeat(program, rounds):
+    """Return both values of the limit for a folder with rounds, and all notes."""
+    repeated = program.Repeated(rounds, 4).repeat()
+    notes = "\n".join(note for each in repeated for note in each.notes)
+    return tuple(program.count_rounds(repeated).values()), notes
 
 
 def test_rounds_without_findings_are_counted(program, tmp_path):
-    """The names are those of the limit, so that they can be written down."""
-    from limits import LIMITS
-
     write_round(tmp_path, 1)
     write_round(tmp_path, 2)
-    assert values(program, tmp_path) == (2, 2)
-    assert set(program.measure(tmp_path, 4)[0]) == set(LIMITS[10])
+    assert repeat(program, tmp_path)[0] == (2, 2)
+
+
+def test_the_values_are_those_of_the_limit(program):
+    """A round has as many tasks as the limit asks for."""
+    from limits import LIMITS
+
+    assert set(program.count_rounds([])) == set(LIMITS[10])
+    tasks = len(program.TESTERS) * len(program.QUESTIONS)
+    assert tasks * program.TASKS_PER_QUESTION == 60
 
 
 def test_nothing_is_measured_without_rounds(program, tmp_path):
-    assert values(program, tmp_path) == (0, 0)
+    assert repeat(program, tmp_path)[0] == (0, 0)
 
 
 @pytest.mark.parametrize("kind", [0, 1, 4])
-def test_a_finding_that_still_shows_ends_the_succession(
-    program, tmp_path, kind
-):
-    """Whatever kind its tester chose, it counts until somebody else has read it."""
-    write_round(tmp_path, 1)
-    write_round(tmp_path, 2, [(kind, "bonds", FAILS)])
-    write_round(tmp_path, 3)
-    assert values(program, tmp_path) == (1, 2)
-    (note,) = [n for n in program.measure(tmp_path, 4)[1] if "findings" in n]
-    assert "bonds" in note
-    assert "three bonds are missing" in note
+def test_a_finding_that_nobody_judged_is_serious(program, tmp_path, kind):
+    """Whatever kind its tester chose, somebody else has to read it."""
+    write_round(tmp_path, 1, [(kind, "bonds", FAILS)])
+    write_round(tmp_path, 2)
+    values, notes = repeat(program, tmp_path)
+    assert values == (0, 0)
+    assert "Nobody has read it" in notes
+    assert "three bonds are missing" in notes
 
 
-def test_a_finding_whose_script_no_longer_fails_does_not_count(
-    program, tmp_path
-):
-    """It stays visible for the readers of the report."""
-    write_round(tmp_path, 1, [(1, "bonds", GOOD.format("a finding"))])
-    assert values(program, tmp_path) == (1, 2)
-    assert "no longer fails" in "".join(program.measure(tmp_path, 4)[1])
+def test_a_finding_that_is_not_serious_ends_nothing(program, tmp_path):
+    """The reason and the name of the reader stay in the report."""
+    verdicts = {"tester-2/1": HARMLESS}
+    write_round(tmp_path, 1, [(1, "bonds", FAILS)], verdicts=verdicts)
+    values, notes = repeat(program, tmp_path)
+    assert values == (1, 2)
+    assert "somebody else: a known limit" in notes
 
 
-@pytest.mark.parametrize(
-    ("script", "serious", "rounds"),
-    [(FAILS, False, 1), (FAILS, True, 0), (GOOD.format("x"), True, 0)],
-)
-def test_a_second_reader_decides(program, tmp_path, script, serious, rounds):
-    """This holds in both directions, also for a text that no script can show."""
-    folder = write_round(tmp_path, 1, [(3, "a finding", script)])
-    verdict = {"serious": serious, "reader": "somebody", "reason": "because"}
-    (folder / "judged.json").write_text(
-        json.dumps({"tester-2/findings/1.py": verdict}), "utf-8"
+def test_a_defect_that_is_still_there_leaves_no_round(program, tmp_path):
+    """Later testers did not come across it, which does not solve it."""
+    verdicts = {"tester-2/1": SERIOUS}
+    write_round(
+        tmp_path,
+        1,
+        [(1, "bonds", FAILS)],
+        verdicts=verdicts,
+        sources="earlier",
     )
-    assert values(program, tmp_path)[0] == rounds
+    write_round(tmp_path, 2)
+    write_round(tmp_path, 3)
+    assert repeat(program, tmp_path)[0] == (0, 0)
+
+
+def test_a_solved_defect_only_ends_the_succession(program, tmp_path):
+    """The round that found it does not count, but those after it do."""
+    verdicts = {"tester-2/1": SERIOUS}
+    write_round(tmp_path, 1)
+    write_round(
+        tmp_path, 2, [(1, "bonds", GOOD.format("x"))], verdicts=verdicts
+    )
+    write_round(tmp_path, 3)
+    values, notes = repeat(program, tmp_path)
+    assert values == (1, 2)
+    assert "serious, solved" in notes
+
+
+@pytest.mark.parametrize("script", ["", FAILS])
+def test_somebody_has_to_say_how_a_text_was_corrected(
+    program, tmp_path, script
+):
+    """No script shows that a passage of the documents was wrong, or is right now."""
+    for solved, rounds in (("", 0), ("the passage is gone", 1)):
+        folder = tmp_path / f"solved-{rounds}"
+        verdicts = {"tester-2/1": SERIOUS | {"solved": solved}}
+        write_round(folder, 1, [(3, "a text", script)], verdicts=verdicts)
+        write_round(folder, 2)
+        assert repeat(program, folder)[0][0] == rounds
+
+
+@pytest.mark.parametrize(("number", "rounds"), [(4, 1), (5, 0)])
+def test_the_fifth_round_is_the_last_one_that_may_find_something(
+    program, tmp_path, number, rounds
+):
+    """After it the version is not stable, however often somebody tries again."""
+    for each in range(1, number):
+        write_round(tmp_path, each)
+    verdicts = {"tester-2/1": SERIOUS}
+    write_round(
+        tmp_path, number, [(1, "bonds", GOOD.format("x"))], verdicts=verdicts
+    )
+    write_round(tmp_path, number + 1)
+    assert repeat(program, tmp_path)[0][0] == rounds
+
+
+def test_a_round_that_nobody_read_does_not_count(program, tmp_path):
+    write_round(tmp_path, 1, reader=None)
+    values, notes = repeat(program, tmp_path)
+    assert values == (0, 0)
+    assert "read by nobody" in notes
+
+
+def test_a_task_that_was_turned_down_does_not_count(program, tmp_path):
+    refused = {"tester-1/tasks/1.py": "compares PORMAKE with itself"}
+    write_round(tmp_path, 1, refused=refused)
+    values, notes = repeat(program, tmp_path)
+    assert values == (0, 0)
+    assert "turned down, compares PORMAKE with itself" in notes
 
 
 @pytest.mark.parametrize(
-    ("script", "change", "message"),
+    "change",
     [
-        ("tester-2/findings/1.py", {"reason": ""}, "needs a reader"),
-        ("tester-2/findings/1.py", {"reader": ""}, "needs a reader"),
-        ("tester-2/findings/1.py", {"serious": "no"}, "neither serious"),
-        ("tester-1/findings/1.py", {}, "no finding"),
+        {"reader": " "},
+        {"reader": "tester-1"},
+        {"verdicts": {"tester-2/1": {"serious": False, "reason": ""}}},
+        {"verdicts": {"tester-2/1": {"serious": "no", "reason": "a"}}},
+        {"verdicts": {"tester-2/2": HARMLESS}},
+        {"verdicts": {"tester-1/1": HARMLESS}},
+        {"refused": {"tester-1/tasks/1.py": ""}},
+        {"refused": {"tester-1/tasks/2.py": "a"}},
     ],
 )
-def test_a_verdict_that_says_too_little_is_refused(
-    program, tmp_path, script, change, message
+def test_a_verdict_that_says_too_little_is_refused(program, tmp_path, change):
+    """It has no reason or no reader, or is on something that is not there."""
+    write_round(tmp_path, 1, [(1, "a finding", FAILS)], **change)
+    with pytest.raises(ValueError, match=r"judged\.json|no reason"):
+        repeat(program, tmp_path)
+
+
+@pytest.mark.parametrize(
+    "change", [{"sources": "other"}, {"documents": "other"}]
+)
+def test_other_code_or_documents_start_the_count_again(
+    program, tmp_path, change
 ):
-    folder = write_round(tmp_path, 1, [(1, "a finding", FAILS)])
-    verdict = {"serious": False, "reader": "a", "reason": "b", **change}
-    (folder / "judged.json").write_text(json.dumps({script: verdict}), "utf-8")
-    with pytest.raises(ValueError, match=message):
-        program.measure(tmp_path, 4)
-
-
-def test_other_files_of_the_package_start_the_count_again(program, tmp_path):
-    """A clean round says nothing about other code, and does not count across it."""
+    """A clean round says nothing about them, and does not count across it."""
     write_round(tmp_path, 1)
-    write_round(tmp_path, 2, sources="other")
+    write_round(tmp_path, 2, **change)
     write_round(tmp_path, 3)
-    assert values(program, tmp_path) == (1, 2)
+    assert repeat(program, tmp_path)[0] == (1, 2)
+
+
+def test_there_is_nothing_to_run_after_a_change_of_the_package(
+    program, tmp_path
+):
+    """The environment of the last round holds other code than the present."""
+    write_round(tmp_path, 1, sources="other")
+    assert repeat(program, tmp_path) == ((0, 0), "")
 
 
 def test_a_task_of_an_earlier_round_does_not_count_again(program, tmp_path):
     """Neither the same words with other marks nor the same script are a new task."""
-    folder = tmp_path / "round-1"
     write_round(tmp_path, 1, sources="earlier")
     write_round(tmp_path, 2)
     first, second = tmp_path / "round-2/tester-1", tmp_path / "round-2/tester-2"
     report = json.loads((first / "report.json").read_text("utf-8"))
     report["tasks"][0]["text"] = "Task of tester 1, in round 1!"
     (first / "report.json").write_text(json.dumps(report), "utf-8")
-    old = (folder / "tester-2/tasks/1.py").read_text("utf-8")
+    old = (tmp_path / "round-1/tester-2/tasks/1.py").read_text("utf-8")
     (second / "tasks/1.py").write_text(old + "\n", "utf-8")
-    assert values(program, tmp_path) == (1, 0)
+    values, notes = repeat(program, tmp_path)
+    assert values == (0, 0)
+    assert "round-2 — 0 tasks" in notes
 
 
 def test_the_same_task_of_both_testers_counts_once(program, tmp_path):
@@ -172,16 +283,34 @@ def test_the_same_task_of_both_testers_counts_once(program, tmp_path):
     for name in ("report.json", "tasks/1.py"):
         text = (folder / "tester-1" / name).read_text("utf-8")
         (folder / "tester-2" / name).write_text(text, "utf-8")
-    assert values(program, tmp_path) == (1, 1)
+    assert "round-1 — 1 tasks" in repeat(program, tmp_path)[1]
 
 
-def test_the_smallest_round_is_reported(program, tmp_path):
-    """A full round does not make up for one in which little was tried."""
+def test_another_sign_makes_another_task(program):
+    """Spaces and marks do not, but a shift to the other side is something else."""
+    tasks = [
+        (program.Task(1, f"Shift a layer by {shift} Å", "a", ""), f"f({shift})")
+        for shift in ("+1", "-1")
+    ]
+    assert program.count_tasks(tasks, set()) == 2
+
+
+def test_a_round_with_too_few_tasks_ends_the_succession(program, tmp_path):
+    """It counts for nothing, but does not spoil the rounds after it either."""
     write_round(tmp_path, 1)
     write_round(tmp_path, 2)
     write_round(tmp_path, 3)
     (tmp_path / "round-2/tester-1/tasks/1.py").write_text(FAILS, "utf-8")
-    assert values(program, tmp_path) == (3, 1)
+    assert repeat(program, tmp_path)[0] == (1, 2)
+
+
+def test_the_smallest_round_is_reported(program):
+    """A full round does not make up for one in which less was tried."""
+    rounds = [
+        program.Round(number, tasks, serious=0, left=0)
+        for number, tasks in ((1, 3), (2, 2), (3, 4))
+    ]
+    assert tuple(program.count_rounds(rounds).values()) == (3, 2)
 
 
 def test_a_round_that_is_gone_is_noticed(program, tmp_path):
@@ -189,14 +318,14 @@ def test_a_round_that_is_gone_is_noticed(program, tmp_path):
     write_round(tmp_path, 1)
     write_round(tmp_path, 3)
     with pytest.raises(ValueError, match="missing"):
-        program.measure(tmp_path, 4)
+        repeat(program, tmp_path)
 
 
 def test_only_five_tasks_of_each_question_count(program):
     """Many easy tasks do not make up for a question that nobody tried."""
     tasks = [
         (
-            program.Task(question, f"{question} {number}", ""),
+            program.Task(question, f"{question} {number}", "a", ""),
             f"{question}{number}x",
         )
         for question, times in ((1, 28), (2, 2))
@@ -218,45 +347,45 @@ def test_a_script_that_shows_nothing_is_no_task(program, tmp_path, script):
     """It checks nothing, does not use PORMAKE, fails, or cannot be read."""
     folder = write_round(tmp_path, 1)
     (folder / "tester-1/tasks/1.py").write_text(script, "utf-8")
-    assert values(program, tmp_path) == (1, 1)
-    assert any(
-        "tester-1/tasks/1.py" in n for n in program.measure(tmp_path, 4)[1]
-    )
+    notes = repeat(program, tmp_path)[1]
+    assert "round-1 — 1 tasks" in notes
+    assert "round-1/tester-1/tasks/1.py" in notes
+
+
+TASK = {"question": 1, "text": "a", "check": "b", "script": "tasks/1.py"}
 
 
 @pytest.mark.parametrize(
     "change",
     [
-        {"tasks": [{"question": 7, "text": "a", "script": "tasks/1.py"}]},
-        {"tasks": [{"question": 1, "text": " ", "script": "tasks/1.py"}]},
-        {"tasks": [{"question": 1, "text": "a", "script": "tasks/9.py"}]},
-        {"tasks": [{"question": 1, "text": "a", "script": "../round.json"}]},
-        {"findings": [{"kind": 5, "text": "a", "script": "tasks/1.py"}]},
+        {"tasks": [TASK | {"question": 7}]},
+        {"tasks": [TASK | {"text": " "}]},
+        {"tasks": [TASK | {"check": ""}]},
+        {"tasks": [TASK | {"script": "tasks/9.py"}]},
+        {"tasks": [TASK, TASK | {"script": "../round.json"}]},
+        {"tasks": [TASK, TASK]},
+        {"tasks": []},
+        {"findings": [{"kind": 5, "text": "a"}]},
+        {"findings": [{"kind": 1, "text": "a", "script": "tasks/1.py"}]},
         {"findings": None},
     ],
 )
 def test_a_report_with_a_mistake_is_refused(program, tmp_path, change):
-    """Nothing is left out in silence."""
+    """Nothing is left out in silence, not even a script that is in no report."""
     folder = write_round(tmp_path, 1) / "tester-1"
     report = json.loads((folder / "report.json").read_text("utf-8"))
     (folder / "report.json").write_text(json.dumps(report | change), "utf-8")
     with pytest.raises(ValueError, match="tester-1"):
-        program.measure(tmp_path, 4)
+        repeat(program, tmp_path)
 
 
 def test_a_tester_without_a_report_is_noticed(program, tmp_path):
     folder = write_round(tmp_path, 1)
     (folder / "tester-2/report.json").unlink()
     with pytest.raises(ValueError, match="tester-2"):
-        program.measure(tmp_path, 4)
+        repeat(program, tmp_path)
 
 
-POSIX = pytest.mark.skipif(
-    os.name == "nt", reason="the maintainers measure this on macOS or Linux"
-)
-
-
-@POSIX
 def test_a_script_that_hangs_ends_with_all_that_it_started(program, tmp_path):
     """A web server that a script forgot would hold its port for the next one."""
     child = tmp_path / "alive"
@@ -268,19 +397,26 @@ def test_a_script_that_hangs_ends_with_all_that_it_started(program, tmp_path):
         "time.sleep(60)\n"
     )
     folder = write_tester(tmp_path / "tester", [(1, "a", code)])
-    assert "did not end" in program.run_again(folder, "tasks/1.py", 1.5)
+    (tmp_path / "given").mkdir()
+    env = Path(sys.prefix)
+    answer = program.run_again(
+        tmp_path / "given", folder, "tasks/1.py", env, 1.5
+    )
+    assert "did not end" in answer
     assert child.exists()
     last = child.stat().st_mtime_ns
     time.sleep(0.3)
     assert child.stat().st_mtime_ns == last
 
 
-@POSIX
-def test_a_script_finds_its_files_and_the_measured_package(program, tmp_path):
-    """It calls the command by the name that the brief gives, and leaves nothing behind."""
+def test_a_script_gets_what_its_tester_got(program, tmp_path, monkeypatch):
+    """It finds no file of its tester and no setting of the shell that measures."""
+    monkeypatch.setenv("PYTHONPATH", "somewhere")
     code = (
-        "import pathlib, subprocess, sys\n"
+        "import os, pathlib, subprocess, sys\n"
         "assert pathlib.Path('crystals/a.cif').read_text() == 'data_a'\n"
+        "assert not pathlib.Path('result.cif').exists()\n"
+        "assert 'PYTHONPATH' not in os.environ\n"
         "ask = 'import sys; print(sys.prefix)'\n"
         "for name in ('env/bin/python', 'python'):\n"
         "    out = subprocess.check_output([name, '-c', ask], text=True)\n"
@@ -288,11 +424,13 @@ def test_a_script_finds_its_files_and_the_measured_package(program, tmp_path):
         "pathlib.Path('left.txt').touch()\n"
     )
     folder = write_tester(tmp_path / "tester", [(1, "a", code)])
-    (folder / "crystals").mkdir()
-    (folder / "crystals/a.cif").write_text("data_a", "utf-8")
-    (folder / "env").mkdir()
-    assert not program.run_again(folder, "tasks/1.py")
-    assert not (folder / "left.txt").exists()
+    (folder / "result.cif").touch()
+    given = tmp_path / "given"
+    (given / "crystals").mkdir(parents=True)
+    (given / "crystals/a.cif").write_text("data_a", "utf-8")
+    env = Path(sys.prefix)
+    assert not program.run_again(given, folder, "tasks/1.py", env)
+    assert not [*tmp_path.rglob("left.txt")]
 
 
 def test_no_tester_gets_a_crystal_of_a_sample(program, tmp_path):
@@ -306,16 +444,91 @@ def test_no_tester_gets_a_crystal_of_a_sample(program, tmp_path):
         program.choose_crystals(tmp_path, "round-1 tester-1")
 
 
-def test_the_brief_asks_for_what_the_program_reads(program, tmp_path):
-    """The example in it is a report, and its numbers are those of the program."""
+def test_every_public_document_is_there(program):
+    """The folder of a round cannot be made without one of them."""
+    assert [name for name in program.PUBLIC if not (ROOT / name).exists()] == []
+
+
+@pytest.fixture
+def quick(program, monkeypatch, tmp_path):
+    """Return the program with commands that need no network, and a folder with a crystal."""
+    monkeypatch.setattr(program.record, "git", lambda *_: "")
+    crystals = tmp_path / "crystals"
+    crystals.mkdir()
+    (crystals / "a.cif").write_text("data_a", "utf-8")
+
+    def run(*command):
+        if command[:2] == ("uv", "build"):
+            (Path(command[-1]) / "pormake.whl").touch()
+        elif command[0] == "git":
+            text = tmp_path / "README.md"
+            text.write_text("Read this.", "utf-8")
+            with tarfile.open(command[2].removeprefix("--output="), "w") as tar:
+                tar.add(text, text.name)
+        elif command[:2] == ("uv", "venv"):
+            Path(command[-1]).mkdir()
+
+    monkeypatch.setattr(program, "run", run)
+    return program, crystals
+
+
+def test_a_tester_starts_with_what_the_scripts_get_again(quick, tmp_path):
+    """Both have the documents, the crystals and the brief, and no script yet."""
+    program, crystals = quick
+    folder = program.prepare(tmp_path / "rounds", crystals)
+    names = {"README.md", "TASK.md", "used.md", "crystals/a.cif"}
+    for tester in program.TESTERS:
+        given = folder / "given" / tester
+        files = {
+            path.relative_to(given).as_posix()
+            for path in given.rglob("*")
+            if path.is_file()
+        }
+        assert files == names
+        assert all((folder / tester / name).is_file() for name in names)
+        assert (folder / tester / "tasks").is_dir()
+
+
+def test_a_round_that_could_not_be_made_leaves_nothing(
+    quick, tmp_path, monkeypatch
+):
+    """The next attempt would take it for a round without reports."""
+    program, crystals = quick
+    works = program.install
+
+    def fail(*_):
+        raise RuntimeError("no network")
+
+    monkeypatch.setattr(program, "install", fail)
+    rounds = tmp_path / "rounds"
+    with pytest.raises(RuntimeError, match="no network"):
+        program.prepare(rounds, crystals)
+    assert not [*rounds.iterdir()]
+    monkeypatch.setattr(program, "install", works)
+    assert program.prepare(rounds, crystals).name == "round-1"
+
+
+def test_the_briefs_ask_for_what_the_program_reads(program, tmp_path):
+    """Both examples can be read, and the numbers are those of the program."""
+    examples = [
+        (FOLDER / name).read_text("utf-8").split("```json\n")[1].split("```")[0]
+        for name in ("testers.md", "readers.md")
+    ]
+    for tester in program.TESTERS:
+        write_tester(tmp_path / tester, [])
+        (tmp_path / tester / "report.json").write_text(examples[0], "utf-8")
+        for name in ("tasks/01.py", "findings/1.py"):
+            (tmp_path / tester / name).touch()
+    reports = {
+        tester: program.read_report(tmp_path / tester)
+        for tester in program.TESTERS
+    }
+    judged = json.loads(examples[1])
+    judged["tasks"] = {
+        name.replace("07", "01"): why for name, why in judged["tasks"].items()
+    }
+    (tmp_path / "judged.json").write_text(json.dumps(judged), "utf-8")
+    assert program.read_judged(tmp_path, reports).findings["tester-2/1"].serious
     brief = (FOLDER / "testers.md").read_text("utf-8")
-    example = brief.split("```json\n")[1].split("```")[0]
-    folder = write_tester(tmp_path / "tester", [])
-    (folder / "report.json").write_text(example, "utf-8")
-    for name in ("tasks/01.py", "findings/1.py"):
-        (folder / name).touch()
-    tasks, findings = program.read_report(folder)
-    assert (tasks[0].question, findings[0].kind) == (1, 1)
     assert "five for each of the six questions" in brief
-    assert program.TASKS_PER_QUESTION * len(program.QUESTIONS) == 30
     assert "to `tasks/30.py`" in brief

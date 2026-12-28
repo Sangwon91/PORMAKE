@@ -37,7 +37,12 @@ look at the distances between atoms. A structure that was built is not yet a rig
 Write each task as a script `tasks/01.py` to `tasks/30.py` that
 
 - runs by itself in this folder, `env/bin/python tasks/01.py`, in less than 10 minutes,
+- needs no file but those that you were given and those that it makes itself, since it will run again
+  in a fresh copy of this folder,
 - has an `assert` for everything that you checked, and ends without an error if all is as it should be.
+
+Afterwards somebody reads all scripts and turns down those whose `assert` would also hold for a wrong
+answer.
 
 If PORMAKE refuses to do something and says why, and the documents agree, that is a right answer: let
 the script expect this error.
@@ -46,8 +51,10 @@ the script expect this error.
 
 Read "A serious defect" in `docs/handbook/stable.md`. Whenever something is one of the four, or may be
 one, write the smallest script that shows it, `findings/1.py` and so on. It must fail as long as the
-problem is there and end without an error once it is solved. Report other problems as well, with 0
-for the kind. If you are not sure, report it: somebody else decides.
+problem is there and end without an error once it is solved. For a wrong passage in the documents, do
+what it says and let the script fail as it failed for you. If no script can show the problem, leave
+`"script"` out and quote what you read. Report other problems as well, with 0 for the kind. If you
+are not sure, report it: somebody else decides.
 
 Then go on, and choose another task on the same question for one that you could not finish.
 
@@ -58,12 +65,18 @@ Write `report.json`, and run every script once more before you finish:
 ```json
 {
   "tasks": [
-    {"question": 1, "text": "Build MOF-5 and compare its density with the crystal", "script": "tasks/01.py"}
+    {
+      "question": 1,
+      "text": "What you wanted, with the names of the materials and functions",
+      "check": "What you compared, and with what",
+      "script": "tasks/01.py"
+    }
   ],
   "findings": [
-    {"kind": 1, "text": "The CIF file of ... has 4 bonds too few", "script": "findings/1.py"}
+    {"kind": 1, "text": "What went wrong, and what is right", "script": "findings/1.py"}
   ]
 }
 ```
 
-`kind` is the number of the serious defect, or 0.
+`kind` is the number of the serious defect, or 0. Every `.py` file in `tasks/` and `findings/` must be
+in the report, so write no helper files there.
