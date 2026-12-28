@@ -17,6 +17,7 @@ import numpy as np
 from numpy.typing import NDArray
 
 from ..blocks.building_block import BuildingBlock
+from ..blocks.partners import remember, surroundings
 from ..blocks.periodic_block import Block, PeriodicBlock
 from .crystal import Crystal
 from .cutting import Cuts
@@ -504,6 +505,15 @@ def block_of(
     return PeriodicBlock.from_atoms(atoms, name, bonds)
 
 
+def _partners(
+    graph: BondGraph, fragment: Fragment, kinds: Sequence[str]
+) -> Iterator[tuple[int, str, str]]:
+    """Follow the cuts of the representative copy in bond order."""
+    for point, end in zip(fragment.point_of, fragment.ends, strict=True):
+        pair = graph.bonds[end.bond][:2]
+        yield point, kinds[pair[end.side]], kinds[pair[1 - end.side]]
+
+
 def find_units(
     crystal: Crystal, parts: Sequence[Part], colors: Colors | None = None
 ) -> list[Unit]:
@@ -548,6 +558,14 @@ def find_units(
             entry[1].extent,
         )
     )
+    cut = {end.bond for part in parts for f in part.fragments for end in f.ends}
+    symbols = crystal.atoms.get_chemical_symbols()
+    kinds_of_atoms = [
+        surroundings(
+            symbols[i], (symbols[j] for j, _, b in near if b not in cut)
+        )
+        for i, near in enumerate(crystal.graph.neighbors)
+    ]
     units = []
     numbers: Counter[str] = Counter()
     for kind, _, shapes in families:
@@ -556,11 +574,18 @@ def find_units(
         shapes.sort(key=lambda entry: -len(entry[1]))
         for k, (shape, members) in enumerate(shapes):
             name = family + (_letters(k) if len(shapes) > 1 else "")
+            block = block_of(name, shape)
+            first = members[0]
+            fragment = parts[first.part].fragments[first.fragment]
+            remember(
+                block.atoms,
+                _partners(crystal.graph, fragment, kinds_of_atoms),
+            )
             units.append(
                 Unit(
                     name,
                     kind,
-                    block_of(name, shape),
+                    block,
                     members,
                     len(members),
                     shape=shape,
