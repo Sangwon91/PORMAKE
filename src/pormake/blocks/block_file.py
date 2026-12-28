@@ -192,16 +192,13 @@ def read_lattice(
         raise ValueError(
             f"{name}: Lattice in the second line must be nine numbers"
         )
-    try:
-        pbc = np.broadcast_to(np.asarray(header.get("pbc", True)), 3)
-    except ValueError:
-        pbc = np.array("")
-    if pbc.dtype.kind not in "bi":
+    pbc = np.atleast_1d(np.asarray(header.get("pbc", True)))
+    if pbc.shape not in ((1,), (3,)) or not np.isin(pbc, (0, 1)).all():
         raise ValueError(
             f"{name}: pbc in the second line must be three letters, 'F F T' "
             "for a rod or 'T T F' for a sheet"
         )
-    return lattice, pbc.astype(bool), header
+    return lattice, np.broadcast_to(pbc, 3).astype(bool), header
 
 
 def write_building_block_xyz(

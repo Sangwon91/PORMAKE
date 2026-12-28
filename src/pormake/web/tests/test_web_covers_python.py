@@ -336,8 +336,6 @@ NOT_NEEDED = {
     "is_mixed": "PeriodicBuilder calls it",
     "try_groups": "PeriodicBuilder calls it",
     "check_blocks": "rank_nets calls it",
-    "find_defect": _CHECK,
-    "refuse_defects": _CHECK,
     "check_block": _CHECK,
     "check_database": _CHECK,
     "check_framework": _CHECK,
