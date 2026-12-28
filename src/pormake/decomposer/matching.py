@@ -701,9 +701,12 @@ def _at_distance(
     good = np.ones(len(points), dtype=bool)
     misfit = np.zeros(len(points))
     for target, origin in known:
+        # Use the same sum of three squares on both sides. Without an
+        # axis, norm can use a dot product with fused multiply-adds for
+        # just the reference. One last bit then reorders equal partners.
         error = np.abs(
             np.linalg.norm(points - target, axis=1)
-            - np.linalg.norm(point - origin)
+            - np.linalg.norm(point - origin, axis=0)
         )
         good &= error < _ANCHOR_TOLERANCE
         misfit += error

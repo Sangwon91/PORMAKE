@@ -522,6 +522,9 @@ the older decomposer. Please check these points:
 
 ### Fixed
 
+- Equivalent atoms could exchange numbers on different computers, including
+  the methyl hydrogens in ZIF-8. Rebuilding MOF-177-NH2 could also select
+  different positions for eight zinc atoms at half occupancy.
 - `PeriodicBuilder` could cancel opposite rod periods while choosing the first bonds. It now also
   matches all bonds of a finite block to rods together when choosing them one at a time fails.
   Copies can sit at different heights, and a mixed layer can double along one or both axes.

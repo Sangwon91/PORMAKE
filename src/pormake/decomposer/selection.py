@@ -54,6 +54,8 @@ class Problem:
         of the others.
     needs : list of (int, list of int)
         The first thing is only there with at least one of the others.
+    order_cost : numpy.ndarray or None
+        For merged groups, the total preference cost of their members.
     """
 
     value: NDArray[np.float64]
@@ -64,6 +66,14 @@ class Problem:
         default_factory=list
     )
     needs: list[tuple[int, list[int]]] = field(default_factory=list)
+    order_cost: NDArray[np.float64] | None = None
+
+    def preference(self) -> NDArray[np.float64]:
+        """Prefer earlier positions, also when symmetry joins them."""
+        if self.order_cost is not None:
+            return self.order_cost
+        n = len(self.value)
+        return _FIRST * np.arange(n) / n
 
     def key(self, order: NDArray[np.int64]) -> Hashable:
         """Return all the costs and conditions in the given order.
@@ -188,7 +198,8 @@ def merge(problem: Problem, groups: NDArray[np.int64]) -> Problem:
             value[a] += worth
         else:
             pairs[a, b] = pairs.get((a, b), 0.0) + worth
-    # A thing that is listed several times counts as often.
+    # A thing that is listed several times counts as often. Keep the
+    # preference for earlier positions separate from the physical cost.
     return Problem(
         value,
         [
@@ -220,6 +231,7 @@ def merge(problem: Problem, groups: NDArray[np.int64]) -> Problem:
                 for first, others in problem.needs
             )
         ],
+        order_cost=np.bincount(groups, weights=problem.preference()),
     )
 
 
@@ -232,7 +244,7 @@ class _Rows:
 
     def __init__(self, problem: Problem) -> None:
         n, m, p = len(problem.value), len(problem.counts), len(problem.pairs)
-        order = _FIRST * np.arange(n) / n
+        order = problem.preference()
         worth = np.array(list(problem.pairs.values()), dtype=float)
         cost = np.array([cost for *_, cost in problem.counts])
         self.costs = np.concatenate([order - problem.value, cost, cost, -worth])

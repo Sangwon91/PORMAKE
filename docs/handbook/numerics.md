@@ -227,6 +227,12 @@ because three methyl groups meet in each of its windows. Linkers that already di
 
 ## Methyl groups
 
+On a mirror plane, a rotation and a reflection can both carry the first
+group to its copy. They give the same three sites but can exchange hydrogen
+numbers. `methyl_choice.py` takes the rotation first. This keeps the order
+in ZIF-8 when equally short body diagonals exchange places in the primitive
+cell.
+
 `src/pormake/assembly/methyl_symmetry.py` turns the groups of a finished structure, and
 `src/pormake/assembly/atom_symmetry.py` finds the operations of its other atoms.
 
@@ -641,6 +647,21 @@ and crystals that are built again.
 
 ## Taking crystals apart
 
+The order of atoms in a rebuilt unit comes from one representative copy.
+The sum of pair distances orders the copies. Errors in the distances to
+the first two anchors order the candidates for the next anchor. Both
+sorts keep input order on a tie. A tolerance applied to all these distances
+would renumber atoms even in crystals whose order already agrees everywhere.
+Instead, use the same arithmetic for the keys on every computer.
+
+- With two right angles and a third angle of 60 or 120 degrees, the second
+  vector projects onto the first by exactly half its length, with the sign
+  of the cosine. Use that fraction and the height of an equilateral triangle.
+- Add the three contributions to a Cartesian position in cell order. Take
+  lengths along the coordinate axis for both single vectors and whole rows.
+  A dot product can combine multiplication and addition into one operation
+  on one computer and use two on another. That can change the last bit.
+
 The projection along parallel rods or sheets drops the corresponding
 coordinates of lattice translations in an integer basis. To compare two
 finite copies held by periodic neighbors, subtract the first neighbor's
@@ -721,6 +742,12 @@ none that exclude each other, and as many of every site as its occupancy says. T
 in this order, so that the number of atoms counts more than the comfort of any one. If the
 number still disagrees by more than 0.6 atoms and 15 %, the file does not tell which atoms
 there are, and `decompose` refuses the framework by default.
+
+For equally good choices, position number `i` out of `n` adds
+`_FIRST * i / n` to the cost, with `_FIRST` = 0.001. When symmetry requires
+several positions together, add their individual costs. Numbering the groups
+instead gave the same sum for two arrangements of the half-occupied zinc
+sites of MOF-177-NH2. One group has three sites and the other only one.
 
 If this choice leaves only molecules, try joining the atoms on the boundary of
 each region, starting with metals and branch points. A hydrogen atom that would

@@ -294,6 +294,13 @@ def _cell(block: CIFBlock, filename: str) -> NDArray[np.float64]:
     if None in values:
         raise DecompositionError(f"{filename} does not give the unit cell")
     cell: NDArray[np.float64] = cellpar_to_cell(values)
+    # In a hexagonal cell the projection is exactly half an edge. A last
+    # bit from cosine can decide which of two equal clusters comes first.
+    if values[3:5] == [90.0, 90.0] and values[5] in (60.0, 120.0):
+        length = values[1]
+        assert length is not None
+        half = length / 2
+        cell[1] = [half if values[5] == 60.0 else -half, np.sqrt(3) * half, 0]
     if not np.isfinite(cell).all() or abs(np.linalg.det(cell)) < 1.0:
         raise DecompositionError(
             f"the unit cell {values} in {filename} has no volume"

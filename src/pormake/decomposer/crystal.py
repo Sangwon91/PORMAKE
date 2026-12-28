@@ -358,9 +358,13 @@ def _from_cif(
         symmetry,
     )
     kept = arrangement.kept
+    # Add the three contributions in cell order. A matrix product may
+    # fuse the additions with multiplications on some computers. Both
+    # Shape.extent and the order of anchor atoms use these coordinates.
+    positions = (fractional[kept, :, None] * content.cell).sum(axis=1)
     atoms = ase.Atoms(
         numbers=[sites[site[i]].number for i in kept],
-        scaled_positions=fractional[kept],
+        positions=positions,
         cell=content.cell,
         pbc=True,
     )
