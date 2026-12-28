@@ -10,6 +10,7 @@ import logging
 import multiprocessing
 import platform
 import random
+import re
 import time
 import warnings
 from collections import Counter, defaultdict
@@ -26,6 +27,7 @@ from ase.geometry import find_mic
 from limits import LIMITS
 from pymatgen.io.cif import CifFile
 from pymatgen.optimization.neighbors import find_points_in_spheres
+from scipy.spatial import cKDTree
 
 import pormake as pm
 from pormake.assembly.contacts import clash_radii, has_room
@@ -49,6 +51,12 @@ NETS = {
 SECONDS = LIMITS[4]["longest build in minutes"].bound * 60
 GB = LIMITS[4]["largest memory in GB"].bound
 ZERO = (0, 0, 0)
+# In 48 pilot builds 1,879 joints spanned 0.698 to 3.076 Å. Allow about
+# half the minimum and another half of the maximum for strained structures.
+MIN_JOINT = 0.30
+MAX_JOINT = 4.50
+# Twice the typical high end of the footprint after a small build.
+IDLE_BYTES = 512 * 2**20
 
 
 @dataclass(frozen=True)
@@ -199,6 +207,61 @@ def check_cif(framework, path):
     delta = xyz - atoms.get_scaled_positions(wrap=False)
     if not np.allclose(delta, np.rint(delta), atol=0.000005001, rtol=0):
         raise Defect("CIF sites moved")
+    check_cif_bonds(framework, data, np.rint(delta).astype(int))
+
+
+def cif_image(code):
+    """Decode a translation of the identity operation in a P1 CIF."""
+    if code == ".":
+        return ZERO
+    if not re.fullmatch(r"1_[0-9]{3}", code):
+        raise Defect(f"CIF bond has invalid site symmetry {code}")
+    return tuple(int(digit) - 5 for digit in code[2:])
+
+
+def check_cif_bonds(framework, data, moves):
+    """Undo site wrapping and count each undirected bond, including repeats."""
+    expected = Counter(
+        (bond(i, j, shift), kind)
+        for (i, j), shift, kind in zip(
+            framework.bonds,
+            bond_images_of(framework),
+            framework.bond_types,
+            strict=True,
+        )
+    )
+    labels = data["_atom_site_label"]
+    index = {name: i for i, name in enumerate(labels)}
+    if len(index) != len(labels):
+        raise Defect("CIF bond labels are ambiguous")
+    found = Counter()
+    try:
+        rows = zip(
+            data["_geom_bond_atom_site_label_1"],
+            data["_geom_bond_atom_site_label_2"],
+            data["_geom_bond_site_symmetry_2"],
+            data["_ccdc_geom_bond_type"],
+            data["_geom_bond_distance"],
+            strict=True,
+        )
+        for first, second, code, kind, distance in rows:
+            i, j = index[first], index[second]
+            image = moves[j] - moves[i] + cif_image(code)
+            key = bond(i, j, image)
+            found[key, kind] += 1
+            # Distances are written to three decimal places before sites
+            # and the cell are rounded.
+            if (
+                not abs(float(distance) - length(framework.atoms, key))
+                <= 0.000500001
+            ):
+                raise Defect(f"CIF bond length changed for {first}, {second}")
+    except (KeyError, ValueError) as error:
+        raise Defect(
+            f"CIF bond table is incomplete or invalid: {error}"
+        ) from error
+    if expected != found:
+        raise Defect("CIF bonds differ in atoms, images, counts or types")
 
 
 def bond(i, j, image):
@@ -206,7 +269,52 @@ def bond(i, j, image):
     return min((i, j, *image), (j, i, *(-v for v in image)))
 
 
-def internal(block, placed, cell, start, periodic):
+def length(atoms, pair):
+    """Measure a bond to the specified image in angstroms."""
+    i, j, *image = pair
+    vector = atoms.positions[j] - atoms.positions[i] + image @ atoms.cell.array
+    return np.linalg.norm(vector)
+
+
+def check_rigidity(atoms, block, ids, images, real):
+    """Compare actual distances with the input block before placement."""
+    xyz = atoms.positions[ids[real]]
+    if cKDTree(xyz).query_pairs(1e-5):
+        raise Defect(f"coincident atoms in {block.name}")
+    i, j = block.bonds.T
+    keep = real[i] & real[j]
+    local = block.atoms.positions
+    source = block.bond_vectors if block.periodicity else local[j] - local[i]
+    actual = atoms.positions[ids[j[keep]]] - atoms.positions[ids[i[keep]]]
+    actual += images[keep] @ atoms.cell.array
+    errors = abs(
+        np.linalg.norm(actual, axis=1) - np.linalg.norm(source[keep], axis=1)
+    )
+    # 1e-6 Å covers rigid rotations. At a sheet boundary a rotation of a
+    # rounded hexagonal lattice changes the period slightly (0.000023 Å
+    # in S251). Allow 0.001 Å there, one unit of the CIF distance field.
+    crossing = (block.periodicity == 2) & images[keep].any(axis=1)
+    tolerances = np.where(crossing, 1e-3, 1e-6)
+    # Finite builds average the lengths of three terminal X-H bonds
+    # (including N-H in E139). The largest pilot change was 0.0172 Å.
+    numbers = block.atoms.numbers
+    if not block.periodicity:
+        degree = np.bincount(block.bonds.ravel(), minlength=len(numbers))
+        center = np.where(numbers[i] == 1, j, i)
+        other = np.where(numbers[i] == 1, i, j)
+        terminal = (numbers[other] == 1) & (degree[other] == 1)
+        counts = np.bincount(center[terminal], minlength=len(numbers))
+        groups = terminal & (degree[center] == 4) & (counts[center] == 3)
+        tolerances[groups[keep]] = 0.05
+    wrong = errors > tolerances
+    if wrong.any():
+        raise Defect(
+            f"internal bond changed in {block.name} "
+            f"by {errors[wrong].max():.5f} Å"
+        )
+
+
+def internal(block, placed, atoms, start, periodic):
     """Translate input atom indices and internal bond images into the cell."""
     real = block.atoms.numbers != 0
     indices = start + np.cumsum(real) - 1
@@ -217,9 +325,10 @@ def internal(block, placed, cell, start, periodic):
         steps = (block.bond_vectors + xyz[i] - xyz[j]) @ np.linalg.pinv(
             block.lattice
         )
-        images = np.rint(steps @ placed.lattice @ np.linalg.inv(cell)).astype(
-            int
-        )
+        images = np.rint(
+            steps @ placed.lattice @ np.linalg.inv(atoms.cell.array)
+        ).astype(int)
+    check_rigidity(atoms, block, indices, images, real)
     bonds = {}
     for (i, j), image, kind in zip(
         block.bonds, images, block.bond_types, strict=True
@@ -259,10 +368,9 @@ def pieces(net, nodes, linker, framework, periodic):
         raise Defect("wrong number of linkers per period")
 
 
-def contacts(framework, parts, axes, images):
+def contacts(framework, parts, axes, images, doubts):
     """Independently search periodic neighbors outside each rigid part."""
     atoms = framework.atoms
-    doubts = pm.find_doubts(framework)
     if not has_room(len(atoms), atoms.cell.array):
         if not any("too small" in note for note in doubts):
             raise Defect("crowded cell without warning")
@@ -297,6 +405,12 @@ def contacts(framework, parts, axes, images):
 
 def finite_joints(net, blocks, indices, permutations, actual):
     """Reconstruct bonds from the net and each chosen point permutation."""
+    for slot, block in blocks.items():
+        order = permutations[slot]
+        if order is None or sorted(order) != list(
+            range(block.n_connection_points)
+        ):
+            raise Defect(f"invalid connection point permutation in slot {slot}")
 
     def ends(slot, number):
         """Map one neighbor to the atoms behind its connection point."""
@@ -368,6 +482,34 @@ def periodic_joints(net, framework, owners, remaining, anchors, axes):
     return actual
 
 
+def relative_images(joints):
+    """Remove a common translation from the ends of each linker copy."""
+    origins = {}
+    for linker, _, shift in joints:
+        origins[linker] = min(origins.get(linker, shift), shift)
+    return Counter(
+        {
+            (linker, node, tuple(np.subtract(shift, origins[linker]))): count
+            for (linker, node, shift), count in joints.items()
+        }
+    )
+
+
+def check_lengths(atoms, joints, doubts):
+    """A warning about strain alone does not explain an impossible bond."""
+    notes = " ".join(doubts).lower()
+    for pair in joints:
+        distance = length(atoms, pair)
+        if MIN_JOINT <= distance <= MAX_JOINT:
+            continue
+        problem = "long" if distance > MAX_JOINT else "short"
+        if "unusual length" in notes or f"are {problem}er than" in notes:
+            continue
+        raise Defect(
+            f"unreported {problem} joint {pair[:2]} ({distance:.3f} Å)"
+        )
+
+
 def joint_bonds(remaining):
     """After subtracting each input bond only single joints may remain."""
     joints = Counter()
@@ -401,7 +543,7 @@ def check_bonds(net, nodes, linker, framework, periodic):
             atoms.numbers[start:end], block.atoms.numbers[real]
         ):
             raise Defect(f"wrong atoms in slot {slot}")
-        ids, inside = internal(block, placed, atoms.cell.array, start, periodic)
+        ids, inside = internal(block, placed, atoms, start, periodic)
         for key, types in inside.items():
             for kind in types:
                 remaining[key, kind] -= 1
@@ -421,11 +563,13 @@ def check_bonds(net, nodes, linker, framework, periodic):
                 expected[(slot, number), j, tuple(image)] += half
     if len(owners) != len(atoms):
         raise Defect("wrong atom count")
-    actual = joint_bonds(remaining)
+    joints = joint_bonds(remaining)
     axes = np.array(axes)
     if periodic:
-        actual = periodic_joints(net, framework, owners, actual, anchors, axes)
+        actual = periodic_joints(net, framework, owners, joints, anchors, axes)
+        actual, expected = relative_images(actual), relative_images(expected)
     else:
+        actual = joints
         expected.update(
             finite_joints(
                 net, blocks, indices, framework.info["permutations"], actual
@@ -437,7 +581,9 @@ def check_bonds(net, nodes, linker, framework, periodic):
             f"missing or unexpected bond with image {next(iter(diff))}"
         )
     _, groups = np.unique(parts, axis=0, return_inverse=True)
-    contacts(framework, groups, axes, images)
+    doubts = pm.find_doubts(framework)
+    check_lengths(atoms, joints, doubts)
+    contacts(framework, groups, axes, images, doubts)
 
 
 def check(net, nodes, linker, framework, path):
@@ -527,7 +673,11 @@ class Worker:
 
     def start(self, case):
         """Send one case to an idle worker or a fresh process."""
-        if self.process is None or not self.process.is_alive():
+        if (
+            self.process is None
+            or not self.process.is_alive()
+            or memory_of(self.process.pid) > IDLE_BYTES
+        ):
             self.close()
             ctx = multiprocessing.get_context("spawn")
             self.pipe, other = ctx.Pipe()
@@ -629,7 +779,11 @@ def plan(limit):
     names = sample(db.topology_list, limit)
     blocks = sample(db.bb_list, limit)
     index = {e.name: e for e in pm.find_periodic_blocks()}
-    entries = [index[n] for n in sample(index, limit)]
+    entries = [
+        index[n]
+        for kind in ("rod", "sheet")
+        for n in sample([n for n, e in index.items() if e.kind == kind], limit)
+    ]
     nets = [Case("nets", n) for n in sorted(names, key=size, reverse=True)]
     periodic = [
         case
@@ -781,7 +935,7 @@ def main(arguments: Sequence[str]) -> None:
     parser.add_argument(
         "--limit",
         type=int,
-        help="sample N nets, N blocks and N periodic blocks",
+        help="sample N nets, N blocks, N rods and N sheets",
     )
     args = parser.parse_args(arguments)
     if args.processes < 1 or (args.limit is not None and args.limit < 1):

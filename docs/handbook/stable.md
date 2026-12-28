@@ -61,8 +61,11 @@ changes that are in no commit.
   [their index](data-sources.md#what-can-be-built). A missing linker name is
   filled in with E14. Without a net name, sheets are stacked and rods get
   `hcb` for three connection points, `hxl` for six and `sql` otherwise.
-  The bonds are compared with the blocks and the edges of the net, and the
-  CIF file is read again.
+  Each connection point must be used once. The checks compare bonds and
+  their lengths with the original blocks, and the bonds between blocks with
+  the edges of the net. An exceptionally short or long bond between blocks
+  needs a warning. The CIF file is read back to check the cell, atoms,
+  bond types and which periodic images are joined.
 - **Errors on purpose (6).** One operator, constant or condition is changed at a random place of
   `src/pormake`, chosen with a fixed seed. One that changes no result does not count; somebody
   who did not write the program confirms this for each.

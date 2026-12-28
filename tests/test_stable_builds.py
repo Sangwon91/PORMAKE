@@ -81,9 +81,16 @@ def test_fault_counts_as_a_failed_build(
         bad.atoms.cell[0, 0] = np.inf
     elif fault == "overlap":
         images = bad.bond_images
-        bad.atoms.positions[-1] = bad.atoms.positions[0]
+        xyz = bad.atoms.positions
+        xyz[bad.atom_slots == bad.atom_slots[-1]] += xyz[0] - xyz[-1]
         bad.bond_images = images
-        monkeypatch.setattr(pm, "find_doubts", lambda _: [])
+        monkeypatch.setattr(
+            pm,
+            "find_doubts",
+            lambda _: [
+                "2 bonds between building blocks are longer than 3.5 angstrom."
+            ],
+        )
     elif fault == "cif":
 
         def wrong_cell(path):
@@ -237,6 +244,13 @@ def test_every_name_gets_a_case(gate, database):
         )
 
 
+def test_trial_samples_each_kind_separately(gate):
+    """A trial of three samples three distinct rods and three sheets."""
+    first, blocks = gate.plan(3)
+    for kind in ("nets", "building blocks", "rods", "sheets"):
+        assert len({c.name for c in first + blocks if c.kind == kind}) == 3
+
+
 def test_caps_and_missing_coordination(gate, database, tmp_path):
     """Water closes two ends and unrepresented directions get a new block."""
     case = gate.Case("building blocks", "C_water")
@@ -261,3 +275,162 @@ def test_one_good_pair_does_not_hide_another_failure(gate):
     assert values["rods"] == values["serious defects"] == 1
     assert any("1 of 1 rods" in line for line in notes)
     assert "E71" in notes[0]
+
+
+@pytest.mark.parametrize("fault", ["loop", "image", "type", "distance"])
+def test_cif_bonds(gate, example, tmp_path, fault):
+    """Losing the bond table, a cell translation or a bond type matters."""
+    given, original = example
+    bad = copy.deepcopy(original)
+
+    def damage(path):
+        """Change only the CIF bond table after writing a sound structure."""
+        original.write_cif(path)
+        text = path.read_text()
+        if fault == "loop":
+            text = text.rsplit("loop_", 1)[0]
+        elif fault == "image":
+            text = text.replace(" 1_655 ", " . ", 1)
+        elif fault == "distance":
+            header, bonds = text.split("_ccdc_geom_bond_type\n")
+            fields = bonds.splitlines()[0].split()
+            text = (
+                header
+                + "_ccdc_geom_bond_type\n"
+                + bonds.replace(fields[2], "99.000", 1)
+            )
+        else:
+            text = text.replace(" A\n", " T\n", 1)
+        assert text != path.read_text()
+        path.write_text(text)
+
+    bad.write_cif = damage
+    with pytest.raises(gate.Defect, match="CIF bond"):
+        gate.check(*given, bad, tmp_path / "bad.cif")
+
+
+def test_point_used_six_times(gate, example, tmp_path):
+    """A valid permutation is required even if all the bonds agree with it."""
+    given, original = example
+    bad = copy.deepcopy(original)
+    block = given[1][0]
+    size = np.count_nonzero(block.atoms.numbers)
+    images = bad.bond_images
+    ends = bad.bonds < size
+    joint = np.count_nonzero(ends, axis=1) == 1
+    assert joint.sum() == 6
+    bad.bonds[ends & joint[:, None]] = block.anchors[0]
+    bad.bond_images = images
+    bad.info["permutations"][0] = [0] * 6
+    with pytest.raises(gate.Defect, match="permutation"):
+        gate.check(*given, bad, tmp_path / "bad.cif")
+
+
+@pytest.mark.parametrize("fault", ["coincident", "scale", "one bond"])
+def test_rigid_node(gate, example, tmp_path, fault):
+    """A rigid node keeps separate sites and its own bond lengths."""
+    given, original = example
+    bad = copy.deepcopy(original)
+    images = bad.bond_images
+    if fault == "scale":
+        bad.atoms.set_cell(10 * bad.atoms.cell.array, scale_atoms=True)
+    elif fault == "coincident":
+        size = np.count_nonzero(given[1][0].atoms.numbers)
+        bad.atoms.positions[:size] = bad.atoms.positions[0]
+    else:
+        bad.atoms.positions[0, 0] += 0.1
+    bad.bond_images = images
+    assert not pm.find_doubts(bad)
+    with pytest.raises(
+        gate.Defect,
+        match="coincident" if fault == "coincident" else "internal bond",
+    ):
+        gate.check(*given, bad, tmp_path / "bad.cif")
+
+
+@pytest.fixture
+def sheets(gate):
+    """Return a sheet on a chain with one dabco per edge."""
+    net, nodes, linker = gate.inputs(
+        gate.Case("sheets", "Zn2-bdc2", "stack", "dabco")
+    )
+    fw = pm.PeriodicBuilder().build_by_type(
+        net, nodes, {(0, 0): linker}, wrap=False
+    )
+    return (net, nodes, linker), fw
+
+
+def test_long_joints_need_a_warning(gate, sheets, tmp_path, monkeypatch):
+    """A long joint without a matching warning is a defect."""
+    given, fw = sheets
+    fw.atoms.positions[fw.atom_slots == 1, 2] += 15
+    fw.atoms.cell[2, 2] += 30
+    assert not pm.find_doubts(fw)
+    with pytest.raises(gate.Defect, match="long"):
+        gate.check(*given, fw, tmp_path / "bad.cif")
+    monkeypatch.setattr(
+        pm,
+        "find_doubts",
+        lambda _: ["Bonds between blocks have an unusual length: 17 angstrom."],
+    )
+    gate.check(*given, fw, tmp_path / "warned.cif")
+
+
+def test_short_joint(gate, sheets, tmp_path):
+    """The sheet and linker cannot share the same atom."""
+    given, fw = sheets
+    slots = fw.atom_slots
+    a, b = next((i, j) for i, j in fw.bonds if slots[i] != slots[j])
+    xyz = fw.atoms.positions
+    xyz[slots == slots[b]] += xyz[a] - xyz[b]
+    with pytest.raises(gate.Defect, match="short"):
+        gate.check(*given, fw, tmp_path / "short.cif")
+
+
+def test_translated_linker(gate, sheets, tmp_path):
+    """The two ends describe the same edge after a whole-cell shift."""
+    given, fw = sheets
+    fw.atoms.positions[fw.atom_slots == 1] -= fw.atoms.cell[2]
+    gate.check(*given, fw, tmp_path / "shift.cif")
+
+
+def test_only_one_end_translated(gate, sheets, tmp_path):
+    """Changing just one image must still break the edge."""
+    given, fw = sheets
+    slots = fw.atom_slots
+    images = gate.bond_images_of(fw)
+    i, j = fw.bonds.T
+    joint = np.flatnonzero(slots[i] != slots[j])[0]
+    images[joint, 2] += 3
+    fw.bond_images = images
+    with pytest.raises(gate.Defect, match="image"):
+        gate.check(*given, fw, tmp_path / "one-end.cif")
+
+
+def test_retire_large_worker(gate, tmp_path, monkeypatch):
+    """A process that holds on to memory must not serve the next case."""
+    worker = gate.Worker(tmp_path / "one.cif", gate.attempt)
+    try:
+        case = gate.Case("nets", "pcu")
+        worker.start(case)
+        original = worker.process
+        monkeypatch.setattr(gate, "memory_of", lambda pid: 2**31)
+        while worker.poll(20, gate.GB) is None:
+            time.sleep(0.01)
+        worker.start(case)
+        assert not original.is_alive()
+        assert worker.process is not original
+    finally:
+        worker.close()
+
+
+@pytest.mark.parametrize("name", ["wku", "S123"])
+def test_rigid_bonds_after_averaging_and_rounding(gate, name, tmp_path):
+    """Allow averaged N-H lengths and rounded hexagonal lattice vectors."""
+    case = (
+        gate.Case("nets", name)
+        if name == "wku"
+        else gate.Case("sheets", name, "stack", "E14")
+    )
+    result = gate.attempt(case, tmp_path / "rounded.cif")
+    assert result.state == "built", result
