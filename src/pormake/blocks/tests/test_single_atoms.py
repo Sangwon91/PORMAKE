@@ -139,6 +139,7 @@ def test_arm_without_a_measured_bond():
         (("Og", "cubic"), "radius"),
         (("Zn", "cubic", 0), "positive"),
         (("Zn", "cubic", float("nan")), "positive"),
+        (("Zn", "cubic", float("inf")), "positive"),
     ],
 )
 def test_what_cannot_be_made_is_refused(arguments, message):

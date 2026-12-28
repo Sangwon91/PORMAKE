@@ -38,8 +38,8 @@ look at the distances between atoms. A structure that was built is not yet a rig
 Write each task as a script `tasks/01.py` to `tasks/36.py` that
 
 - runs by itself in this folder, `env/bin/python tasks/01.py`, in less than 10 minutes,
-- needs no file but those that you were given and those that it makes itself, since it will run again
-  in a fresh copy of this folder,
+- needs no file but those that you were given and those that it makes itself, and names no path outside
+  this folder, since it will run again in a fresh copy of it,
 - has an `assert` for everything that you checked, and ends without an error if all is as it should be.
   Printing an answer is no check.
 

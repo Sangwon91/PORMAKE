@@ -18,6 +18,7 @@ References
 .. [1] B. Cordero et al., Covalent radii revisited, Dalton Trans. 2832 (2008).
 """
 
+import math
 import re
 from collections.abc import Sequence
 
@@ -115,7 +116,7 @@ def single_atom(
     ValueError
         If the geometry or the element is not known, if the element has no
         tabulated radius and ``arm`` is not given, or if ``arm`` is not
-        positive.
+        positive and finite.
     """
     if geometry not in GEOMETRIES:
         raise ValueError(
@@ -128,8 +129,8 @@ def single_atom(
         if symbol not in ELEMENTS:
             raise ValueError(f"the radius of {symbol} is not known; pass arm")
         arm = usual_arm(symbol, geometry)
-    if not arm > 0:
-        raise ValueError(f"arm must be positive: {arm}")
+    if not 0 < arm < math.inf:
+        raise ValueError(f"arm must be a positive length: {arm}")
 
     points = np.array(GEOMETRIES[geometry], dtype=float)
     points *= arm / np.linalg.norm(points, axis=1, keepdims=True)

@@ -94,3 +94,14 @@ def split_pairs[Type](
             raise SelectionError(f"type {key} is given more than once")
         pairs[node_or_edge_type] = block
     return pairs
+
+
+def add_copies(command: argparse.ArgumentParser) -> None:
+    """Add the option for nets of which RCSR does not say how many are meant."""
+    command.add_argument(
+        "--copies",
+        metavar="N",
+        type=position,
+        help="how many interpenetrating nets NET stands for; a few woven "
+        "layers and rods of RCSR need this, and the error names the choices",
+    )

@@ -15,8 +15,9 @@ import numpy as np
 from numpy.typing import NDArray
 
 from ..blocks.building_block import BuildingBlock
+from ..blocks.periodic_block import Block, check_block
 from ..nets.neighbor_list import Neighbor
-from ..nets.topology import Topology
+from ..nets.topology import Topology, check_topology
 
 #: Building blocks by slot, ``None`` for an edge without a linker.
 type Blocks = Sequence[BuildingBlock | None]
@@ -89,6 +90,31 @@ class JointEnds(NamedTuple):
     other: int
     other_point: int
     image: Image
+
+
+def check_slots(topology: Topology, bbs: Sequence[Block | None]) -> None:
+    """Refuse a net that is none, and lists that hold no block for every slot.
+
+    Raises
+    ------
+    TypeError
+        If ``topology`` is no net, or a list holds something else than building
+        blocks and ``None``, such as their names.
+    ValueError
+        If the list is not as long as the net has slots, or a node has no block.
+    """
+    check_topology(topology)
+    if len(bbs) != topology.n_slots:
+        raise ValueError(
+            f"{len(bbs)} building blocks were given for the "
+            f"{topology.n_slots} slots of {topology.name}"
+        )
+    for bb in bbs:
+        if bb is not None:
+            check_block(bb)
+    for i in topology.node_indices.tolist():
+        if bbs[i] is None:
+            raise ValueError(f"No building block for node slot {i}")
 
 
 def read_slots(given: object) -> list[int]:

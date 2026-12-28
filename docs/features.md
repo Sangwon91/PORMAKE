@@ -58,7 +58,7 @@ same description hold for other materials.
 
 | What it does | Since | Python | Command | Web page | More |
 | --- | --- | --- | --- | --- | --- |
-| Loads nearly every net of RCSR by name | 1.0 | `Database.get_topo`, `Database(download=)`, `Database(rcsr_files=)`, `Database.update_topologies`, `Database.get_topo(copies=)` | the same names | Net | [Any net of RCSR](examples.md#7-any-net-of-rcsr-by-name) |
+| Loads nearly every net of RCSR by name | 1.0 | `Database.get_topo`, `Database(download=)`, `Database(rcsr_files=)`, `Database.update_topologies`, `Database.get_topo(copies=)` | the same names, `--copies` | Net | [Any net of RCSR](examples.md#7-any-net-of-rcsr-by-name) |
 | Lists nets for blocks with, say, three and four connection points | 1.0 | `Database.find_topologies` | `pormake nets 3 4`, `--periodicity`, `--show` | Find nets for your blocks | [Command](examples.md#command-line-and-web-page) |
 | Ranks nets by how well they suit your blocks | 1.0 | `rank_nets` | `pormake nets N10 N409`, `--linker` | Find nets for your blocks | [Command](examples.md#command-line-and-web-page), [rods](examples.md#11-rods-and-sheets) |
 | Ranks blocks by how well they suit a net | 1.0 | `Locator.calculate_rmsds`, `Locator.calculate_rmsd` | `pormake topology`, `--fits` | beside each type of node | [RMSD](examples.md#4-calculation-of-rmsd-between-node-and-building-block) |

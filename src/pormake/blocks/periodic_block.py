@@ -41,6 +41,13 @@ from numpy.typing import ArrayLike, NDArray
 
 from ..platform.ase_values import cell_of
 from ..platform.cif import Bond
+from ..platform.input_checks import (
+    check_atoms,
+    check_positions,
+    check_type,
+    read_bonds,
+    read_turn,
+)
 from .block_file import read_building_block_xyz, write_building_block_xyz
 from .building_block import BuildingBlock, Caps, number_caps
 from .metals import METAL_LIKE
@@ -173,6 +180,7 @@ class PeriodicBlock:
         PeriodicBlock
             The block.
         """
+        check_atoms(atoms)
         block = cls.__new__(cls)
         block._set(
             name, atoms.copy(), bonds, bond_types, may_be_open, as_it_lies
@@ -195,6 +203,7 @@ class PeriodicBlock:
                 f"{name}: pbc must be 'F F T' for a rod or 'T T F' for a "
                 f"sheet, not {atoms.pbc.tolist()}"
             )
+        check_positions(atoms.positions, name)
         lattice = atoms.cell.array[atoms.pbc]
         if np.linalg.matrix_rank(lattice, tol=1e-3) < len(lattice):
             raise ValueError(f"{name}: the lattice vectors vanish or coincide")
@@ -215,7 +224,7 @@ class PeriodicBlock:
         self.connection_point_indices = np.flatnonzero(atoms.symbols == "X")
         if bonds is None:
             bonds = _find_bonds(atoms)
-        self.bonds = np.asarray(bonds, dtype=int).reshape(-1, 2)
+        self.bonds = read_bonds(bonds, len(atoms), name)
         self.bond_types = list(bond_types or ["S"] * len(self.bonds))
         self.bond_vectors = _nearest_images(atoms, self.bonds)
         for point in self.connection_point_indices:
@@ -373,6 +382,9 @@ class PeriodicBlock:
 
     def coincides_with(self, other: "PeriodicBlock") -> bool:
         """Return whether a block with the same lattice differs only by a shift."""
+        check_type(other, PeriodicBlock, "a rod or a sheet")
+        if self.atoms.numbers.tolist() != other.atoms.numbers.tolist():
+            return False
         numbers = self.atoms.numbers
         kinds, counts = np.unique(numbers, return_counts=True)
         rare = np.flatnonzero(numbers == kinds[np.argmin(counts)])
@@ -429,7 +441,13 @@ class PeriodicBlock:
         PeriodicBlock
             The transformed block, with its lattice vectors transformed
             accordingly.
+
+        Raises
+        ------
+        ValueError
+            If the matrix would stretch the block.
         """
+        matrix = read_turn(matrix)
         block = self.copy()
         block.atoms.set_positions(
             self.atoms.positions @ matrix + np.asarray(shift)
@@ -550,6 +568,21 @@ class PeriodicBlock:
             f"PeriodicBlock: {self.name} ({kind}), "
             f"# of connection points: {self.n_connection_points}"
         )
+
+
+def check_block(given: object) -> None:
+    """Refuse what is no building block, such as the name of one.
+
+    Raises
+    ------
+    TypeError
+        If it is something else than a building block, a rod or a sheet.
+    """
+    check_type(
+        given,
+        (BuildingBlock, PeriodicBlock),
+        'a building block, such as Database().get_bb("N16")',
+    )
 
 
 def nearest(numbers: ArrayLike) -> NDArray[np.int64]:
@@ -748,7 +781,8 @@ def cut_blocks(
     Raises
     ------
     ValueError
-        If a cut is not a bond, or a unit repeats in all three directions.
+        If a cut is not a bond, a unit repeats in all three directions, or
+        ``names`` are not as many as the units.
 
     Examples
     --------
@@ -772,8 +806,10 @@ def cut_blocks(
     >>> linker
     BuildingBlock: block5, # of connection points: 2
     """
+    check_atoms(crystal)
     neighbors = list(_neighbors(crystal))
-    separated = {frozenset((int(i), int(j))) for i, j in cuts}
+    pairs = read_bonds([tuple(cut) for cut in cuts], len(crystal), "cuts")
+    separated = {frozenset(pair) for pair in pairs.tolist()}
     bonded = {frozenset((i, j)) for i, j, _, _ in neighbors}
     if separated - bonded:
         raise ValueError(
@@ -797,14 +833,21 @@ def cut_blocks(
         surroundings(s, (symbols[j] for j, _ in kept[i]))
         for i, s in enumerate(symbols)
     ]
-    units: list[PeriodicBlock | BuildingBlock] = []
+    unfolded: list[tuple[dict[int, NDArray[np.int64]], NDArray[np.int64]]] = []
     seen: set[int] = set()
     for start in range(len(crystal)):
-        if start in seen:
-            continue
-        cells, periods = _unfold(start, kept)
-        seen |= set(cells)
-        name = names[len(units)] if names else f"block{len(units)}"
+        if start not in seen:
+            unfolded.append(_unfold(start, kept))
+            seen |= set(unfolded[-1][0])
+    if names is None:
+        names = [f"block{k}" for k in range(len(unfolded))]
+    if isinstance(names, str) or len(names) != len(unfolded):
+        raise ValueError(
+            f"names must be a list of {len(unfolded)} names, one for each "
+            f"unit, not {names!r}"
+        )
+    units: list[PeriodicBlock | BuildingBlock] = []
+    for name, (cells, periods) in zip(names, unfolded, strict=True):
         block = _unit(name, crystal, cells, periods, kept, ends)
         pairs = (
             (kinds[i], kinds[j]) for i in sorted(cells) for j in partners[i]

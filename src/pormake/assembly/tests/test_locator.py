@@ -182,6 +182,15 @@ def test_blocks_of_another_size_have_no_rmsd(database, locator):
     assert locator.calculate_rmsds([pcu, acs], []).shape == (2, 0)
 
 
+@pytest.mark.filterwarnings("error::RuntimeWarning")
+def test_a_cap_among_all_blocks_has_no_rmsd(database, locator):
+    """Its only connection point has no direction, and nobody has to hear of it."""
+    pcu = make_topology(database, "pcu").unique_local_structures[0]
+    blocks = [database.get_bb(name) for name in ("C_water", "N16")]
+    rmsds = locator.calculate_rmsds(pcu, blocks)
+    assert np.isnan(rmsds).tolist() == [True, False]
+
+
 def test_a_locator_with_ideas_of_its_own_is_asked(database):
     """Programs may replace the search for the best orientation."""
 

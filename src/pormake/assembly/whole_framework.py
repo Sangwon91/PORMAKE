@@ -10,7 +10,7 @@ from scipy.optimize import linear_sum_assignment
 from ..blocks.building_block import BuildingBlock
 from ..blocks.periodic_block import Block, PeriodicBlock
 from ..nets.topology import Topology
-from .framework import Framework, bond_images_of
+from .framework import Framework, bond_images_of, check_framework
 from .owners import blocks_of, find_owners, placed_blocks
 
 
@@ -50,6 +50,7 @@ class Whole:
 
     def __init__(self, framework: Framework) -> None:
         """Find out to which block every atom belongs."""
+        check_framework(framework)
         # This says what is wrong if nobody knows.
         _ = framework.atom_slots
         owners = find_owners(framework)

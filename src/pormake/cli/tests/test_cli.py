@@ -14,6 +14,7 @@ from net_tools import DATA
 
 import pormake
 from pormake import cli
+from pormake.nets.net import AmbiguousNetError
 from pormake.packing.packing import STACKINGS
 from pormake.platform import log
 from pormake.web.selection import MIRRORS
@@ -285,6 +286,27 @@ def test_topology_can_skip_the_comparison(capsys):
     """``--fits 0`` prints only what ``describe()`` prints."""
     assert cli.main(["topology", "tbo", "--fits", "0"]) == 0
     assert "Best fitting" not in capsys.readouterr().out
+
+
+def test_the_number_of_interpenetrating_nets_can_be_chosen(
+    capsys, monkeypatch, tmp_path
+):
+    """RCSR leaves it open for a few nets, and the message says how to choose."""
+    load = pormake.Database.get_topology
+
+    def load_or_ask(database, name, *, copies=None):
+        if name == "sql-ww" and copies is None:
+            raise AmbiguousNetError("choose with copies=2", (2, 4))
+        assert (name, copies) == ("sql-ww", 4)
+        return load(database, "pcu")
+
+    monkeypatch.setattr(pormake.Database, "get_topology", load_or_ask)
+    build = ["build", "sql-ww", "-n", "0=N16", "-o", str(tmp_path / "x.cif")]
+    for command in (["topology", "sql-ww", "--fits", "0"], build):
+        said = fail(capsys, *command)
+        assert "2 or 4 interpenetrating nets" in said
+        assert "--copies" in said
+        assert cli.main([*command, "--copies", "4"]) == 0
 
 
 def test_topology_explains_an_unknown_net(capsys):

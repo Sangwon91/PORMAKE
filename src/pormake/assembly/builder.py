@@ -34,13 +34,15 @@ nothing settles.
 
 import math
 from collections.abc import Sequence
+from types import NoneType
 from typing import TypedDict, Unpack
 
 import numpy as np
 
 from ..blocks.periodic_block import Block
 from ..nets.repeats import repeat
-from ..nets.topology import Topology
+from ..nets.topology import Topology, check_topology
+from ..platform.input_checks import check_type
 
 # Scripts for version 0.2 find it here, too.
 from ..platform.local_structure import LocalStructure as LocalStructure
@@ -359,7 +361,10 @@ class Builder:
             at a similar fit. Log messages report when a block is mirrored and
             when stereocenters prevent mirroring. ``True`` allows the mirror
             image wherever it fits equally well, ``False`` forbids it. Linkers
-            are never mirrored.
+            are never mirrored. A block counts as achiral if its atoms are
+            within 1 angstrom of those of its mirror image, and with ``False``
+            only if :meth:`BuildingBlock.find_symmetry` finds an operation that
+            turns it into its mirror image.
         settle : bool, optional
             Whether to move and turn all blocks at the end, and to deform the
             cell with them, until the bonds between blocks are as good as
@@ -401,7 +406,8 @@ class Builder:
                 Placed building block and connection-point permutation of
                 every slot, ``None`` for empty edges.
             ``mirrored``
-                The node slots with the mirror image of a chiral block.
+                The node slots with the mirror image of a chiral block. Those of
+                blocks that count as achiral are not listed, see ``mirror``.
             ``relax_obj``
                 Remaining misfit after scaling the net, before the blocks
                 settle.
@@ -497,8 +503,12 @@ class Builder:
             0.5, if no block has an atom, or if a permutation only fits the mirror image
             of a block and ``mirror`` is ``False``.
         """
-        if not gap > 0:
-            raise ValueError(f"gap must be positive: {gap}")
+        check_topology(topology)
+        if not 0 < gap < math.inf:
+            raise ValueError(f"gap must be a positive length: {gap}")
+        check_type(
+            mirror, (bool, np.bool_, NoneType), "mirror=True or mirror=False"
+        )
         given = permutations_by_slot(topology, permutations)
         finite = check_input(topology, bbs, given)
         n_atoms = sum(

@@ -27,6 +27,8 @@ import scipy
 from numpy.typing import ArrayLike, NDArray
 
 from ..blocks.building_block import BuildingBlock
+from ..blocks.periodic_block import check_block
+from ..platform.input_checks import check_type
 from ..platform.local_structure import LocalStructure
 from ..platform.log import logger
 from .fits import superimpose
@@ -222,6 +224,22 @@ def _best_rmsds(
     return best
 
 
+def _directions_of(bb: BuildingBlock) -> NDArray[np.float64]:
+    """Return the directions of the connection points of a building block."""
+    check_block(bb)
+    return bb.local_structure().positions
+
+
+def _positions_of(target: LocalStructure) -> NDArray[np.float64]:
+    """Return the directions to the neighbors of a slot."""
+    check_type(
+        target,
+        LocalStructure,
+        "a local structure, such as topology.local_structure(0)",
+    )
+    return target.positions
+
+
 def _check_size(directions: NDArray[np.float64], bb: BuildingBlock) -> None:
     """Raise an error if a block has too few or too many connection points."""
     if bb.n_connection_points != len(directions):
@@ -293,8 +311,8 @@ class Locator:
             Per-point RMSD of the returned orientation.
         """
         # p: target points, q: to be rotated points.
-        p_coord = target.positions
-        q_coord = bb.local_structure().positions
+        p_coord = _positions_of(target)
+        q_coord = _directions_of(bb)
         _check_size(p_coord, bb)
 
         n_slices = _n_slices(len(p_coord), max_n_slices)
@@ -341,9 +359,18 @@ class Locator:
         rmsd_val : float
             Per-point RMSD of the returned orientation.
         """
-        _check_size(target.positions, bb)
-        q_coord = bb.local_structure().positions[np.asarray(permutation)]
-        U, rmsd_val = find_best_orientation(target.positions, q_coord)
+        p_coord, q_coord = _positions_of(target), _directions_of(bb)
+        _check_size(p_coord, bb)
+        permutation = np.asarray(permutation)
+        if not np.array_equal(
+            np.sort(permutation, axis=None), np.arange(len(q_coord))
+        ):
+            raise ValueError(
+                f"permutation must have each of the numbers 0 to "
+                f"{len(q_coord) - 1} once, not {permutation.tolist()}"
+            )
+        q_coord = q_coord[permutation]
+        U, rmsd_val = find_best_orientation(p_coord, q_coord)
         return _rotate(bb, U), rmsd_val
 
     def calculate_rmsd(
@@ -426,8 +453,8 @@ class Locator:
             case Sequence():
                 pass
         targets, bbs = list(targets), list(bbs)
-        slots = [target.positions for target in targets]
-        blocks = [bb.local_structure().positions for bb in bbs]
+        slots = [_positions_of(target) for target in targets]
+        blocks = [_directions_of(bb) for bb in bbs]
         rmsds = np.full((len(slots), len(blocks)), np.nan)
         # A subclass may orient blocks in another way.
         is_changed = any(

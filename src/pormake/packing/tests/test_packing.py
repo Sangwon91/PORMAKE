@@ -568,6 +568,11 @@ def test_the_room_is_right_for_any_positions(pcu, inverted):
         (0, None, "positive integer"),
         (2.5, None, "positive integer"),
         (True, None, "positive integer"),
+        ("2", None, "positive integer"),
+        (np.inf, None, "positive integer"),
+        (np.nan, None, "positive integer"),
+        # As many positions would fill the memory of any computer.
+        (10**9, None, "no room for 1000000000 copies"),
         (2, (1, 2), "one vector of three numbers"),
         (3, [(1, 2, 3)], "a list of 2 such vectors"),
         (2, (np.nan, 0, 0), "finite"),

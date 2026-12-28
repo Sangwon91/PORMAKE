@@ -8,6 +8,7 @@ types from it, and the :class:`~pormake.assembly.scaler.Scaler` rewrites it with
 rescaled edge geometry after cell optimization.
 """
 
+import operator
 from collections.abc import Iterable, Iterator, Sequence
 from typing import SupportsIndex, override
 
@@ -90,6 +91,9 @@ class NeighborList:
         list of Neighbor
             Connectivity records of slot ``i``.
         """
+        n_slots = len(self._neighbor_list)
+        if not -n_slots <= operator.index(i) < n_slots:
+            raise IndexError(f"there is no slot {i}, only 0 to {n_slots - 1}")
         return self._neighbor_list[i]
 
     def __iter__(self) -> Iterator[list[Neighbor]]:

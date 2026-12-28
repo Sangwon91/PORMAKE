@@ -1,6 +1,7 @@
 """Leaving blocks out of frameworks that are finished."""
 
 import functools
+import itertools
 import logging
 import re
 from collections import Counter
@@ -463,5 +464,8 @@ def test_a_framework_that_nobody_knows_is_refused(crystal):
     whole = crystal("ZIF-8")
     edited = pm.make_supercell(whole, 1)
     del edited.atoms[0]
+    kept = (edited.bonds > 0).all(axis=1)
+    edited.bonds = edited.bonds[kept] - 1
+    edited.bond_types = [*itertools.compress(edited.bond_types, kept)]
     with pytest.raises(ValueError, match="slot"):
         pm.remove_blocks(edited, 0)

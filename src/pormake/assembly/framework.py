@@ -20,10 +20,17 @@ from typing import Any
 
 import ase.visualize
 import numpy as np
+from ase.geometry import find_mic
 from numpy.typing import ArrayLike, NDArray
 
 from ..platform import cif
 from ..platform.ase_values import cell_of
+from ..platform.input_checks import (
+    check_atoms,
+    check_positions,
+    check_type,
+    read_bonds,
+)
 from .owners import find_owners
 
 # Above this length (angstrom) a second image of a pair is no bond of its own.
@@ -112,6 +119,57 @@ def _guess_images(
     return np.array([bond.image for bond in found], dtype=int).reshape(-1, 3)
 
 
+def _shortest_images(
+    changes: NDArray[np.float64], cell: NDArray[np.float64]
+) -> NDArray[np.float64]:
+    """Return the lattice translations that leave the least of some vectors.
+
+    Rounding does this for all vectors that end up short. In a slanted cell, a longer
+    one can be nearer to a translation than to the one that rounding leads to.
+
+    Parameters
+    ----------
+    changes : numpy.ndarray of shape (n, 3)
+        Vectors in fractional coordinates.
+    cell : numpy.ndarray of shape (3, 3)
+        Cell vectors.
+
+    Returns
+    -------
+    numpy.ndarray of shape (n, 3)
+        Whole numbers.
+    """
+    images = np.rint(changes)
+    left = (changes - images) @ cell
+    # No translation is shorter than the least distance between lattice planes.
+    between_planes = 1 / np.linalg.norm(np.linalg.inv(cell), axis=0)
+    long = np.linalg.norm(left, axis=1) > between_planes.min() / 2
+    if long.any():
+        shortest, _ = find_mic(left[long], cell)
+        images[long] += np.rint((left[long] - shortest) @ np.linalg.inv(cell))
+    return images
+
+
+def _checked_bonds(
+    atoms: ase.Atoms, bonds: NDArray[np.int64]
+) -> NDArray[np.int64]:
+    """Return the bonds of a framework, and raise an error if it cannot have them."""
+    owner = "this framework"
+    check_positions(atoms.positions, owner)
+    cell = cell_of(atoms)
+    if np.linalg.matrix_rank(cell) < 3:
+        raise ValueError(
+            f"{owner}: the cell has no volume, its vectors are {cell.tolist()}"
+        )
+    return read_bonds(
+        bonds,
+        len(atoms),
+        owner,
+        "After removing atoms, remove their entries of bonds and "
+        "bond_types too, and number the atoms of the others anew.",
+    )
+
+
 class Framework:
     """Hold a fully assembled periodic framework and write it to CIF.
 
@@ -198,9 +256,10 @@ class Framework:
         bond_images: ArrayLike | None = None,
     ) -> None:
         """Store copies of the geometry, bonds, and metadata."""
+        check_atoms(atoms)
         # Save data to attributes.
         self.atoms = atoms.copy()
-        self.bonds = bonds.copy()
+        self.bonds = np.array(bonds)
         self.bond_types = [*bond_types]
         self.info = copy.deepcopy(info)
         self._keep_images(bond_images)
@@ -218,6 +277,13 @@ class Framework:
         added after the images were set connects to the nearest periodic image,
         as do all bonds after atoms are added or removed. Assign an array if
         that is wrong. ``None`` means that no images were given.
+
+        Raises
+        ------
+        ValueError
+            If ``bonds`` names an atom that does not exist, or an atom has no
+            position. After removing atoms, remove their bonds as well and
+            number the others anew.
         """
         if self._bond_vectors is None:
             return None
@@ -232,29 +298,50 @@ class Framework:
         if images is None:
             self._imaged_bonds = self._bond_vectors = None
             return
-        images = np.array(images, dtype=int).reshape(-1, 3)
+        images = np.array(images)
+        if not images.size:
+            images = np.zeros((0, 3), dtype=int)
+        if images.shape[1:] != (3,) or not np.issubdtype(
+            images.dtype, np.integer
+        ):
+            raise ValueError(
+                "bond images must be three whole numbers for each bond, not "
+                f"an array of shape {images.shape} and type {images.dtype}"
+            )
         if len(images) != len(self.bonds):
             raise ValueError(
                 f"{len(images)} bond images were given for "
                 f"{len(self.bonds)} bonds"
             )
+        bonds = _checked_bonds(self.atoms, self.bonds)
+        i, j = bonds.T
+        if (to_itself := np.flatnonzero((i == j) & ~images.any(axis=1))).size:
+            n = to_itself[0]
+            raise ValueError(
+                f"bond {n} joins atom {i[n]} to itself. An atom can be bonded "
+                "to its copy in another cell only, so the image of this bond "
+                "cannot be (0, 0, 0)"
+            )
         fractional = self.atoms.get_scaled_positions(wrap=False)
-        i, j = np.reshape(self.bonds, (-1, 2)).T
-        self._imaged_bonds = np.reshape(self.bonds, (-1, 2)).copy()
+        self._imaged_bonds = bonds
         self._bond_vectors = fractional[j] - fractional[i] + images
         self._n_imaged_atoms = len(self.atoms)
 
     def _images(self, fractional: NDArray[np.float64]) -> NDArray[np.int64]:
         """Return the images of all bonds for given fractional coordinates."""
-        bonds = np.reshape(self.bonds, (-1, 2))
+        cell = cell_of(self.atoms)
+        bonds = _checked_bonds(self.atoms, self.bonds)
         wanted = self._wanted_vectors(bonds)
         i, j = bonds.T
-        images = np.rint(wanted - (fractional[j] - fractional[i]))
-        if len(unknown := np.flatnonzero(np.isnan(wanted[:, 0]))):
-            images[unknown] = _guess_images(
-                cell_of(self.atoms), fractional, bonds[unknown]
+        images = np.zeros((len(bonds), 3), dtype=int)
+        is_known = np.isfinite(wanted[:, 0])
+        changes = wanted - (fractional[j] - fractional[i])
+        images[is_known] = _shortest_images(changes[is_known], cell)
+        if not is_known.all():
+            images[~is_known] = _guess_images(
+                cell, fractional, bonds[~is_known]
             )
-        return images.astype(int)
+        return images
 
     def _wanted_vectors(self, bonds: NDArray[np.int64]) -> NDArray[np.float64]:
         """Return the known vector of each bond, NaN for those without one.
@@ -342,12 +429,11 @@ class Framework:
                 f"{len(self.bonds)} bonds"
             )
         cell = self.atoms.cell.array
+        bonds = _checked_bonds(self.atoms, self.bonds)
         if self._bond_vectors is None:
-            return _periodic_bonds(
-                cell, fractional, self.bonds, self.bond_types
-            )
+            return _periodic_bonds(cell, fractional, bonds, self.bond_types)
         images = self._images(fractional)
-        i, j = np.reshape(self.bonds, (-1, 2)).T
+        i, j = bonds.T
         vectors = (fractional[j] + images - fractional[i]) @ cell
         return [
             cif.Bond(int(a), int(b), float(length), tuple(image), bond_type)
@@ -378,10 +464,12 @@ class Framework:
         OSError
             If the file cannot be written.
         ValueError
-            If the bonds are inconsistent with the atoms. An existing file
-            is left untouched.
+            If the bonds are inconsistent with the atoms, an atom has no
+            position, or the cell has no volume. An existing file is left
+            untouched.
         """
         path = cif.cif_path(filename)
+        _checked_bonds(self.atoms, self.bonds)
         fractional = self.atoms.get_scaled_positions(wrap=False)
         fractional -= _cells(self.atoms)
         cif.write_cif(
@@ -445,5 +533,22 @@ def bond_images_of(framework: Framework) -> NDArray[np.int64]:
     if images is not None:
         return images
     fractional = framework.atoms.get_scaled_positions(wrap=False)
-    bonds = np.reshape(framework.bonds, (-1, 2))
+    bonds = _checked_bonds(framework.atoms, framework.bonds)
     return _guess_images(cell_of(framework.atoms), fractional, bonds)
+
+
+def check_framework(framework: Framework) -> None:
+    """Refuse what is no framework, or one whose bonds do not suit its atoms.
+
+    Raises
+    ------
+    TypeError
+        If it is something else, such as the name of a net.
+    ValueError
+        If a bond names an atom that does not exist, an atom has no position,
+        or the cell has no volume.
+    """
+    check_type(
+        framework, Framework, "a Framework, as Builder.build() returns it"
+    )
+    _checked_bonds(framework.atoms, framework.bonds)

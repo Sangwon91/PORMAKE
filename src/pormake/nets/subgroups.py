@@ -66,11 +66,12 @@ conjugacy class.
 
 import itertools
 from dataclasses import dataclass, field
-from typing import TYPE_CHECKING, override
+from typing import override
 
 import numpy as np
 from numpy.typing import NDArray
 
+from ..platform.input_checks import check_type
 from .group_names import name_space_group
 from .operations import (
     IDENTITY,
@@ -81,9 +82,7 @@ from .operations import (
     Operations,
     subgroups_of,
 )
-
-if TYPE_CHECKING:
-    from .topology import Topology
+from .topology import Topology, check_topology
 
 # Key in ``atoms.info`` under which a lowered net stores its symmetry group.
 INFO_KEY = "symmetry_operations"
@@ -149,7 +148,7 @@ class SymmetryReduction:
         )
 
 
-def maximal_subgroups(topology: "Topology") -> list[SymmetryReduction]:
+def maximal_subgroups(topology: Topology) -> list[SymmetryReduction]:
     """List the smallest possible steps down in symmetry.
 
     Starts from the group stored by :func:`lower_symmetry` or, for a net that
@@ -171,6 +170,7 @@ def maximal_subgroups(topology: "Topology") -> list[SymmetryReduction]:
         slots come first, then by increasing index. Empty if no symmetry
         is left.
     """
+    check_topology(topology)
     net = NetSlots(topology)
     group = _current_group(topology, net)
 
@@ -202,8 +202,8 @@ def maximal_subgroups(topology: "Topology") -> list[SymmetryReduction]:
 
 
 def lower_symmetry(
-    topology: "Topology", reduction: SymmetryReduction
-) -> "Topology":
+    topology: Topology, reduction: SymmetryReduction
+) -> Topology:
     """Return the net with the slot types of a lower symmetry.
 
     Slots, their order, positions and neighbours stay as they are; only the
@@ -241,6 +241,10 @@ def lower_symmetry(
     >>> net.unique_node_types, pm.lower_symmetry(net, steps[0]).unique_node_types
     (array([0]), array([0, 1]))
     """
+    check_topology(topology)
+    check_type(
+        reduction, SymmetryReduction, "one of maximal_subgroups(topology)"
+    )
     tags = np.empty(topology.n_slots, dtype=int)
     n_types = (len(reduction.node_types), len(reduction.edge_types))
     if n_types != (topology.n_nodes, topology.n_edges):
@@ -277,7 +281,7 @@ def lower_symmetry(
     )
 
 
-def to_p1(topology: "Topology") -> "Topology":
+def to_p1(topology: Topology) -> Topology:
     """Return the net without symmetry, where every slot is its own type.
 
     Parameters
@@ -291,6 +295,7 @@ def to_p1(topology: "Topology") -> "Topology":
         The same net in P1. Nodes are numbered 0, 1, ... and edges -1,
         -2, ..., grouped by their former types.
     """
+    check_topology(topology)
     slots = np.arange(topology.n_slots)
     node_types, edge_types = _refine_types(topology, slots)
     tags = np.empty(topology.n_slots, dtype=int)
@@ -300,11 +305,11 @@ def to_p1(topology: "Topology") -> "Topology":
 
 
 def _with_types(
-    topology: "Topology",
+    topology: Topology,
     tags: NDArray[np.int64],
     space_group: str,
     operations: OperationArrays,
-) -> "Topology":
+) -> Topology:
     """Copy a net and give the copy new tags and a new symmetry group."""
     lowered = topology.copy()
     lowered.atoms.set_tags(tags)
@@ -326,7 +331,7 @@ def _with_types(
 
 
 def _split_types(
-    topology: "Topology", group: NetGroup, members: NDArray[np.int64]
+    topology: Topology, group: NetGroup, members: NDArray[np.int64]
 ) -> tuple[tuple[int, ...], tuple[int, ...]]:
     """Return the types that a subgroup gives to nodes and to edges."""
     # The images of a slot under a group are its orbit, so the smallest image
@@ -335,7 +340,7 @@ def _split_types(
 
 
 def _refine_types(
-    topology: "Topology", labels: NDArray[np.integer]
+    topology: Topology, labels: NDArray[np.integer]
 ) -> tuple[tuple[int, ...], tuple[int, ...]]:
     """Number the classes of slots that share both old type and label.
 
@@ -379,7 +384,7 @@ def _is_subgroup(operations: Operations, group: Operations) -> bool:
     return bool((np.abs(differences).max(axis=2).min(axis=1) < 1e-6).all())
 
 
-def _current_group(topology: "Topology", net: NetSlots) -> NetGroup:
+def _current_group(topology: Topology, net: NetSlots) -> NetGroup:
     """Return the stored group of a lowered net, or else find the group."""
     stored = topology.atoms.info.get(INFO_KEY)
     if stored is not None:
