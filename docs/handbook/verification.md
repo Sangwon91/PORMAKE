@@ -4,7 +4,8 @@
 >
 > Compare with something that this code did not produce: a crystal structure, a
 > number published by RCSR, or a value counted by hand. A test that only records
-> the current output proves nothing.
+> the current output proves nothing. One such record exists, which
+> [notices results that change](#when-a-recorded-result-changes).
 
 ## The checks for every change
 
@@ -131,6 +132,7 @@ of them:
 | Rods or sheets next to finite blocks, or rods in several directions | `src/pormake/rods_sheets/tests/test_block_net.py`, `src/pormake/rods_sheets/tests/test_mixed_nets.py`, `src/pormake/decomposer/tests/test_any_directions.py` | Cells of blocks made by hand are those that can be written down. MOF-74 on `etb` has the cell and the bonds of the crystal. Four crystals of CoRE MOF 2019 are built again from their bonds, and two of them follow from blocks and a layer net alone |
 | Longer rods, wider sheets, or what is missing there | `src/pormake/rods_sheets/tests/test_periodic_defects.py`, `src/pormake/rods_sheets/tests/test_periodic_metal_caps.py`, `src/pormake/nets/tests/test_repeats.py`, `src/pormake/web/tests/test_web_missing.py` | MOF-74, MIL-53 and pillared layers in larger cells are the same crystals with the same gaps. With a defect, exactly the atoms of the missing blocks are gone, the caps are there, and no other atom has moved |
 | What `pormake` exports, a method, an argument or an option of the command | `tests/test_interface.py`; `make data-interface` records what is new | Nothing in the record is gone or different. If the test names a loss, bring it back, and do not edit the record |
+| Code that must not alter any result, such as a cleanup or a faster search | `tests/test_results.py` | No recorded result changes, see [below](#when-a-recorded-result-changes) |
 | Which folder uses which, or where a file is | `tests/test_folders.py` | Every dependency is listed with its reason, folders use only the modules that others declare, no class replaces a private part of a base class from another folder, no module depends on itself, and no file lies beside the folders |
 | A module or function that grows | `tests/test_folders.py`, `make lint` | No module has more than 1,000 lines, and no function more branches than ruff allows (`C901`) |
 | Which module inside of a folder uses which, the limits and weights in [numerics.md](numerics.md), or a document that names a file, a test or a heading | `tests/test_handbook.py` | Modules use only their own group and those above it, every constant that is explained has the value given there, and every link, file and test exists |
@@ -390,6 +392,26 @@ RCSR or a mistake in your change.
 > A net that loads has the published numbers, but this does not prove its geometry. See
 > [what the check does not show](architecture.md#what-the-check-of-a-net-does-not-show).
 
+## When a recorded result changes
+
+`tests/data/results.json` describes about 200 results by a few numbers each: MOFs, COFs and
+layers from bundled blocks, crystals that were taken apart and built again, supercells,
+interpenetrated nets, gaps, and rankings of nets. It is output of this code, so it cannot say that a
+result is right. It says that a change of the code altered one. No crystal shows that an atom has
+moved by a tenth of an ångström. Some errors that were put into the code on purpose moved atoms like
+this, and no other test noticed them.
+
+If `tests/test_results.py` fails, find out which of these it is:
+
+- **You did not want to change results.** The change has an error. Correct it, and leave the record.
+- **You wanted to.** Show with a crystal or a published number that the new result is better, in a
+  test of its own. Then run `make data-results`, which prints what changed in which entry. Look at every entry
+  that you did not expect. Commit the record together with the code, and name the change in
+  `CHANGELOG.md`.
+
+Never write the record again just to make the test pass. A new kind of structure gets a new case
+in `tests/results.py`.
+
 ## Reference data
 
 | File | Content | Origin |
@@ -398,11 +420,12 @@ RCSR or a mistake in your change.
 | `src/pormake/nets/tests/data/slots.json` | Slots of 14 nets | Written by PORMAKE 0.2.3, which users' scripts are based on |
 | `src/pormake/nets/tests/data/slot_hashes.txt` | A hash of the slots of every bundled net | Written by PORMAKE while the order still came from pymatgen |
 | `tests/data/rcsr/` | Records that are hard to read | Copied from RCSR |
+| `tests/data/results.json` | A few numbers of about 200 results | Written by this code, see [above](#when-a-recorded-result-changes); it is no reference |
 | Coordinates in `src/pormake/assembly/tests/test_build_mof5.py` and `src/pormake/rods_sheets/tests/test_build_periodic.py` | Crystal structures | Published crystals, cited in the files |
 
 > **Caution**
 >
-> If a test fails against this data, do not write the new output into the file. The
+> If a test fails against the other files, do not write the new output into them. This
 > data is the reason why the test means something. Change it only when the source
 > itself was wrong, and say so in the commit message.
 
