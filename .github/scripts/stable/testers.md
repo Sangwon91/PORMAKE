@@ -53,10 +53,10 @@ the script expect this error.
 
 Read "A serious defect" in `docs/handbook/stable.md`. Whenever something is one of the four, or may be
 one, write the smallest script that shows it, `findings/1.py` and so on. It must fail as long as the
-problem is there and end without an error once it is solved, so let it `assert` the right answer. For a wrong passage in the documents, do
-what it says and let the script fail as it failed for you. If no script can show the problem, leave
-`"script"` out and quote what you read. Report other problems as well, with 0 for the kind. If you
-are not sure, report it: somebody else decides.
+problem is there and end without an error once it is solved, so let it `assert` the right answer. For
+a wrong passage in the documents, do what it says and let the script fail as it failed for you. If no
+script can show the problem, leave `"script"` out and quote what you read. Report other problems as
+well, with 0 for the kind. If you are not sure, report it: somebody else decides.
 
 Then go on, and choose another task on the same question for one that you could not finish.
 

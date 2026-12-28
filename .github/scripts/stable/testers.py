@@ -148,6 +148,7 @@ class Judged:
 class Round:
     """What is left of a round after its scripts ran again.
 
+    No tasks count in a round about another package or other documents, or that nobody read.
     ``serious`` counts the serious defects that were found, and ``left`` those of them that
     are still there.
     """
@@ -156,7 +157,6 @@ class Round:
     tasks: int
     serious: int
     left: int
-    is_valid: bool = True
     notes: tuple[str, ...] = ()
 
 
@@ -359,17 +359,7 @@ class Repeated:
         }
 
     def repeat(self) -> list[Round]:
-        """Return what counts of each round.
-
-        Nothing runs if the last round is about something else, since the present package is
-        in none of the environments then.
-        """
-        if not self.folders:
-            return []
-        last = self.folders[-1]
-        if last not in self.valid:
-            note = f"{last.name} — made with another package or other documents"
-            return [Round(number_of(last), 0, 0, 0, False, (note,))]
+        """Return what counts of each round."""
         with ThreadPoolExecutor(self.processes) as pool:
             return [self._repeat_round(folder, pool) for folder in self.folders]
 
@@ -402,7 +392,6 @@ class Repeated:
             total if judged.reader else 0,
             serious,
             left,
-            folder in self.valid,
             (head, *notes, *why),
         )
 
@@ -526,7 +515,7 @@ def count_rounds(rounds: Sequence[Round]) -> dict[str, float]:
         for each in rounds
     )
     for each in reversed(rounds):
-        if is_over or each.serious or not each.is_valid or each.tasks < TASKS:
+        if is_over or each.serious or each.tasks < TASKS:
             break
         clean.append(each.tasks)
     return {
