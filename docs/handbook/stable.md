@@ -56,15 +56,18 @@ changes that are in no commit.
   number of connection points that fits best among a few. Every block gets a net. Rods and sheets
   get the nets and linkers of [their index](data-sources.md#what-can-be-built). The bonds of the structure are
   compared with the edges of the net, and the CIF file is read again.
-- **Errors on purpose (6).** One operator, constant or condition is changed at a random place of
-  `src/pormake`, chosen with a fixed seed. Run `make stable ARGS="checks --out FOLDER"` again
+- **Errors on purpose (6).** Each change is drawn with a fixed seed from the Python code of
+  `src/pormake`. No kind of change accounts for more than a quarter of the sample. This check
+  leaves out the JavaScript of the web page. Run `make stable ARGS="checks --out FOLDER"` again
   to finish an interrupted run. The tests first run on an unchanged copy in 24 parts.
   The saved `coverage.json` and its parts belong to that commit. For each change, the tests
-  that reached the line run fastest first. A line reached at import gets all tests, a line
-  never reached counts as missed. A failure, crash or hang counts as found.
+  that reached the line run fastest first. Imports, cached results and shared test data can
+  affect later tests too, so those tests follow. A failure, crash, hang or lost test counts
+  as found. A new skip alone does not. A line never reached always counts as missed.
   Somebody who did not write the program reviews a copy of `survivors.json` and adds a
-  `reason` to each change that cannot affect the result. Run again with `--reviewed FILE`
-  to replace those changes with fresh ones. Every other survivor counts as missed.
+  `reviewer` name and a `reason` to each change that cannot affect the result. Run again
+  with `--reviewed FILE` to replace those changes with fresh ones. Every other survivor
+  counts as missed. The notes give the counts by kind and list who excluded what and why.
 - **Testers (10).** Two testers start each round without any knowledge but the public documents and
   the installed package. Each solves 30 tasks, five for each of the
   [six questions](purpose.md#why-each-part-exists). No task comes twice. A finding counts when a script shows it,

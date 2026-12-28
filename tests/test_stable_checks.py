@@ -92,7 +92,12 @@ def test_changes_on_a_copy(tmp_path, checks, monkeypatch):
     misses[0]["reason"] = "DEFAULT is never read."
     checks.save(review, {"origin": {}, "survivors": misses})
     reasons = checks.reviewed(review, {})
-    assert checks.scores(results, misses, reasons)[:2] == (4, 75)
+    count, percent, notes = checks.scores(results, misses, reasons)
+    assert (count, percent) == (4, 75)
+    assert any(
+        "Reader" in note and "DEFAULT is never read." in note for note in notes
+    )
+    assert any("JavaScript" in note and "number" in note for note in notes)
     with (tmp_path / "results.jsonl").open("a") as interrupted:
         interrupted.write('{"change":')
     monkeypatch.setattr(checks, "execute", pytest.fail)
@@ -157,8 +162,8 @@ def use(x: T[3], i: int, flag=True) -> int:
     logger.info(x[4])
     if not flag or 0 < x[1] <= 2:
         raise ValueError(f"bad {x[8]}")
-    for i in x:
-        if i and x:
+    for item in x:
+        if item and x:
             break
         continue
     x[i] += 1
