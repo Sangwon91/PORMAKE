@@ -65,25 +65,27 @@ def describe_odd_lengths(
 ) -> list[str]:
     """Name the elements whose bonds between blocks are too short or too long.
 
-    There is one sentence for each two of them, about the worst bond.
+    There is one sentence for each two of them about the shortest bond, if it is
+    too short, and one about the longest.
 
     Parameters
     ----------
     joints : iterable of tuple
         The two elements and the length (angstrom) of every bond.
     """
-    worst: dict[tuple[str, ...], tuple[float, str]] = {}
+    worst: dict[tuple[tuple[str, ...], bool], tuple[float, str]] = {}
     for first, second, length in joints:
         one, other = atomic_numbers[first], atomic_numbers[second]
         if is_sound(one, other, length):
             continue
         pair = tuple(sorted((first, second)))
         usual = usual_length(one, other)
+        kind = pair, length < usual
         found = (
             abs(length - usual),
             f"Bonds between blocks have an unusual length: {'-'.join(pair)} "
             f"measures {length:.2f} angstrom, whereas about "
             f"{usual:.2f} angstrom is typical.",
         )
-        worst[pair] = max(found, worst.get(pair, found))
+        worst[kind] = max(found, worst.get(kind, found))
     return [sentence for _, sentence in worst.values()]

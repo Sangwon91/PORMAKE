@@ -21,15 +21,19 @@ def test_double_bonds_of_metal_atoms_to_oxygen_are_sound():
     assert not is_sound(92, 7, 1.77)
 
 
-def test_the_worst_bond_of_each_two_elements_is_named():
+def test_the_shortest_and_the_longest_bond_of_two_elements_are_named():
     joints = [
         ("C", "C", 1.5),
         ("C", "C", 2.1),
         ("C", "C", 2.55),
         ("O", "Zn", 1.95),
         ("Zn", "N", 3.0),
+        ("Zn", "N", 1.1),
+        ("Zn", "N", 1.2),
     ]
-    carbon, zinc = describe_odd_lengths(joints)
+    carbon, long, short = describe_odd_lengths(joints)
     assert "C-C measures 2.55 angstrom" in carbon
     assert "about 1.52" in carbon
-    assert "N-Zn measures 3.00 angstrom" in zinc
+    assert "N-Zn measures 3.00 angstrom" in long
+    # Two atoms almost in one place are another fault than a gap.
+    assert "N-Zn measures 1.10 angstrom" in short
