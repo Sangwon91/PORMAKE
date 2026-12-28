@@ -7,6 +7,7 @@ from importlib.resources import files
 from urllib.parse import parse_qsl
 from wsgiref.util import setup_testing_defaults
 
+import ase.io
 import numpy as np
 import pytest
 
@@ -483,3 +484,17 @@ def test_files_of_blocks_and_nets_can_be_used_again(app, tmp_path):
     own = {"topology": "own.cgd", "uploads": {"own.cgd": text}}
     again = ask(app, "/api/topologies", own)
     assert (again["n_nodes"], again["n_edges"]) == (56, 96)
+
+
+@pytest.mark.parametrize("scale", [None, 0.5, 3.0])
+def test_net_download_scales_all_three_cell_vectors(app, scale):
+    """An omitted scale keeps the dimensions of the original cell."""
+    body = {"topology": "pcu"}
+    if scale is not None:
+        body["scale"] = scale
+    result = ask(app, "/api/topologies/file", body)
+    atoms = ase.io.read(io.StringIO(result["cif"]), format="cif")
+    cell = pormake.Database().get_topology("pcu").atoms.cell
+    np.testing.assert_allclose(
+        atoms.cell.lengths(), cell.lengths() * (scale or 1), atol=1e-5
+    )

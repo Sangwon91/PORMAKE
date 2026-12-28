@@ -1435,6 +1435,8 @@ def test_poor_fit_is_put_into_words(client):
 def test_nets_are_found_by_the_connection_points_of_blocks(client):
     """The layers of RCSR are missing here, which the page has to say."""
     address = "/api/topologies/search"
+    cubic = client.post(address, {"coordination_numbers": [6]}).json
+    assert "pcu" in {row["name"] for row in cubic["nets"]}
     found = client.post(address, {"coordination_numbers": [3, 4]}).json
     assert {
         "name": "tbo",
