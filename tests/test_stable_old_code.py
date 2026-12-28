@@ -124,9 +124,9 @@ def test_view_still_requires_atoms(old):
 def test_every_change_has_an_explanation(old):
     """Paragraphs can move but the promised explanation must stay."""
     text = (ROOT / "CHANGELOG.md").read_text("utf-8")
-    assert old.CHANGES and all(
-        reason in text for reason in old.CHANGES.values()
-    )
+    assert old.CHANGES
+    missing = {reason for reason in old.CHANGES.values() if reason not in text}
+    assert not missing
 
 
 def test_an_outdated_exception_is_an_error(old):
@@ -183,3 +183,73 @@ def test_missing_tag_stops_measurement(old, tmp_path, monkeypatch):
     with pytest.raises(subprocess.CalledProcessError):
         old.main(["--out", str(tmp_path)])
     assert not list(tmp_path.iterdir())
+
+
+def test_empty_sequences_as_defaults(old):
+    """A change of container for the same empty sequence loses no call."""
+    source = "def build(a=[], *, b=()): pass"
+    equivalent = SimpleNamespace(build=lambda a=(), *, b=[]: None)
+    assert not old.module_breaks(source, equivalent)
+    different = SimpleNamespace(build=lambda a=None, *, b=(): None)
+    assert old.module_breaks(source, different)
+
+
+def test_only_documented_stdout_change_is_allowed(old):
+    """The exception covers only the specified Topology.describe signature."""
+    change = (
+        "Topology.describe was (symmetry_edge_type=False, slot_info=False, "
+        "file=sys.stdout), is (symmetry_edge_type=False, slot_info=False, "
+        "file=None)"
+    )
+    reason = (
+        "`Topology.describe` prints to the present `sys.stdout`, so that "
+        "`contextlib.redirect_stdout`\n  catches its text."
+    )
+    api = {
+        "pormake.topology": [
+            change,
+            "other was (file=sys.stdout), is (file=None)",
+        ]
+    }
+    values, _ = old.evaluate({"block": []}, api, reason, trial=True)
+    assert values["losses in the interface"] == 1
+
+
+def test_old_neighbor_methods_need_their_own_explanation(old):
+    """Naming the constructor alone cannot excuse missing methods."""
+    methods = ["distance_based_build", "nearest_two_based_build"]
+    for method in methods:
+        key = ("pormake.neighbor_list", f"NeighborList.{method} is gone")
+        assert old.CHANGES[key] == (
+            "Its methods\n  `distance_based_build` and "
+            "`nearest_two_based_build` are gone."
+        )
+
+
+@pytest.mark.parametrize("name", ["atoms", "a", "b", "c", "d", "count"])
+def test_assignment_forms_and_method_replacement(old, name):
+    """Preserve data attributes however the original code assigned them."""
+    source = """class Block:
+    count = 1
+    def __init__(self):
+        self.atoms = []
+        self.a, self.b = 1, 2
+        self.c = self.d = 3
+        self.kept = 4
+"""
+
+    class Block:
+        """Switch one field to a method, keep one as a property."""
+
+        def atoms(self):
+            """The name still exists but callers must now call it."""
+            return []
+
+        @property
+        def kept(self):
+            """Still usable as before."""
+            return 4
+
+    changes = old.missing_attributes(source, SimpleNamespace(Block=Block))
+    assert any(f"Block.{name} " in change for change in changes)
+    assert not any("Block.kept" in change for change in changes)

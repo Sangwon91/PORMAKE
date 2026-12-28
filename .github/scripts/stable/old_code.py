@@ -35,6 +35,10 @@ SETTLED = (
     "Blocks move off the edges of the net, and the cell changes with them."
 )
 REMOVED = "`pormake.experimental` is gone."
+REMOVED_METHODS = (
+    "Its methods\n  `distance_based_build` and "
+    "`nearest_two_based_build` are gone."
+)
 CELL = "HKUST-1 cell lengths 27.14 -> 26.37"
 CHANGES = {
     ("README 11", CELL): CORRECTED,
@@ -48,6 +52,23 @@ CHANGES = {
     ("README 30", "RMSD: 0.16 -> RMSD: 0.15"): CORRECTED,
     (DECOMPOSER, "import of pormake.experimental removed"): REMOVED,
     ("pormake.experimental.decomposer", "module removed"): REMOVED,
+    (
+        "pormake.topology",
+        "Topology.describe was (symmetry_edge_type=False, slot_info=False, "
+        "file=sys.stdout), is (symmetry_edge_type=False, slot_info=False, "
+        "file=None)",
+    ): (
+        "`Topology.describe` prints to the present `sys.stdout`, so that "
+        "`contextlib.redirect_stdout`\n  catches its text."
+    ),
+    (
+        "pormake.neighbor_list",
+        "NeighborList.distance_based_build is gone",
+    ): REMOVED_METHODS,
+    (
+        "pormake.neighbor_list",
+        "NeighborList.nearest_two_based_build is gone",
+    ): REMOVED_METHODS,
     (
         "pormake.neighbor_list",
         "NeighborList was (atoms, method), is (data)",
@@ -380,27 +401,63 @@ def interface_tools():
         sys.path.remove(tests)
 
 
+def comparable(interface: dict[str, list[str]]) -> dict[str, list[str]]:
+    """Treat the two spellings of an empty sequence default as equivalent."""
+    return {
+        name: [
+            arg.removesuffix("=[]") + "=()" if arg.endswith("=[]") else arg
+            for arg in args
+        ]
+        for name, args in interface.items()
+    }
+
+
+def assigned_names(cls: ast.ClassDef) -> set[str]:
+    """Collect public class and instance fields, including unpacked targets."""
+    names = set()
+    for node in ast.walk(cls):
+        if isinstance(node, ast.Assign):
+            targets = node.targets
+        elif isinstance(node, ast.AnnAssign):
+            targets = [node.target]
+        else:
+            continue
+        for target in targets:
+            for part in ast.walk(target):
+                match part:
+                    case ast.Attribute(
+                        value=ast.Name(id="self"), attr=name, ctx=ast.Store()
+                    ):
+                        names.add(name)
+                    case ast.Name(id=name, ctx=ast.Store()) if node in cls.body:
+                        names.add(name)
+    return {name for name in names if not name.startswith("_")}
+
+
 def missing_attributes(source: str, module) -> list[str]:
     """Look for old attributes in the class and its bases."""
-    tools = interface_tools()
     losses = []
+    absent = object()
     for item in ast.parse(source).body:
         if not isinstance(item, ast.ClassDef) or item.name.startswith("_"):
             continue
         cls = getattr(module, item.name, None)
         if not isinstance(cls, type):
             continue
-        names = set(tools._attributes(item))
+        assigned = set()
         for base in cls.__mro__:
             if base.__module__ == "builtins":
                 continue
             code = textwrap.dedent(inspect.getsource(base))
-            names.difference_update(tools._attributes(ast.parse(code).body[0]))
-        losses.extend(
-            f"{item.name}.{name} is gone"
-            for name in sorted(names)
-            if not hasattr(cls, name)
-        )
+            assigned.update(assigned_names(ast.parse(code).body[0]))
+        for name in sorted(assigned_names(item)):
+            value = inspect.getattr_static(cls, name, absent)
+            if callable(value) or isinstance(
+                value, (classmethod, staticmethod)
+            ):
+                losses.append(f"{item.name}.{name} became a method")
+            elif value is absent and name not in assigned:
+                losses.append(f"{item.name}.{name} is gone")
     return losses
 
 
@@ -420,7 +477,8 @@ def module_breaks(source: str, module) -> list[str]:
             now[name] = ["attribute"]
         elif value is not None:
             now[name] = tools._arguments(value)
-    return tools.find_breaks(old, now) + missing_attributes(source, module)
+    breaks = tools.find_breaks(comparable(old), comparable(now))
+    return breaks + missing_attributes(source, module)
 
 
 def interface_changes() -> dict[str, list[str]]:
@@ -429,7 +487,8 @@ def interface_changes() -> dict[str, list[str]]:
 
     tools = interface_tools()
     losses = tools.find_breaks(
-        json.loads(tools.RECORD.read_text("utf-8")), tools.read_interface()
+        comparable(json.loads(tools.RECORD.read_text("utf-8"))),
+        comparable(tools.read_interface()),
     )
     recorded = tools.BLOCK_NAMES.read_text("utf-8").split()
     losses += [
@@ -490,7 +549,7 @@ def evaluate(
     for name, change in sorted(differences):
         reason = CHANGES.get((name, change))
         if reason and reason in changelog:
-            notes.append(f"{name}: {change} ({reason})")
+            notes.append(f"{name}: {change} ({' '.join(reason.split())})")
         else:
             notes.append(f"{name}: {change}")
             if name in results:

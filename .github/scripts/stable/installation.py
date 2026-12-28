@@ -2,6 +2,7 @@
 
 import argparse
 import contextlib
+import hashlib
 import http.client
 import io
 import json
@@ -15,7 +16,8 @@ import sys
 import tempfile
 import time
 import tomllib
-from collections.abc import Sequence
+import zipfile
+from collections.abc import Callable, Iterable, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
@@ -25,6 +27,58 @@ EXPECTED = {
     for python in ("3.12", "3.13", "3.14")
 }
 INSTALLERS = ("pip", "uv")
+# The wheel excludes tests and three redundant files. Database reads the
+# unpacked .cgd files directly and builds the lists from their names.
+OMITTED_NET_FILES = {
+    "database/topologies/RCSR_topology.zip",
+    "database/topologies/cgd_list.txt",
+    "database/topologies/rcsr_list.txt",
+}
+
+
+def files_hash(names: Iterable[str], read: Callable[[str], bytes]) -> str:
+    """Hash the same paths and bytes in the same order on every system."""
+    digest = hashlib.sha256()
+    for name in sorted(names):
+        digest.update(name.encode("utf-8") + b"\0")
+        digest.update(hashlib.sha256(read(name)).digest())
+    return digest.hexdigest()
+
+
+def committed_hash(root: Path, commit: str) -> str:
+    """Read committed bytes independently of the checkout's line endings."""
+    archive = subprocess.check_output(
+        [
+            "git",
+            "-c",
+            "core.autocrlf=false",
+            "archive",
+            "--format=zip",
+            "-0",
+            f"{commit}:src/pormake",
+        ],
+        cwd=root,
+    )
+    with zipfile.ZipFile(io.BytesIO(archive)) as files:
+        names = (
+            name
+            for name in files.namelist()
+            if not name.endswith("/")
+            and "tests" not in name.split("/")
+            and name not in OMITTED_NET_FILES
+        )
+        return files_hash(names, files.read)
+
+
+def installed_hash(package: Path) -> str:
+    """Include all files except bytecode generated at installation."""
+    names = (
+        path.relative_to(package).as_posix()
+        for path in package.rglob("*")
+        if path.is_file()
+        and not (path.parent.name == "__pycache__" and path.suffix == ".pyc")
+    )
+    return files_hash(names, lambda name: (package / name).read_bytes())
 
 
 def check_version(expected: str, installed: str) -> None:
@@ -81,6 +135,9 @@ def installed_build(repository: Path, version: str) -> None:
     package = Path(dist.locate_file("pormake")).resolve()
     if not package.is_relative_to(Path(sys.prefix).resolve()):
         raise RuntimeError(f"outside the environment: {package}")
+    Path(__file__).with_name("installed.sha256").write_text(
+        installed_hash(package), "ascii"
+    )
     violations = restrict_build(repository, package)
     checked = runpy.run_path(str(Path(__file__).with_name("check_wheel.py")))
     if checked["package"].resolve() != package:
@@ -144,8 +201,10 @@ def web(command: Path, env: dict, cwd: Path) -> None:
                     raise
 
 
-def run_install(root: Path, folder: Path, installer: str, args) -> str:
-    """Install in a fresh environment and return the checked version."""
+def run_install(
+    root: Path, folder: Path, installer: str, args
+) -> tuple[str, str]:
+    """Return the checked version and the digest of the installed files."""
     folder = folder.resolve()
     if folder.is_relative_to(root):
         raise ValueError("the temporary folder is inside the repository")
@@ -181,10 +240,11 @@ def run_install(root: Path, folder: Path, installer: str, args) -> str:
 
     if installer == "pip":
         run(sys.executable, "-I", "-m", "venv", venv)
-        pip, target = [python, "-m", "pip"], []
+        pip, target = [python, "-m", "pip", "--isolated", "--no-cache-dir"], []
     else:
-        run("uv", "venv", "--python", sys.executable, venv)
-        pip, target = ["uv", "pip"], ["--python", python]
+        uv = ["uv", "--no-config", "--no-cache"]
+        run(*uv, "venv", "--python", sys.executable, venv)
+        pip, target = [*uv, "pip"], ["--python", python]
     source = args.wheel.resolve() if args.wheel else f"pormake=={args.version}"
     index = ["--index-url", args.index] if args.index else []
     run(*pip, "install", *target, *index, source, seconds=300)
@@ -214,7 +274,7 @@ def run_install(root: Path, folder: Path, installer: str, args) -> str:
     if "_atom_site_" not in (folder / "cli.cif").read_text("utf-8"):
         raise ValueError("no atoms in cli.cif")
     web(cli, env, folder)
-    return args.version
+    return args.version, (folder / "installed.sha256").read_text("ascii")
 
 
 def attempt(args) -> None:
@@ -230,6 +290,7 @@ def attempt(args) -> None:
         "commit": record.git("rev-parse", "HEAD"),
         "trial": bool(args.wheel or args.index or args.installer),
         "installed": {},
+        "hashes": {},
         "errors": {},
     }
     args.out.mkdir(parents=True, exist_ok=True)
@@ -248,7 +309,9 @@ def attempt(args) -> None:
         }
         for installer, job in jobs.items():
             try:
-                report["installed"][installer] = job.result()
+                version, digest = job.result()
+                report["installed"][installer] = version
+                report["hashes"][installer] = digest
             except Exception as error:  # noqa: BLE001 - count every error
                 report["errors"][installer] = f"{type(error).__name__}: {error}"
             path.write_text(json.dumps(report, indent=2), "utf-8")
@@ -256,10 +319,16 @@ def attempt(args) -> None:
 
 
 def compare(reports: list[dict], version: str, commit: str):
-    """Count each pair once. Both installers must get the right version."""
+    """Both installers must get the requested version and committed files."""
+    import record
+
+    expected = committed_hash(record.ROOT, commit)
     seen = set()
     failed = set()
-    notes = [f"Requested pormake=={version} with pip and uv."]
+    notes = [
+        f"Requested pormake=={version} with pip and uv.",
+        f"Expected package hash (SHA-256): {expected}",
+    ]
     for report in reports:
         key = report["system"], report["python"]
         if key not in EXPECTED:
@@ -274,6 +343,9 @@ def compare(reports: list[dict], version: str, commit: str):
             actual = report["installed"].get(installer)
             if actual != version:
                 errors.append((installer, f"installed {actual}"))
+            digest = report.get("hashes", {}).get(installer)
+            if digest != expected:
+                errors.append((installer, f"unexpected package hash {digest}"))
         if errors:
             failed.add(key)
             notes.append(f"{' '.join(key)}: {errors}")

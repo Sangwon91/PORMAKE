@@ -65,7 +65,8 @@ changes that are in no commit.
   allowed difference must still occur and have an explanation in the changelog.
 - **Installation (9).** Start the Stable installation workflow on the candidate commit with its
   version on PyPI. Each system and Python version needs both pip and uv to install the package,
-  reproduce the first example, build from the command line and serve the local page. A missing
+  reproduce the first example, build from the command line and serve the local page. Both copies
+  of the installed files must match the files of the commit that go into the wheel. A missing
   report counts as a failure. A trial with a wheel writes `trial-9.json`.
 - **Testers (10).** Two testers start each round without any knowledge but the public documents and
   the installed package. Each solves 30 tasks, five for each of the
