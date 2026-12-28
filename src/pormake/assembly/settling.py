@@ -633,18 +633,21 @@ def _motions(
     Returns
     -------
     list of scipy.sparse.csr_matrix
-        The narrower choice first.
+        The narrower choice first, or only one if there is no symmetry.
     """
     n_turns = 6 * given.model.n
     layers = given.symmetry.layers
     symmetric = symmetric_motions(action, layers)[:n_turns]
     # The last columns are the strains that the operations allow.
     symmetric = symmetric[:, : -len(kept_strains(action, layers)) or None]
+    free = scipy.sparse.identity(n_turns)
+    # Without a symmetry both are the same.
+    choices = [symmetric, free] if symmetric.shape[1] < n_turns else [free]
     return [
         scipy.sparse.csr_matrix(
             scipy.sparse.block_diag([blocks, strains.T], "csr")
         )
-        for blocks in (symmetric, scipy.sparse.identity(n_turns))
+        for blocks in choices
     ]
 
 
