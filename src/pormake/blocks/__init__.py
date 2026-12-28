@@ -6,6 +6,7 @@ __all__ = [
     "block_symmetry",
     "building_block",
     "metals",
+    "partners",
     "periodic_block",
     "periodic_index",
     "single_atoms",

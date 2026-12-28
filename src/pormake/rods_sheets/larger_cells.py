@@ -36,8 +36,8 @@ from .arrangements import (
 from .block_net import PeriodicBuildError
 from .copies import distinct
 from .junctions import largest_bend
-from .layouts import Solution
-from .making_room import find_contact
+from .layouts import PARTNER_GAP, Solution
+from .making_room import SAME_CONTACT, find_contact
 from .overlays import SAME_MISFIT
 from .parallel_task import ParallelTask, make_task
 from .small_cell import fold_task, unfold
@@ -76,6 +76,23 @@ class Arranged:
         if not self.free:
             return math.inf
         return self.free[0].misfit / math.prod(self.cells)
+
+    def keeps_more_bonds(self, other: "Arranged") -> bool:
+        """Compare bonds per cell for equally good fits with the same room."""
+        if bool(self.free) != bool(other.free):
+            return False
+        own = (self.free or self.overlapping)[0]
+        theirs = (other.free or other.overlapping)[0]
+        n, m = math.prod(self.cells), math.prod(other.cells)
+        return (
+            own.rms_misfit <= theirs.rms_misfit + PARTNER_GAP
+            and own.changes(self.task) * m < theirs.changes(other.task) * n
+            and (
+                bool(self.free)
+                or find_contact(self.task, own) + SAME_CONTACT
+                >= find_contact(other.task, theirs)
+            )
+        )
 
     def only_better_than(self, misfit: float) -> "Arranged":
         """Return this without what is not worth the size of the cell."""
@@ -150,6 +167,8 @@ def arrange(
             raise refusal
         return [larger]
     if larger is not None:
+        if larger.keeps_more_bonds(found):
+            return [larger, found]
         larger = larger.only_better_than(found.misfit)
     if larger is None or not larger.free:
         return [found.with_more_turns()]
@@ -200,7 +219,11 @@ def _best_larger(
                     return best
                 continue
             found = Arranged(larger, free, overlapping, cells)
-            if best is None or found.misfit < WORTH * best.misfit - SAME_MISFIT:
+            if (
+                best is None
+                or found.keeps_more_bonds(best)
+                or found.misfit < WORTH * best.misfit - SAME_MISFIT
+            ):
                 best = found
         if best is not None and best.suits:
             break

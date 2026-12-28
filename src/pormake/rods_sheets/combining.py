@@ -52,6 +52,12 @@ class _Growth(NamedTuple):
     cost: float
     n_mirrored: int
 
+    def changes(self, k: int) -> int:
+        """Number of changed elements or surroundings in the partial net."""
+        return sum(j.changes[k] for j in self.state.joints.values()) + sum(
+            j.changes[k] for j in self.joints
+        )
+
 
 def search(task: ParallelTask, crosswise: bool = False) -> list[Start]:
     """Return the most promising combinations of poses and joints.
@@ -76,6 +82,8 @@ def search(task: ParallelTask, crosswise: bool = False) -> list[Start]:
         best = ranked(
             grown,
             (lambda each: each.cost, SAME_MISFIT),
+            (lambda each: each.changes(0), 0),
+            (lambda each: each.changes(1), 0),
             (lambda each: each.n_mirrored, 0),
         )[:BEAM_WIDTH]
         states = [
@@ -95,6 +103,8 @@ def search(task: ParallelTask, crosswise: bool = False) -> list[Start]:
     closed = ranked(
         [_close(task, state) for state in states],
         (lambda each: each.score, SAME_MISFIT),
+        (lambda each: each.changes[0], 0),
+        (lambda each: each.changes[1], 0),
     )
     # The net and the blocks have symmetries, so most combinations are
     # copies of others, which must not take the place of different ones.
@@ -271,6 +281,7 @@ class _Closed(NamedTuple):
     cell: NDArray[np.float64]
     links: dict[int, list[Link]]
     score: float
+    changes: tuple[int, int]
 
     def placed(self, task: ParallelTask) -> Start:
         """Return the start of a refinement."""
@@ -369,6 +380,10 @@ def _close(task: ParallelTask, state: _State) -> _Closed:
         make_cell(task, solution[n_free:]),
         links,
         state.cost + float(misfit),
+        (
+            sum(j.changes[0] for j in state.joints.values()),
+            sum(j.changes[1] for j in state.joints.values()),
+        ),
     )
 
 

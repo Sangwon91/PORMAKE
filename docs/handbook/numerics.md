@@ -164,14 +164,57 @@ angle. All weights below are relative to the first term.
 
 ## Orientation of nodes
 
+For blocks with recorded cuts, the finite builder first compares the number
+of bonds at each joint, then the elements of the partners, then their other
+neighbors. Each end that knows its partner has one vote. For a pairing of
+`n` bonds, a change of element costs `2n + 1` so it outweighs all changes
+of surroundings. Over the net the base for each priority is twice the
+number of listed ends plus one. This also covers an atom facing several
+partners. A constant cost on an edge cannot decide its direction. If the
+usual geometry search proposes an arrangement with the same cost, its
+order of the fits breaks the tie.
+
+To choose the window we rebuilt 39 crystals known to be difficult and
+300 other crystals that could be built by type. For each atom we counted
+its neighbors of each element. A rebuild agrees if the numbers of all
+these environments per formula unit agree with the crystal. This check
+does not establish that the coordinates agree.
+
+| Extra RMSD allowed on the net | Agree among 39 | Agree among 300 | Median maximum node RMSD after building the 300 |
+| ---: | ---: | ---: | ---: |
+| 0 | 11 | 285 | 0.118 |
+| 0.05 | 19 | 292 | 0.118 |
+| 0.10 | 21 | 292 | 0.118 |
+| 0.15 | 21 | 292 | 0.120 |
+
+At 0.10 the counts reached the best values observed in both groups.
+Without records of the cuts, 278 of the 300 agreed. At 0.10, those same
+278 and 14 more agreed.
+Allowing an RMSD of 1.0 regardless of the best fit had recovered 37 of
+the 39, but it could put adjacent arms of a square node on opposite
+sides, raising the RMSD from zero to 0.825. The builder now keeps the
+square and reports any changed partner elements.
+
+When matching directions by cosines, one change costs more than the largest
+possible difference of their sums, twice the degree of the node. The search
+also keeps the orders suggested by geometry alone. When pairing atoms at
+a point, one change costs more than the largest possible sum of squared
+distances. If one pair of atoms would occur twice, an integer assignment
+limits each pair to one bond. The first bond in input order that still
+allows a complete pairing within the tolerance of the minimum is taken.
+The cache of 4096 point comparisons in
+`partner_orders.py` saves solving the same assignment at repeated slots.
+
 | Constant | Value | Place | Meaning and reason |
 | --- | --- | --- | --- |
+| `PARTNER_WINDOW` | 0.10 | `src/pormake/assembly/partner_orders.py` | Additional RMSD allowed for keeping partners. Stop at `GOOD_FIT` (0.3). When the best fit itself exceeds 0.3, keep only fits tied with it. |
+| `SAME_FIT` | 1e-6 | `src/pormake/assembly/partner_orders.py` | Treat fits within this RMSD of the lowest remaining one as tied. Prefer the original hand and then the order of the points. Also used for ties in summed squared RMSD when forcing compatible bond counts. |
 | `MAX_POINTS_FOR_ALL_ORDERS` | 6 | `src/pormake/assembly/fits.py` | Up to this many connection points, all orders are tried, at most 720. With more, pairs of points are laid over each other to find the orders worth trying |
 | `N_PAIRS` | 10 | `src/pormake/assembly/fits.py` | How many pairs of points are laid over each pair of directions then. One finds the best fit of 98 % of all blocks and slots, ten of all but 1 in 5000 |
 | `MAX_PAIR_COSINE` | 0.99 | `src/pormake/assembly/fits.py` | Two directions closer to one line than this do not fix a rotation, so they are no pair |
 | `RELATIVE_RMSD_TOLERANCE` | 1e-2 | `src/pormake/assembly/fits.py` | Two fits are equally good within 1 %. Compare fits that give the same bond count to each neighbor. A different count can make a better fit impossible to join. |
 | `ABSOLUTE_RMSD_TOLERANCE` | 1e-3 | `src/pormake/assembly/fits.py` | The same for fits that are nearly perfect |
-| `MIN_MIRROR_GAIN` | 0.03 | `src/pormake/assembly/fits.py` | The mirror image of a chiral block is used if it lowers the RMSD by this much, on the regular net and in the finished structure, or for the reasons at `MIN_GAIN` and `MIN_CONTACT_GAIN` of `cells.py`. It turns the connections by about 2 degrees, a tenth of what makes a block unsuitable |
+| `MIN_MIRROR_GAIN` | 0.03 | `src/pormake/assembly/fits.py` | The mirror image of a chiral block is used if it lowers the RMSD by this much, on the regular net and in the finished structure, to preserve more recorded partners within this tolerance, or for the reasons at `MIN_GAIN` and `MIN_CONTACT_GAIN` of `cells.py`. It turns the connections by about 2 degrees, a tenth of what makes a block unsuitable |
 | `MAX_MIRROR_DISPLACEMENT` | 1.0 | `src/pormake/assembly/fits.py` | A block equals its mirror image if no atom is farther than this from its partner. It is less than a bond length, so no two atoms can have changed places |
 | `SAME_ORIENTATION` | 0.02 | `src/pormake/assembly/orientation.py` | Two orientations that differ by less than this at the connection points look the same to the neighbors and count once |
 | `N_CHOICES` | 3 | `src/pormake/assembly/orientation.py` | Combinations that are built for each of the two estimates. With only the first one of each, 33 of 282 searches ended with more strain, by up to a factor of 2.5, also where the estimates of the others were clearly higher |
@@ -570,14 +613,22 @@ choice uses these margins. The coordinates, scores and cell stay as fitted.
 - For blocks on strands the pose, wiring and division of the bonds use
   a margin of 1e-3 in their squared errors. The relative weights of a
   stretch along and across a strand are given below. Among equally good
-  wirings compare the starting orientations first, then how much the cell
-  is skewed. Ratios of longest to shortest stretch within 0.01 tie, less
-  than the strain allowed in a common period. After relaxation, compare
-  strain, contact and volume in that order. A difference of at most one
-  cubic ångström in volume cannot decide between similar cells.
-- A larger cell must improve the fit by the factor `WORTH`, with a gain
-  beyond `SAME_MISFIT` per original cell. Halving a negligible residual
-  does not warrant twice the atoms. Turning a linker for room must improve
+  wirings prefer fewer changes of element, then fewer changes of
+  surroundings. Break remaining ties by the starting orientations, then
+  by how much the cell is skewed. Ratios of longest to shortest stretch
+  within 0.01 tie, less than the strain allowed in a common period.
+  After relaxation, compare strain and contact, then changes of partner
+  element and surroundings, then volume. A difference of at most one cubic
+  ångström in volume cannot decide between similar cells.
+- A recorded cut carries no weight in the geometric error. Parallel rods
+  and sheets break ties in the same way when choosing joints. The final
+  comparison uses `PARTNER_GAP` below. If all arrangements overlap,
+  first compare the closest contacts within `SAME_CONTACT`. This also
+  applies when comparing the bonds per cell in a larger arrangement.
+- Unless a larger cell keeps more bonds under these conditions, it must
+  improve the fit by the factor `WORTH`, with a gain beyond `SAME_MISFIT`
+  per original cell. Halving a negligible residual does not warrant twice
+  the atoms. Turning a linker for room must improve
   the strain by more than `SCORE_TOLERANCE` on the strain scale. When
   trying more turns, the largest bend must also decrease by more than
   `SAME_BEND` (1e-4 degrees), well below the one-degree search step.
@@ -588,10 +639,11 @@ choice uses these margins. The coordinates, scores and cell stay as fitted.
 
 | Constant | Value | Place | Meaning and reason |
 | --- | --- | --- | --- |
+| `PARTNER_GAP` | 0.1 | `src/pormake/rods_sheets/layouts.py` | For parallel rods and sheets, maximum extra root mean square error from gaps and bends, in ångström per end. This is the gap that carries the same weight as twisting a linker. Unlike a sum, it lets us compare cells with different numbers of rods. |
 | `SAME_ARM` | 0.05 | `src/pormake/rods_sheets/joint_lengths.py` | Two connection points as far from their atoms (ångström) are the halves of one bond, which then has the sum of both. Rigid copies fitted by all their atoms keep the turn of the crystal when their shared points already meet this closely. |
-| `METAL_RANGE`, `OTHER_RANGE` | 0.8 to 1.3, 0.95 to 1.05 | `src/pormake/rods_sheets/joint_lengths.py` | A bond that was cut tells the length of a new one if it is as long as bonds of the two new elements are, relative to the sum of their covalent radii. In the bundled rods and sheets, bonds of metal atoms to N and O have 0.83 to 1.29 times this sum. Without such a bond, the radii are added up |
-| `SOUND_RANGE` | 0.82 to 1.18 | `src/pormake/rods_sheets/joint_lengths.py` | A bond outside gets a warning. For metal atoms it is `METAL_RANGE`. Double bonds have 0.87 times the sum |
-| `SHORTEST_OXO` | 0.66 | `src/pormake/rods_sheets/joint_lengths.py` | Bonds of oxygen to the 14 metals in `OXO_METALS` get a warning only if they are shorter than this times the sum. These metals form double bonds, as in uranyl and vanadyl. In crystals of CoRE MOF 2019, the shortest bonds of U, Np, V and W have 0.67, 0.71, 0.73 and 0.73 times the sum |
+| `METAL_RANGE`, `OTHER_RANGE` | 0.8 to 1.3, 0.95 to 1.05 | `src/pormake/assembly/bond_lengths.py`, `src/pormake/rods_sheets/joint_lengths.py` | A bond that was cut tells the length of a new one if it is as long as bonds of the two new elements are, relative to the sum of their covalent radii. In the bundled rods and sheets, bonds of metal atoms to N and O have 0.83 to 1.29 times this sum. Without such a bond, the radii are added up |
+| `SOUND_RANGE` | 0.82 to 1.18 | `src/pormake/assembly/bond_lengths.py` | A bond between two blocks outside this range gets a warning from both builders. For metal atoms it is `METAL_RANGE`. Double bonds have 0.87 times the sum |
+| `SHORTEST_OXO` | 0.66 | `src/pormake/assembly/bond_lengths.py` | Bonds of oxygen to the 14 metals in `OXO_METALS` get a warning only if they are shorter than this times the sum. These metals form double bonds, as in uranyl and vanadyl. In crystals of CoRE MOF 2019, the shortest bonds of U, Np, V and W have 0.67, 0.71, 0.73 and 0.73 times the sum |
 | `SAME_SLOT` | 1e-4 | `src/pormake/nets/repeats.py` | A net repeats within its cell if every slot, moved along, meets another one this closely (fraction of the cell) |
 | `MAX_STRAIN` | 0.02 | `src/pormake/rods_sheets/block_net.py` | Blocks with different periods are stretched by at most 2 % to a common one |
 | `MAX_REPEATS` | 4 | `src/pormake/rods_sheets/common_period.py` | Most periods of a block in that common period |

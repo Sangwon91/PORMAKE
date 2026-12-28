@@ -285,7 +285,8 @@ the older decomposer. Please check these points:
 - A warning if a linker that ends in carbon is bonded to a metal atom, such as `E14` on
   `N_octahedral_Fe`. Cyanide, carbonyl, alkynyl and carbene groups are known to bind there and
   give no warning.
-- Warnings about bonds between blocks that are longer than 3.5 Å, nets that can fold up, and cells
+- Warnings about bonds between blocks that are longer than 3.5 Å or unusual for their elements,
+  nets that can fold up, and cells
   that are too small for their atoms.
 - `maximal_subgroups`, `lower_symmetry` and `to_p1` split node and edge types by removing
   symmetry. They also work in a web browser (Pyodide), as does
@@ -540,6 +541,15 @@ the older decomposer. Please check these points:
   returned left-handed cell vectors.
 - `Builder` can pair two bonds from one atom with two different atoms even
   when that requires reversing a linker.
+- Building by type could turn a linker around or exchange arms of a node
+  without warning. Blocks cut from a crystal now keep the partners at each
+  connection point in the XYZ comment. The builder uses them to choose
+  between orientations that fit about equally well, including in larger
+  cells and nets with rods or sheets. Blocks with different records stay
+  distinct. The log and `find_doubts` compare the bonds made after removals
+  with the partner elements of all copies of a unit. Exchanging positions
+  around the same atom can leave these counts unchanged. To keep every bond
+  of the original crystal, use `parts.build()`.
 - 40 bundled nets that could not be loaded, for example `ddy`, `roa` and `tcb`. Two of
   them, `llw-z` and `mhq`, had wrong coordinates in their files. ([#27])
 - CIF files lost bonds when two atoms were bonded through several cell boundaries, as

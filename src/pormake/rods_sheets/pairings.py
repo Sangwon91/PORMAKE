@@ -17,6 +17,7 @@ import numpy as np
 from numpy.typing import NDArray
 
 from ..blocks.periodic_block import nearest
+from .joint_lengths import count_changes
 from .overlays import SAME_MISFIT, TWIST_WEIGHT, Ends, lay_apart, misfits
 from .periodic_joints import Joint, Link, Linker, rank, ranked, stacked
 from .sites import Sites
@@ -214,6 +215,7 @@ class _Trials(NamedTuple):
     matrices: NDArray[np.float64]
     displacements: NDArray[np.float64]
     costs: NDArray[np.float64]
+    changes: NDArray[np.int64]
 
 
 class _Search:
@@ -286,7 +288,10 @@ class _Search:
         if not laid:
             return
         together = _Trials(*map(np.concatenate, zip(*laid, strict=True)))
-        order = np.argsort(together.numbers, kind="stable")
+        # The greedy pairing keeps input order for tied geometry. Put
+        # the linker directions that keep more partners first on such ties.
+        elements, neighbors = together.changes.T
+        order = np.lexsort((neighbors, elements, together.numbers))
         numbers, starts = np.unique(together.numbers[order], return_index=True)
         for number, own in zip(
             numbers.tolist(), np.split(order, starts[1:]), strict=True
@@ -331,7 +336,7 @@ class _Search:
             )
         )
         fixed = fixed._replace(points=fixed.points + shifts @ self.lattice)
-        reached, strange = self._reaching(split, ports)
+        reached, strange, changes = self._reaching(split, ports)
         places, matrices = lay_apart(
             reached,
             fixed,
@@ -361,11 +366,12 @@ class _Search:
             matrices,
             moves,
             costs,
+            changes[places],
         )
 
     def _reaching(
         self, split: int, ports: NDArray[np.int64]
-    ) -> tuple[Ends, NDArray[np.float64]]:
+    ) -> tuple[Ends, NDArray[np.float64], NDArray[np.int64]]:
         """Return the points of the linker where the joints need them.
 
         Returns
@@ -373,6 +379,8 @@ class _Search:
         reached : Ends
         strange : numpy.ndarray of shape (n,)
             How little its ends were made for the connection points.
+        changes : numpy.ndarray of shape (n, 2)
+            Changes of element and surroundings, used only on ties.
         """
         q = self.linker.size
         order = sum(self.linker.splits[split], ())
@@ -388,6 +396,9 @@ class _Search:
         strange = np.array(
             [self.linker.strangeness(order, there) for there in arms]
         )
+        changes = np.array(
+            [count_changes(self.linker.pairs(order, there)) for there in arms]
+        )
         shape = len(ports), 2 * q, 3
         return (
             Ends(
@@ -396,6 +407,7 @@ class _Search:
                 np.broadcast_to(own.normals, shape),
             ),
             strange[which],
+            changes[which],
         )
 
 
@@ -420,11 +432,13 @@ class _Set(NamedTuple):
     shifts: NDArray[np.int64]
     displacement: NDArray[np.float64]
     cost: float
+    changes: tuple[int, int]
 
     def is_like(self, other: "_Set") -> bool:
         """Return whether two differ at most by the ends of the linkers."""
         return (
             self.pairs == other.pairs
+            and self.changes == other.changes
             and abs(self.cost - other.cost) < SAME_MISFIT
             and bool(
                 np.abs(self.displacement - other.displacement).max() < 1e-3
@@ -446,7 +460,12 @@ def _complete(
             sets.append(found)
     q = linker.size
     joints = []
-    for found in ranked(sets, (lambda each: each.cost, SAME_MISFIT)):
+    for found in ranked(
+        sets,
+        (lambda each: each.cost, SAME_MISFIT),
+        (lambda each: each.changes[0], 0),
+        (lambda each: each.changes[1], 0),
+    ):
         links = []
         for k, shift in zip(found.chosen, found.shifts, strict=True):
             ports = trials.ports[k].tolist()
@@ -462,7 +481,9 @@ def _complete(
             # The displacement was found for the second block in its own
             # period. Seen from the common one, that is a different period.
             links.append(link.moved(shift))
-        joints.append(Joint(tuple(links), found.displacement, found.cost))
+        joints.append(
+            Joint(tuple(links), found.displacement, found.cost, found.changes)
+        )
     return joints
 
 
@@ -506,12 +527,14 @@ def _sets(
             continue
         own = offsets[k, chosen]
         mean = own.mean(axis=0)
+        elements, neighbors = trials.changes[chosen].sum(axis=0)
         yield _Set(
             chosen,
             frozenset((ones[trial], twos[trial]) for trial in chosen),
             shifts[k, chosen],
             trials.displacements[start] + mean,
             float(trials.costs[chosen].sum() + np.sum((own - mean) ** 2)),
+            (int(elements), int(neighbors)),
         )
 
 

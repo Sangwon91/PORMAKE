@@ -4,6 +4,7 @@ import logging
 import re
 
 import ase
+import numpy as np
 import pytest
 from ase.data import vdw_radii
 from net_tools import HEXAGONAL, layer_net
@@ -41,6 +42,25 @@ def closest_of(framework, text):
 
 def test_nothing_is_wrong_with_mof_5(build):
     assert pm.find_doubts(build("pcu", "N16", "E14")) == []
+
+
+def test_a_bond_that_is_too_long_is_named(builder, database):
+    """The points of a linker are half an angstrom too far from its atoms."""
+    linker = database.get_bb("E14")
+    atoms = linker.atoms.copy()
+    ends = np.flatnonzero(atoms.numbers == 0)
+    axis = np.diff(atoms.positions[ends], axis=0)[0]
+    axis /= np.linalg.norm(axis)
+    atoms.positions[ends] += np.outer([-0.5, 0.5], axis)
+    framework = builder.build_by_type(
+        database.get_topo("pcu"),
+        {0: database.get_bb("N16")},
+        {(0, 0): pm.BuildingBlock.from_atoms(atoms, "long", linker.bonds)},
+    )
+    longest = framework.info["max_joint_length"]
+    assert 1.9 < longest < 2.1
+    [doubt] = pm.find_doubts(framework)
+    assert f"unusual length: C-C measures {longest:.2f} angstrom" in doubt
 
 
 def test_closest_atoms_are_named(build, caplog):

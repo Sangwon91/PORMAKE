@@ -89,6 +89,7 @@ def test_mixed_blocks_keep_the_first_of_two_equal_strains():
         solution = SimpleNamespace(
             strain=0.125 + error,
             strangeness=0,
+            changes=(0, 0),
             min_contact=0.9,
             cell=np.diag([2.0, 2.0, 2.0 + np.sign(error) * 0.01]),
         )
@@ -96,6 +97,8 @@ def test_mixed_blocks_keep_the_first_of_two_equal_strains():
 
     first, other = choice(1e-12), choice(-1e-12)
     assert arranger.best_first([first, other])[0] is first
+    first.solution.changes = (1, 0)
+    assert arranger.best_first([first, other])[0] is other
 
 
 def test_equal_partial_wirings_keep_their_order():
@@ -104,12 +107,18 @@ def test_equal_partial_wirings_keep_their_order():
     def state(error):
         """A fit on the boundary between two rounded costs."""
         return SimpleNamespace(
-            cell=np.eye(3), misfit=0.0125 + error, strangeness=0, prior=0
+            cell=np.eye(3),
+            misfit=0.0125 + error,
+            strangeness=0,
+            changes=(0, 0),
+            prior=0,
         )
 
     first, other = state(1e-12), state(-1e-12)
     task = SimpleNamespace(cell=np.eye(3))
     assert wiring.Puzzle._best(task, [first, other])[0] is first
+    first.changes = (1, 0)
+    assert wiring.Puzzle._best(task, [first, other])[0] is other
 
 
 @pytest.mark.parametrize("bend,strain", [(5 - 1e-12, 0.5), (4, 1 - 1e-12)])

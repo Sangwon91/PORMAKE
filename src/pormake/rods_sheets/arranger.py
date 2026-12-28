@@ -192,7 +192,10 @@ class Arranger(ABC):
                 break
             found.extend((draft, wiring) for wiring in wirings)
         order = ranked(
-            found, (lambda pair: pair[1].misfit + pair[1].strangeness, 1e-3)
+            found,
+            (lambda pair: pair[1].misfit + pair[1].strangeness, 1e-3),
+            (lambda pair: pair[1].changes[0], 0),
+            (lambda pair: pair[1].changes[1], 0),
         )
         solved: list[Arrangement] = []
         worst: Solution | None = None
@@ -443,6 +446,8 @@ def best_first(arrangements: list[Arrangement]) -> list[Arrangement]:
             SAME_STRAIN,
         ),
         (lambda a: -a.solution.min_contact, SAME_CONTACT),
+        (lambda a: a.solution.changes[0], 0),
+        (lambda a: a.solution.changes[1], 0),
         (lambda a: abs(np.linalg.det(a.solution.cell)), 1.0),
     )
     kept: list[Arrangement] = []
