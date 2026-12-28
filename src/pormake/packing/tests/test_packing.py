@@ -3,6 +3,8 @@
 import copy
 import itertools
 import pickle
+from dataclasses import replace
+from types import SimpleNamespace
 
 import ase.neighborlist
 import numpy as np
@@ -13,7 +15,12 @@ import pormake as pm
 from pormake.assembly.contacts import CLASH_FRACTION, clash_radii
 from pormake.assembly.framework import Framework
 from pormake.packing.interpenetration import Nets
-from pormake.packing.stacked_layers import _layer_basis, find_layer
+from pormake.packing.stacked_layers import (
+    _cut_between,
+    _layer_basis,
+    _Standing,
+    find_layer,
+)
 from pormake.packing.surroundings import centered, simplest
 
 from .packing_checks import (
@@ -170,6 +177,18 @@ def test_a_node_of_a_staggered_layer_lies_above_the_pore(
     )
 
 
+@pytest.mark.parametrize("direction", [0, 30, 90, 180, 270])
+def test_slip_in_an_oblique_unequal_cell_is_given_in_angstrom(hcb, direction):
+    """Angles are from a. The length of b is irrelevant."""
+    plane = np.array([[4.0, 0, 0], [1, 7, 0]])
+    layer = replace(find_layer(hcb), plane=plane)
+    angle = np.deg2rad(direction)
+    expected = 2.5 * np.array([np.cos(angle), np.sin(angle), 0])
+    np.testing.assert_allclose(
+        layer.slipped(2.5, direction) @ plane, expected, atol=1e-12
+    )
+
+
 def test_the_slip_has_the_length_and_direction_that_were_asked_for(hcb):
     stacked = pm.stack_layers(hcb, "inclined", slip=2.5, direction=90)
     a, _, c = stacked.atoms.cell.array
@@ -266,6 +285,22 @@ def test_equal_layers_are_taken_apart_first(hcb, two_layers, stacking):
     assert len(stacked.atoms) == stacked.info["packing"]["copies"] * len(
         hcb.atoms
     )
+
+
+@pytest.mark.parametrize(
+    "height, move", [(4.8, False), (5.004, False), (5.1, True)]
+)
+def test_stack_begins_above_the_widest_gap(height, move):
+    """Keep the old origin if two gaps differ by less than 0.01 Å."""
+    layers = [
+        _Standing(z, z, z, SimpleNamespace(vertices=[i]))
+        for i, z in enumerate([0, height])
+    ]
+    cells = np.zeros((2, 3), int)
+    stacked = _cut_between(layers, 10, cells, np.array([0, 0, 1]))
+    expected = [height, 10] if move else [0, height]
+    assert [layer.mean for layer in stacked] == expected
+    np.testing.assert_array_equal(cells, [[0, 0, int(move)], [0, 0, 0]])
 
 
 def test_unevenly_spaced_layers_are_stacked_together(two_layers):

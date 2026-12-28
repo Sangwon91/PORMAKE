@@ -40,6 +40,10 @@ def test_symmetric_bent_linker_can_be_turned(error):
     planes = np.array([[0.0, 1.0, 0.0]] * 2)
     rest = np.arange(2), np.ones(2), CARBON * 2
     linker = Linker(Sites(points, directions, planes, *rest))
+    for shift in ([0, 0, 0], [2, -1, 4]):
+        moved = Linker(Sites(points + shift, directions, planes, *rest))
+        assert moved.has_equal_ends
+        assert moved.splits == [((0,), (1,))]
     assert linker.has_offset
     own = Ends(points[np.newaxis], directions[np.newaxis], planes[np.newaxis])
     targets = own._replace(directions=-own.directions)

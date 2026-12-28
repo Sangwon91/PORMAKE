@@ -6,6 +6,7 @@ import pytest
 from net_tools import TETRAGONAL, layer_net
 
 import pormake as pm
+from pormake.rods_sheets import block_net
 from pormake.rods_sheets.along_rods import AlongBlocks
 from pormake.rods_sheets.block_framework import (
     framework_of,
@@ -143,6 +144,23 @@ def test_nearly_parallel_arms_still_define_a_plane(mirror):
         np.testing.assert_allclose(turn.T @ turn, np.eye(3), atol=1e-12)
         places = arms @ turn
         assert np.allclose(places, arms) or np.allclose(places, arms[::-1])
+
+
+@pytest.mark.parametrize("given", [(), (0,), (1,), (0, 1)])
+def test_only_unspecified_turns_are_searched_again(given, monkeypatch):
+    """An explicit starting orientation leaves the search of turns."""
+    net = crossed()
+    cell, centers = regular_start(net)
+    turns = [np.eye(3) if k in given else None for k in range(2)]
+    relax = block_net.relax
+
+    def inspect(model, start, loose):
+        """Record which blocks are free at the start of relaxation."""
+        assert loose == [k for k in range(2) if k not in given]
+        return relax(model, start, loose)
+
+    monkeypatch.setattr(block_net, "relax", inspect)
+    solve(net, cell, centers, turns)
 
 
 def test_rods_across_each_other():

@@ -1,6 +1,7 @@
 """The least squares fit of rods, linkers and the cell."""
 
 import itertools
+from types import SimpleNamespace
 
 import numpy as np
 import pytest
@@ -11,7 +12,7 @@ from scipy.spatial.transform import Rotation
 from pormake.assembly.contacts import CLASH_FRACTION
 from pormake.blocks.periodic_index import load_periodic_block
 from pormake.rods_sheets import refinement
-from pormake.rods_sheets.combining import search
+from pormake.rods_sheets.combining import _close, search
 from pormake.rods_sheets.parallel_task import make_task
 from pormake.rods_sheets.periodic_builder import PeriodicBuilder
 from pormake.rods_sheets.refinement import (
@@ -172,8 +173,13 @@ def test_the_sums_say_the_same_as_all_connection_points(n_vectors, turns):
     )
 
 
+@pytest.mark.parametrize("weight", [START_WEIGHT, 0.25])
 @pytest.mark.parametrize(("n_vectors", "turns"), CASES)
-def test_the_refinement_knows_its_derivatives(n_vectors, turns):
+def test_the_refinement_knows_its_derivatives(
+    n_vectors, turns, weight, monkeypatch
+):
+    # A weak spring to the start can hide a wrong derivative in rounding.
+    monkeypatch.setattr(refinement, "START_WEIGHT", weight)
     joints = Joints(n_vectors, turns)
     rng = np.random.default_rng(2)
     joints.holds = rng.random((N_STARTS, N_LINKS))
@@ -281,6 +287,32 @@ def test_a_refinement_ends_when_the_time_is_over():
     with pytest.raises(TimeoutError):
         Joints(2, True).refinement().solve(check)
     assert n_steps == 3
+
+
+@pytest.mark.parametrize("reverse", [False, True])
+def test_two_alternating_layers_close_after_one_full_period(reverse):
+    """Two gaps of 3 Å and opposite slips give a vertical period of 6 Å."""
+    task = SimpleNamespace(
+        nodes=[0, 1],
+        lattice=np.array([[4, 0, 0], [0, 4, 0]]),
+        net_axes=[2],
+        block_axes=[0, 1],
+        edges=[],
+    )
+    state = SimpleNamespace(poses={}, joints={}, cost=0)
+    for i, sign in enumerate((1, -1)):
+        nodes = (i, 1 - i)
+        image = np.array([0, 0, i])
+        shift = np.array([sign * 1.5, 0, 3])
+        if reverse:
+            nodes, image, shift = nodes[::-1], -image, -shift
+        task.edges.append(SimpleNamespace(slot=i, nodes=nodes, image=image))
+        state.joints[i] = SimpleNamespace(
+            displacement=shift, links=[], changes=(0, 0)
+        )
+    result = _close(task, state)
+    np.testing.assert_allclose(result.positions[1], [1.5, 0, 3], atol=1e-10)
+    np.testing.assert_allclose(result.cell, np.diag([4, 4, 6]), atol=1e-10)
 
 
 def test_nothing_is_refined_without_a_start():
