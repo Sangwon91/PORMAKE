@@ -522,3 +522,25 @@ def test_images_must_agree_on_the_multiplicity_of_a_node():
     )
     with pytest.raises(NetConnectivityError, match="special position"):
         expand(net)
+
+
+@pytest.mark.parametrize("nearest", [False, True])
+def test_six_equal_neighbors_keep_their_slots(nearest):
+    """The length of the third diagonal may differ in the last bit."""
+
+    def layer(a):
+        """Create a triangular lattice with unlisted edges."""
+        return expand(
+            NetDescription(
+                name="hxl",
+                space_group="P6/mmm",
+                cell=(a, 1, 10, 90, 90, 120),
+                nodes=(NetNode("V1", 6, (0, 0, 0)),),
+                edges=(),
+                periodicity=2,
+                nearest_neighbors=nearest,
+            )
+        )
+
+    left, right = layer(1 - 1e-12), layer(1 + 1e-12)
+    np.testing.assert_array_equal(left.images, right.images)

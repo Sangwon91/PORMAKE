@@ -64,6 +64,10 @@ _RIVAL_MARGIN = 1.2
 # Allowance for rounding when lengths are compared.
 _LENGTH_TOLERANCE = 1.02
 
+# In the units of the net. Equal lengths can differ after converting cell
+# angles to vectors. The first image in the search then fixes the edge slots.
+_SAME_LENGTH = 1e-10
+
 # Largest deviation from 1 of the length of an edge that has unit length.
 _UNIT_TOLERANCE = 2e-3
 
@@ -111,9 +115,10 @@ def join_nearest(
         for pair in _nearest_pairs(net, node, vertex, vertices)
     ]
     # The edges are numbered from the shortest to the longest.
+    ordered = sorted(pairs, key=lambda pair: pair[0])
     orbits = [
         edge_orbit(symmetry, vertices, index, image)
-        for _, index, image in sorted(pairs, key=lambda pair: pair[0])
+        for _, index, image in _neighbors_in_order(ordered)
     ]
     if not orbits:
         raise net_error(net, "none of its nodes has a neighbor")
@@ -414,7 +419,7 @@ def _options_by_distance(
         key=lambda pair: pair[0],
     )
     short = itertools.takewhile(lambda pair: pair[0] <= longest, pairs)
-    options = _options(net, symmetry, vertices, short)
+    options = _options(net, symmetry, vertices, _neighbors_in_order(short))
     return list(itertools.islice(options, _MAX_OPTIONS_BY_DISTANCE))
 
 
@@ -614,6 +619,29 @@ def _pairs_from(
             np.array([vertex, index[k]]),
             np.stack([np.zeros(3, dtype=int), image[k]]),
         )
+
+
+def _neighbors_in_order(pairs: Iterable[_Pair]) -> Iterator[_Pair]:
+    """Break ties in a stream of neighbors sorted by increasing length.
+
+    The first edge of a symmetry orbit sets the slots and their directions.
+    Keep vertex order, then the order of translations in _surroundings.
+    This leaves the numbering of edges given by their centers alone.
+    """
+
+    def key(pair: _Pair) -> tuple[int, ...]:
+        """The two vertices and the image in meshgrid order."""
+        _, vertices, images = pair
+        x, y, z = images[1].tolist()
+        return (*vertices.tolist(), y, x, z)
+
+    group: list[_Pair] = []
+    for pair in pairs:
+        if group and pair[0] > group[0][0] + _SAME_LENGTH:
+            yield from sorted(group, key=key)
+            group.clear()
+        group.append(pair)
+    yield from sorted(group, key=key)
 
 
 def _surroundings(

@@ -18,6 +18,7 @@ from ..assembly.twist import STRETCH_WEIGHT, unit
 from ..blocks.periodic_block import Block, PeriodicBlock
 from .block_net import PeriodicBuildError, Solution, solve
 from .mixed_arrangement import Arrangement, Origin
+from .periodic_joints import ranked
 from .small_net import SmallNet
 from .wiring import (
     N_SOLVED,
@@ -178,7 +179,7 @@ class Arranger(ABC):
         PeriodicBuildError
             If none does.
         """
-        found: list[tuple[float, int, Draft, Wiring]] = []
+        found: list[tuple[Draft, Wiring]] = []
         # Whole groups of cut bonds give another way to wire a layer.
         # Keep completed drafts if the next one has too many choices.
         work = self._work()
@@ -189,14 +190,13 @@ class Arranger(ABC):
                 if not found:
                     raise
                 break
-            for wiring in wirings:
-                # Rounded one by one, so that rounding is the same for equal ones.
-                misfit = round(wiring.misfit, 3) + round(wiring.strangeness, 3)
-                found.append((round(misfit, 3), len(found), draft, wiring))
-        found.sort(key=lambda item: item[:2])
+            found.extend((draft, wiring) for wiring in wirings)
+        order = ranked(
+            found, (lambda pair: pair[1].misfit + pair[1].strangeness, 1e-3)
+        )
         solved: list[Arrangement] = []
         worst: Solution | None = None
-        for _, _, draft, wiring in found[:N_SOLVED]:
+        for draft, wiring in order[:N_SOLVED]:
             self.check()
             turns = [
                 None if len(ends) == 2 and not len(rows) else turn
@@ -433,22 +433,22 @@ class Arranger(ABC):
 
 def best_first(arrangements: list[Arrangement]) -> list[Arrangement]:
     """Sort arrangements and leave out copies."""
-    order = sorted(
-        range(len(arrangements)),
-        key=lambda k: (
-            (s := arrangements[k].solution).min_contact < CLASH_FRACTION,
-            round(s.strain / SAME_STRAIN)
-            + round(STRETCH_WEIGHT * s.strangeness / SAME_STRAIN),
-            round(-s.min_contact / SAME_CONTACT),
-            round(abs(np.linalg.det(s.cell))),
-            k,
+    order = ranked(
+        arrangements,
+        (lambda a: a.solution.min_contact < CLASH_FRACTION, 0),
+        (
+            lambda a: (
+                a.solution.strain + STRETCH_WEIGHT * a.solution.strangeness
+            ),
+            SAME_STRAIN,
         ),
+        (lambda a: -a.solution.min_contact, SAME_CONTACT),
+        (lambda a: abs(np.linalg.det(a.solution.cell)), 1.0),
     )
     kept: list[Arrangement] = []
-    for k in order:
-        found = arrangements[k].solution
-        if not any(_are_same(found, other.solution) for other in kept):
-            kept.append(arrangements[k])
+    for found in order:
+        if not any(_are_same(found.solution, other.solution) for other in kept):
+            kept.append(found)
     return kept
 
 

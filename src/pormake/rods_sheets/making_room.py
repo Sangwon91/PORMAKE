@@ -35,6 +35,8 @@ SAME_CONTACT = 0.01
 # Arrangements whose closest contacts are equal are crowded alike within this. It is
 # what one more contact at 90 % of the van der Waals radii adds.
 SAME_CROWDING = 0.01
+# Degrees. Much less than one step in the search for a turn.
+SAME_BEND = 1e-4
 
 
 def without_overlap(task: ParallelTask, solution: Solution) -> Solution:
@@ -101,7 +103,7 @@ def make_room(
     bent = []
     for solution, turned in tight:
         found = _bent_to_fit(task, solution)
-        if found is not None and _strain(task, found) < limit:
+        if found is not None and _strain(task, found) < limit - SCORE_TOLERANCE:
             bent.append(found)
             overlapping = [s for s in overlapping if s is not turned]
     return bent, overlapping
@@ -120,9 +122,9 @@ def better_turn(
             continue
         turned = without_overlap(task, solution)
         if (
-            largest_bend(task, turned) < bend
+            largest_bend(task, turned) < bend - SAME_BEND
             and find_contact(task, turned) > room + SAME_CONTACT
-            and _strain(task, turned) < strain
+            and _strain(task, turned) < strain - SCORE_TOLERANCE
         ):
             better.append(turned)
     if not better:

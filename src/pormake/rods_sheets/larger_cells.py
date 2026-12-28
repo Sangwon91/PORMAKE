@@ -38,6 +38,7 @@ from .copies import distinct
 from .junctions import largest_bend
 from .layouts import Solution
 from .making_room import find_contact
+from .overlays import SAME_MISFIT
 from .parallel_task import ParallelTask, make_task
 from .small_cell import fold_task, unfold
 
@@ -78,7 +79,7 @@ class Arranged:
 
     def only_better_than(self, misfit: float) -> "Arranged":
         """Return this without what is not worth the size of the cell."""
-        limit = WORTH * misfit * math.prod(self.cells)
+        limit = (WORTH * misfit - SAME_MISFIT) * math.prod(self.cells)
         free = [solution for solution in self.free if solution.misfit <= limit]
         return replace(self, free=free, overlapping=[])
 
@@ -199,7 +200,7 @@ def _best_larger(
                     return best
                 continue
             found = Arranged(larger, free, overlapping, cells)
-            if best is None or found.misfit < WORTH * best.misfit:
+            if best is None or found.misfit < WORTH * best.misfit - SAME_MISFIT:
                 best = found
         if best is not None and best.suits:
             break
