@@ -104,13 +104,18 @@ class Whole:
         is_cap = self.is_stand_in[self.owners.slots[ends]]
         return set(ends[is_cap[:, ::-1]].tolist())
 
-    def find_cuts(self, gone: NDArray[np.bool_]) -> dict[int, list[Cut]]:
+    def find_cuts(
+        self, gone: NDArray[np.bool_], capped: Collection[int]
+    ) -> dict[int, list[Cut]]:
         """Return the bonds between missing blocks and atoms that stay.
 
         Parameters
         ----------
         gone : numpy.ndarray of bool, shape (n_atoms,)
             Which atoms are taken out.
+        capped : collection of int
+            The numbers of the blocks that caps take the place of. For others, it
+            does not matter where the bonds were.
 
         Returns
         -------
@@ -137,6 +142,7 @@ class Whole:
         return {
             number: _match_ends(self.blocks[number][1], cuts)
             for number, cuts in found.items()
+            if number in capped
         }
 
 
@@ -170,6 +176,11 @@ def _match_ends(
     # No bond is as long as this.
     away[held[:, None] != anchors] += 1e6
     rows, ends = linear_sum_assignment(away)
+    if block.has_several_bonds and len(cuts) > len(points):
+        raise ValueError(
+            f"A connection point of {block.name} represents several bonds, and a "
+            "cap closes only one. Use cap=None to leave them open"
+        )
     if len(rows) < len(cuts) or away[rows, ends].max() > 1e5:
         raise ValueError(
             f"{block.name} has a bond where it has no connection point, so it "

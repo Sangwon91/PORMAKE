@@ -22,6 +22,8 @@ from typing import TYPE_CHECKING
 import numpy as np
 from numpy.typing import ArrayLike, NDArray
 
+from ..platform.input_checks import check_type
+
 # Shells of how many vertices are counted at once. Bounds the memory.
 _ORIGINS_AT_ONCE = 100
 
@@ -262,7 +264,14 @@ def components(graph: PeriodicGraph) -> list[Component]:
     -------
     list of Component
         The pieces, in the order of their first vertices.
+
+    Raises
+    ------
+    TypeError
+        If something else than a graph is given.
     """
+    wanted = "a PeriodicGraph, which graph_from_topology makes from a Topology"
+    check_type(graph, PeriodicGraph, wanted)
     numbers, cells, cycles = walk(graph)
     pieces = []
     for number in range(numbers.max(initial=-1) + 1):

@@ -73,8 +73,11 @@ def check_positions(positions: NDArray[np.float64], owner: str) -> None:
     Raises
     ------
     ValueError
-        If a coordinate is infinite, not a number, or beyond ``FARTHEST``.
+        If there are no atoms, or a coordinate is infinite, not a number, or
+        beyond ``FARTHEST``.
     """
+    if not len(positions):
+        raise ValueError(f"{owner} has no atoms")
     lost = np.flatnonzero(~np.isfinite(positions).all(axis=1))
     if lost.size:
         raise ValueError(

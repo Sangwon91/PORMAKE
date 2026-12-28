@@ -421,6 +421,27 @@ def test_an_unusual_type_of_a_bond_gives_a_warning(warnings_of):
     assert said.startswith("odd: 'W' is no usual type of a bond")
 
 
+def test_a_bond_listed_in_both_directions_counts_once():
+    """Some programs write every bond from both of its atoms."""
+    atoms = ase.Atoms("XCCX", [(x, 0, 0) for x in (-0.7, 0, 1.3, 2.0)])
+    bonds = [(0, 1), (1, 2), (2, 1), (2, 3), (1, 2)]
+    block = pormake.BuildingBlock.from_atoms(
+        atoms, "ethene", bonds, ["S", "D", "D", "S", "D"]
+    )
+    assert block.bonds.tolist() == [[0, 1], [1, 2], [2, 3]]
+    assert block.bond_types == ["S", "D", "S"]
+
+
+def test_a_bond_of_two_types_is_refused():
+    """Nobody could tell which one is right."""
+    atoms = ase.Atoms("XCCX", [(x, 0, 0) for x in (-0.7, 0, 1.3, 2.0)])
+    bonds = [(0, 1), (1, 2), (2, 1), (2, 3)]
+    with pytest.raises(ValueError, match="1 and 2 is listed as D and as S"):
+        pormake.BuildingBlock.from_atoms(
+            atoms, "ethene", bonds, ["S", "D", "S", "S"]
+        )
+
+
 def test_the_blocks_of_the_database_have_no_defects(database):
     """This includes blocks of open ends only, and those with one point."""
     refuse_defects(map(database.get_bb, database.bb_list))

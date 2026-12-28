@@ -223,7 +223,7 @@ the older decomposer. Please check these points:
   does this for all blocks of a structure, and `info["symmetrized"]` says how far atoms moved. It
   is off by default: of 52 structures, 18 gained symmetry and none lost any, but the strain fell
   in 6 and rose in 9, and structures of known materials did not come closer to their crystals.
-- Single-atom nodes for any element, by name: `N_octahedral_Fe`, `N_square_Cu`. There are 14
+- Single-atom nodes for any element, by name: `N_octahedral_Fe`, `N_square_Cu`. There are 15
   coordination geometries with 2 to 12 neighbors. For 46 metals, the bonds are as long as in
   crystals. `pormake.single_atom` makes such nodes with another distance of the connection points.
   The web page offers them under **Single atom of any element**.
@@ -532,9 +532,9 @@ the older decomposer. Please check these points:
 
 - Damaged files of building blocks are refused with the number of the wrong line. Before, a file
   with fewer atoms than its first line says was read without a word, and other slips ended in
-  errors of Python such as `KeyError`. A bond with an index that no atom has is refused as well,
-  and so is a block with an atom more than 20 Å away from all others, which filled the memory
-  during a build. A bond that is much too long, and a bond type that CIF files do not have, give a
+  errors of Python such as `KeyError`. A block without atoms or a bond with an index that no atom
+  has is refused as well, and so is a block with an atom more than 20 Å away from all others, which
+  filled the memory during a build. A bond that is much too long, and a bond type that CIF files do not have, give a
   warning. The web page shows such warnings when you add a file.
 - `decompose` keeps both metal–carbon bonds when a metal binds the face of a ring or the
   side of an alkyne. It distinguishes split oxygen sites from dioxygen and water, rules out
@@ -578,7 +578,11 @@ the older decomposer. Please check these points:
 - `Topology.write_cif` failed for supercells, and for nets with more types than there
   are chemical elements.
 - Importing PORMAKE no longer fails in a directory that is not writable.
-- Bonds that 81 building blocks listed twice appeared twice in CIF files.
+- Bonds that 81 building blocks listed twice appeared twice in CIF files. The same happened for
+  your own blocks if a program had written each bond from both of its atoms. A block now holds
+  every bond once, and a bond listed with two different types is refused.
+- A bond type with a special character, such as `#`, made CIF files that no program could read. It
+  is now written in quotes.
 - `BuildingBlock` raises `TypeError` for an invalid `has_metal`.
 - `MOFDecomposer.connecting_bonds` failed when it was read first.
 - `Builder` no longer fails with `LinAlgError: Eigenvalues did not converge` for bent linkers in
