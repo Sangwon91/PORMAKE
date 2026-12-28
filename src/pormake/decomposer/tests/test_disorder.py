@@ -14,7 +14,7 @@ from pormake.decomposer.connecting import repeats
 from pormake.decomposer.crystal import read_crystal
 from pormake.decomposer.positions import Positions
 from pormake.decomposer.puzzle import Puzzle
-from pormake.decomposer.selection import select
+from pormake.decomposer.selection import cost_of, select
 
 
 @pytest.mark.parametrize("kept", [(False, False), (False, True), (True, True)])
@@ -955,3 +955,18 @@ def test_only_unequally_occupied_partial_sites_weaken_a_bond():
     for shares in [(0.5, 0.521), (0.8, 0.2)]:
         sites.occupancies[:] = shares
         assert 0 < puzzle._gain(0, 1, 1.0) == puzzle._gain(1, 0, 1.0) < full
+
+
+def test_exactly_one_of_the_alternative_positions_completes_a_site():
+    """A missing site costs more than either position, and both cannot stay."""
+    atoms = ase.Atoms("O2", [(0, 0, 0), (3, 0, 0)], cell=[12] * 3, pbc=True)
+    puzzle = Puzzle(positions_of(atoms), [0, 1])
+    problem = puzzle.problem
+    one = np.array([True, False])
+    neither = np.zeros(2, dtype=bool)
+    before = cost_of(problem, one)
+    empty = cost_of(problem, neither)
+    puzzle.take_one_of_each([[1, 0, 1]])
+    assert cost_of(problem, one) == cost_of(problem, ~one) == before
+    assert cost_of(problem, neither) > empty
+    assert np.isinf(cost_of(problem, ~neither))

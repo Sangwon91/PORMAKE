@@ -14,13 +14,14 @@ from pormake.assembly.methyl import find_methyls
 from pormake.decomposer import proof
 from pormake.decomposer.crystal import Crystal
 from pormake.decomposer.matching import fit
-from pormake.decomposer.network import Step
+from pormake.decomposer.network import NetEdge, Network, Step
 from pormake.decomposer.proof import SETTLED
 from pormake.decomposer.rebuild import (
     Slot,
     _chains,
     build_again,
     build_from_slots,
+    with_single_edges,
 )
 from pormake.decomposer.units import End, Fragment
 from pormake.platform.time_limit import TimeIsOver
@@ -262,3 +263,26 @@ def test_only_new_materials_settle(zif8):
     other = parts.replace({"linker1": database.get_bb("E_imidazolate")})
     assert other.build(net="ideal").info["settled"]
     assert parts.build().info["strain"] == 0
+
+
+@pytest.mark.parametrize("reverse", [False, True])
+def test_parallel_edges_are_distinguished_by_their_cells(reverse):
+    """Only a linker can separate two paths to the very same neighbor."""
+    bond = ((0, 0),)
+    home, away = (0, 0, 0), (1, 0, 0)
+    edge = NetEdge((0, 1), away, (), (bond,))
+    other = NetEdge((1, 0), (-1, 0, 0), (), (bond,)) if reverse else edge
+    net = Network(None, [0, 1], [edge, other], np.eye(3, dtype=int))
+    with pytest.raises(
+        pm.DecompositionError, match="bonded directly in several places"
+    ):
+        with_single_edges(net)
+    distinct = replace(net, edges=[edge, replace(other, cell=home)])
+    assert with_single_edges(distinct) is distinct
+    path = replace(other, steps=(Step(2, home),), bonds=(bond, bond))
+    split = with_single_edges(replace(net, edges=[edge, path]))
+    assert split.vertices == [0, 1, 2]
+    assert len(split.edges) == 3
+    assert all(not e.steps for e in split.edges)
+    assert split.edges[1].cell == home
+    assert split.edges[2].cell == other.cell

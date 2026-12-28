@@ -8,6 +8,8 @@ import pytest
 
 import pormake as pm
 from pormake.decomposer import DecompositionError
+from pormake.decomposer.graph import BondGraph
+from pormake.decomposer.hydrogen_bonds import _accepts
 
 # The dimer of a carboxylic acid along x, from one carbon atom next to the acid
 # to the other one. Distances as in terephthalic acid.
@@ -91,3 +93,20 @@ def test_a_framework_needs_no_hydrogen_bonds():
     )
     parts = pm.decompose(built, hydrogen_bonds=True)
     assert {u.known_as for u in parts.units} == {"N16", "E14"}
+
+
+@pytest.mark.parametrize(
+    ("number", "neighbors", "accepts"),
+    [(8, 2, True), (7, 2, True), (7, 3, False), (7, 4, False)],
+)
+def test_hydrogen_bond_acceptors_depend_on_their_own_neighbors(
+    number, neighbors, accepts
+):
+    """Pyridine nitrogen accepts, while three-coordinate nitrogen is excluded."""
+    atoms = [6] * neighbors + [number]
+    graph = BondGraph(
+        len(atoms),
+        [(i, neighbors) for i in range(neighbors)],
+        [(0, 0, 0)] * neighbors,
+    )
+    assert _accepts(graph, atoms, neighbors) == accepts
