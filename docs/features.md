@@ -29,7 +29,7 @@ This happens automatically. The same script as before gives a better structure, 
 | Lets all blocks settle together with the cell until their bonds are right | 1.0 | `Builder.build(settle=)`, `info["settled"]`, `info["before_settling"]` | `--no-settle` | More options | [ZIF-8](examples.md#13-bent-linkers-zif-8) |
 | Uses a supercell of the net if the blocks need one | 1.0 | `Builder.build(max_enlarged_atoms=)`, `PeriodicBuilder.build(max_enlarged_atoms=)`, `info["supercell"]` | `--max-enlarged-atoms` | More options | [MOF-5](examples.md#9-orientation-of-linkers-and-nodes-mof-5) |
 | Uses the mirror image of a chiral block where it fits better | 0.2 | `Builder.build(mirror=)`, `PeriodicBuilder.build(mirror=)`, `info["mirrored"]` | `--mirror` | More options | [Rods](examples.md#11-rods-and-sheets) |
-| Reports what does not fit, in numbers and in words | 1.0 | `find_doubts`, `info["strain"]`, `info["max_rmsd"]`, `info["max_joint_length"]`, `info["min_contact"]`, `info["max_twist"]`, `info["loose_cell"]` | printed after a build | All numbers | [Numbers of a build](examples.md#numbers-of-a-build) |
+| Reports poor fits and changes of partner element at cut bonds | 1.0 | `find_doubts`, `info["strain"]`, `info["max_rmsd"]`, `info["max_joint_length"]`, `info["min_contact"]`, `info["max_twist"]`, `info["loose_cell"]` | printed after a build | All numbers | [Numbers of a build](examples.md#numbers-of-a-build) |
 | Adds atoms that the crystal structures of some blocks lacked. Can be turned off | 1.0 | `Database(repaired=)` | | | [List of changes](../CHANGELOG.md#corrected-building-blocks) |
 | Makes blocks exactly symmetric, only on request | 1.0 | `Builder.build(symmetrize=)`, `BuildingBlock.find_symmetry`, `BuildingBlock.symmetrized` | `--symmetrize` | More options | [Exact symmetry](examples.md#16-blocks-with-exact-symmetry) |
 | Builds the same arrangement again, or one that you specify | 0.2 | `Builder.build(permutations=)`, `info["permutations"]` | | Turn a block in the 3D view | [MOF-5](examples.md#9-orientation-of-linkers-and-nodes-mof-5) |
@@ -90,7 +90,7 @@ PORMAKE does not know which defects, how many interpenetrating nets, or which st
 | Ranks the blocks that could take the place of a unit | 1.0 | `Decomposition.rank_blocks` | | Find the best | [Taking a crystal apart](examples.md#14-taking-a-crystal-apart) |
 | Cuts by another convention, or at bonds that you choose | 1.0 | `decompose(convention=)`, `Decomposition.nets`, `decompose(block=)`, `cut_blocks` | | Nets under other conventions, Cut by hand | [Taking a crystal apart](examples.md#14-taking-a-crystal-apart) |
 | Reads disordered and incomplete files | 1.0 | `decompose(ambiguous=)`, `decompose(solvent=)`, `decompose(hydrogen=)`, `decompose(bonds=)`, `decompose(hydrogen_bonds=)`, `DecompositionError` | | More options | [Taking a crystal apart](examples.md#14-taking-a-crystal-apart) |
-| Saves blocks and net for later | 1.0 | `Decomposition.write` | | Download all | [Taking a crystal apart](examples.md#14-taking-a-crystal-apart) |
+| Saves the net and blocks with the partners at each cut | 1.0 | `Decomposition.write` | | Download all | [Taking a crystal apart](examples.md#14-taking-a-crystal-apart) |
 
 ## 6. Can I work without a script, or with thousands of structures?
 

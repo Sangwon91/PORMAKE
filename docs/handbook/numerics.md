@@ -154,8 +154,28 @@ angle. All weights below are relative to the first term.
 
 ## Orientation of nodes
 
+For blocks with recorded cuts, the finite builder first compares the number
+of bonds at each joint, then the elements of the partners, then their other
+neighbors. Each end that knows its partner has one vote. For a pairing of
+`n` bonds, a change of element costs `2n + 1` so it outweighs all changes
+of surroundings. Over the net the base for each priority is twice the
+number of listed ends plus one. This also covers an atom facing several
+partners. A constant cost on an edge cannot decide its direction. If the
+usual geometry search proposes an arrangement with the same cost, its
+order of the fits breaks the tie.
+
+When matching directions by cosines, one change costs more than the largest
+possible difference of their sums, twice the degree of the node. The search
+also keeps the orders suggested by geometry alone. When pairing atoms at
+a point, one change costs more than the largest possible sum of squared
+distances. If one pair of atoms would occur twice, an integer assignment
+limits each pair to one bond. The cache of 4096 point comparisons in
+`partner_orders.py` saves solving the same assignment at repeated slots.
+
 | Constant | Value | Place | Meaning and reason |
 | --- | --- | --- | --- |
+| `MAX_PARTNER_RMSD` | 1.0 | `src/pormake/assembly/partner_orders.py` | Keep patterns up to this RMSD, or the best fit if worse. A chord of one on the unit sphere spans 60 degrees. This permits distorted nodes while ruling out grossly misdirected arms. |
+| `MAX_PATTERNS` | 128 | `src/pormake/assembly/partner_orders.py` | At most this many assignments of point kinds per node, ranked by the changes needed with freely turning neighbors, then fit. Each table for a pair of nodes takes at most 128 KiB. |
 | `MAX_POINTS_FOR_ALL_ORDERS` | 6 | `src/pormake/assembly/fits.py` | Up to this many connection points, all orders are tried, at most 720. With more, pairs of points are laid over each other to find the orders worth trying |
 | `N_PAIRS` | 10 | `src/pormake/assembly/fits.py` | How many pairs of points are laid over each pair of directions then. One finds the best fit of 98 % of all blocks and slots, ten of all but 1 in 5000 |
 | `MAX_PAIR_COSINE` | 0.99 | `src/pormake/assembly/fits.py` | Two directions closer to one line than this do not fix a rotation, so they are no pair |
@@ -529,6 +549,7 @@ chooses what is built, and then the strain decides.
 
 | Constant | Value | Place | Meaning and reason |
 | --- | --- | --- | --- |
+| `CHANGED_ELEMENT`, `CHANGED_NEIGHBORS` | 1.0, 0.04 | `src/pormake/rods_sheets/joint_lengths.py` | In the search for parallel rods and sheets, a change of partner element costs as much as a gap of 1 ångström, beyond the limit of a joint. A change of its other neighbors costs as much as a small gap of 0.2 ångström. Among arrangements with room, prefer fewer changes of element. If all have overlaps, compare the changes per cell of the net before discarding larger cells. |
 | `SAME_ARM` | 0.05 | `src/pormake/rods_sheets/joint_lengths.py` | Two connection points as far from their atoms (ångström) are the halves of one bond, which then has the sum of both. Rigid copies fitted by all their atoms keep the turn of the crystal when their shared points already meet this closely. |
 | `METAL_RANGE`, `OTHER_RANGE` | 0.8 to 1.3, 0.95 to 1.05 | `src/pormake/rods_sheets/joint_lengths.py` | A bond that was cut tells the length of a new one if it is as long as bonds of the two new elements are, relative to the sum of their covalent radii. In the bundled rods and sheets, bonds of metal atoms to N and O have 0.83 to 1.29 times this sum. Without such a bond, the radii are added up |
 | `SOUND_RANGE` | 0.82 to 1.18 | `src/pormake/rods_sheets/joint_lengths.py` | A bond outside gets a warning. For metal atoms it is `METAL_RANGE`. Double bonds have 0.87 times the sum |

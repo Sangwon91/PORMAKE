@@ -108,7 +108,8 @@ at the mean of their midpoints. In a [bundled chelate](data-sources.md#two-donor
 the bonds are divided at the covalent radii of the donors before averaging.
 `BuildingBlock.holders` lists the atoms on this side of each point, once per bond.
 One atom facing several takes them all. With several on both sides, the counts must
-agree. The builder pairs the entries to minimise the sum of squared bond lengths.
+agree. Among pairings that preserve the same number of partners, the builder
+prefers the one with the smallest sum of squared bond lengths.
 Each pair can occur only once. The [file format](data-sources.md#building-block-files)
 records every entry.
 
@@ -329,9 +330,19 @@ saves with the blocks, so reading it needs no catalogue of nets.
 
 Parallel linkers become nodes of degree two. A chain of linkers gets a separate
 topology for the recipe, with a node for each linker in the chain. This leaves
-the slot of the whole chain in `parts.net.topology` intact. A build by type
-recovers neighbors, but the net alone leaves the assignment of connection
-points to neighbors open.
+the slot of the whole chain in `parts.net.topology` intact.
+
+The net says who is next to whom. To choose which end of a cyanide faces a
+metal, the builder can also use the bonds recorded on the blocks. If the metal
+was bonded to N, it prefers the N end even on a new linker. Among N atoms,
+it prefers one with the same neighbors inside the linker. An explicit
+permutation takes precedence. The log and `find_doubts` list bonds where a
+partner element changed. A change of surroundings alone needs no warning.
+
+Each unit records the cuts of its representative copy. Other copies in the
+same crystal can have different partners, and two atoms can have the same
+surroundings. Use `parts.build()` to keep the assignment of every bond in
+the crystal.
 
 A **proof** consists of five **checks**. The first two say whether the decomposition is
 right. The blocks are laid back into the crystal, where they have to hold every atom and bond
