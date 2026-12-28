@@ -120,7 +120,10 @@ def decompose(
     >>> import pormake as pm
     >>> parts = pm.decompose("HKUST-1.cif")
     >>> print(parts.summary())
-    >>> parts.verify().max_displacement
+    HKUST-1, cut by the convention 'blocks'
+    ...
+    >>> round(parts.verify().max_displacement, 1)
+    0.0
     """
     check_options(
         {
@@ -465,6 +468,15 @@ class Decomposition:
             For each framework, whether the blocks and net match the crystal,
             and how closely the rebuilt structure matches the crystal using both
             the extracted net and the ideal net.
+
+        Examples
+        --------
+        >>> import pormake as pm
+        >>> parts = pm.decompose("MOF-5.cif")
+        >>> parts.verify()
+        Proof: reproduced, largest displacement 0.000 Å, cell change 0.00 %
+
+        ``print(parts.verify())`` says what was compared.
         """
         if self.proof is None or (
             self.proof.is_cut and self.proof.seconds < seconds
@@ -524,6 +536,16 @@ class Decomposition:
         -------
         Design
             The modified material. Its method ``build`` makes the structure.
+
+        Examples
+        --------
+        >>> import pormake as pm
+        >>> parts = pm.decompose("MOF-5.cif")
+        >>> [(unit.name, unit.known_as) for unit in parts.units]
+        [('node1', 'N16'), ('linker1', 'E14')]
+        >>> longer = parts.replace({"E14": pm.Database().get_bb("E34")})
+        >>> longer.build().atoms.cell.lengths().round(1)
+        array([34.6, 34.6, 34.6])
         """
         return Design(self, {}).replace(blocks)
 
@@ -545,6 +567,15 @@ class Decomposition:
         Returns
         -------
         list of BlockFit
+
+        Examples
+        --------
+        >>> import pormake as pm
+        >>> parts = pm.decompose("MOF-5.cif")
+        >>> best = parts.rank_blocks("linker1", n_built=3)
+        >>> [(fit.name, round(fit.strain, 1)) for fit in best[:3]]
+        [('E151', 0.0), ('E14', 0.0), ('E72', 0.2)]
+        >>> framework = parts.replace({"linker1": best[0].block}).build()
         """
         design = Design(self, {})
         return design.rank_blocks(name, blocks, n_built=n_built, **options)

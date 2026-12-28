@@ -277,9 +277,10 @@ class Database:
 
         Examples
         --------
-        >>> found = Database().find_topologies([3, 4], periodicity=3)
+        >>> import pormake as pm
+        >>> found = pm.Database().find_topologies([3, 4], periodicity=3)
         >>> [net.name for net in found[:5]]
-        ['bor', 'ctn', 'pto', 'tbo', 'dmd']
+        ['bor', 'ctn', 'mhq', 'pto', 'tbo']
         """
         match coordination_numbers:
             case int() | Integral():

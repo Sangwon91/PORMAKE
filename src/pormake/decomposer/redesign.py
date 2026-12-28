@@ -169,9 +169,11 @@ class Design:
 
         Examples
         --------
-        >>> parts = pm.decompose("UiO-66.cif")
-        >>> best = parts.rank_blocks("linker1")[0]
-        >>> framework = parts.replace({"linker1": best.block}).build()
+        >>> import pormake as pm
+        >>> parts = pm.decompose("MOF-5.cif")
+        >>> longer = parts.replace({"linker1": pm.Database().get_bb("E34")})
+        >>> [fit.name for fit in longer.rank_blocks("node1", n_built=3)[:3]]
+        ['N16', 'N214', 'N577']
         """
         *_, fits = self.rank_blocks_in_steps(
             name, blocks, n_built=n_built, **options

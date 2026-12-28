@@ -47,8 +47,9 @@ places, in this order:
 1. **Link to it.** This is right whenever the reader can follow the link.
 2. **Make it from its owner**, as the release notes are made from the changelog.
 3. **Repeat it and test it.** `tests/test_readme.py` runs the code of the README and compares what
-   it prints, `tests/test_skill.py` does so for the skill, and `tests/test_features.py` compares
-   [features.md](../features.md) with the functions that there are.
+   it prints, `tests/test_skill.py` does so for the skill, and `tests/test_docstrings.py` for the
+   docstrings. `tests/test_features.py` compares [features.md](../features.md) with the functions
+   that there are.
 
 If none of the three is possible, leave the fact out.
 
@@ -88,6 +89,8 @@ is safer.
 1. Say which of the six questions it answers. If none, it does not belong here.
 2. Write its docstring, and a line in [features.md](../features.md). `tests/test_features.py` fails
    without that line.
-3. Add an example if somebody could not use it after reading the docstring.
+3. Put an example into the docstring if the arguments come from other functions, or if one could guess
+   them wrongly. It begins with its imports, so that it can be copied, and `tests/test_docstrings.py`
+   runs it and compares what it prints. A longer one belongs in [examples.md](../examples.md).
 4. Change the skill if an agent would choose wrongly without knowing it.
 5. Leave the README as it is, unless one of its six answers has become wrong.

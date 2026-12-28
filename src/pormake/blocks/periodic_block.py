@@ -749,6 +749,28 @@ def cut_blocks(
     ------
     ValueError
         If a cut is not a bond, or a unit repeats in all three directions.
+
+    Examples
+    --------
+    The rods and linkers of MIL-53, by cutting between each carboxylate and its
+    benzene ring:
+
+    >>> import ase.io
+    >>> import pormake as pm
+    >>> from ase.neighborlist import neighbor_list
+    >>> crystal = ase.io.read("MIL-53-Cr.cif")
+    >>> carbon, _ = neighbor_list("ij", crystal, {("C", "O"): 1.5})
+    >>> carboxylates = {i for i in carbon if crystal[i].symbol == "C"}
+    >>> cuts = [
+    ...     (i, j)
+    ...     for i, j in zip(*neighbor_list("ij", crystal, {("C", "C"): 1.7}))
+    ...     if i in carboxylates and j not in carboxylates
+    ... ]
+    >>> rod, *_, linker = pm.cut_blocks(crystal, cuts)
+    >>> rod
+    PeriodicBlock: block0 (rod), # of connection points: 4
+    >>> linker
+    BuildingBlock: block5, # of connection points: 2
     """
     neighbors = list(_neighbors(crystal))
     separated = {frozenset((int(i), int(j))) for i, j in cuts}
