@@ -16,9 +16,10 @@ from functools import lru_cache
 from typing import NamedTuple
 
 import numpy as np
-from ase.data import atomic_numbers, chemical_symbols, covalent_radii
+from ase.data import chemical_symbols, covalent_radii
 from numpy.typing import NDArray
 
+from ..assembly.bond_lengths import METAL_RANGE, usual_length
 from ..assembly.bond_partners import End, points_of
 from ..blocks.building_block import BuildingBlock
 from ..blocks.metals import is_metal
@@ -34,40 +35,9 @@ SAME_ARM = 0.05
 CHANGED_ELEMENT = 1.0
 CHANGED_NEIGHBORS = 0.04
 
-# How long a bond is, relative to the sum of the covalent radii. For the bundled rods
-# and sheets, bonds of metal atoms to nitrogen and oxygen measure 0.83 to 1.29 times
-# this sum, as they depend on the charge and the number of neighbors. Those between
-# carbon and phosphorus or sulfur are within 5 %.
-METAL_RANGE = (0.8, 1.3)
+# How long a bond that was cut may be for two other elements, relative to the sum of
+# their covalent radii. Those between carbon and phosphorus or sulfur are within 5 %.
 OTHER_RANGE = (0.95, 1.05)
-
-# The same for a bond that needs no warning: double bonds are shorter by 13 %, and
-# bonds of phosphorus and sulfur to oxygen by 13 %, too.
-SOUND_RANGE = (0.82, 1.18)
-
-OXYGEN = atomic_numbers["O"]
-# These metals form double bonds to oxygen, as in vanadyl, molybdate and uranyl. In the
-# crystals of CoRE MOF 2019 such bonds are as short as 0.67 times the sum of the radii.
-OXO_METALS = frozenset(
-    atomic_numbers[symbol]
-    for symbol in [
-        "V",
-        "Cr",
-        "Mn",
-        "Nb",
-        "Mo",
-        "Tc",
-        "Ru",
-        "Ta",
-        "W",
-        "Re",
-        "Os",
-        "U",
-        "Np",
-        "Pu",
-    ]
-)
-SHORTEST_OXO = 0.66
 
 
 class Arm(NamedTuple):
@@ -197,22 +167,6 @@ def strangeness(one: Arm, other: Arm) -> float:
         + (2 * one.length - usual) ** 2
         + (2 * other.length - usual) ** 2
     )
-
-
-def usual_length(one: int, other: int) -> float:
-    """Return the sum of the covalent radii of two elements (angstrom)."""
-    return float(covalent_radii[one] + covalent_radii[other])
-
-
-def is_sound(one: int, other: int, length: float) -> bool:
-    """Return whether two elements form bonds of about this length."""
-    low, high = SOUND_RANGE
-    if is_metal(one) or is_metal(other):
-        low, high = METAL_RANGE
-    if OXYGEN in (one, other) and not OXO_METALS.isdisjoint((one, other)):
-        low = SHORTEST_OXO
-    usual = usual_length(one, other)
-    return low * usual <= length <= high * usual
 
 
 def total_strangeness(pairs: Iterable[tuple[Arm, Arm]]) -> float:

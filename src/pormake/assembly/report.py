@@ -13,6 +13,7 @@ from numpy.typing import NDArray
 from ..blocks.building_block import BuildingBlock
 from ..nets.topology import Topology
 from ..platform.log import logger
+from .bond_lengths import describe_odd_lengths
 from .bond_partners import End, describe_changes, on_bonds, points_of
 from .cells import Structure
 from .donors import describe_carbon_on_metals
@@ -122,6 +123,7 @@ def describe_doubts(
         *changes,
         *_describe_poor_fits(topology, draft, suited),
         *_describe_long_joints(topology, draft.joint_lengths),
+        *_describe_odd_lengths(draft),
         *_describe_lonely_atoms(topology, draft),
         *_describe_carbon_on_metals(draft),
         *(
@@ -264,6 +266,19 @@ def _describe_long_joints(
         f"longest is {lengths.max():.2f} angstrom. The blocks do not suit the "
         "net and the structure is not usable."
     ]
+
+
+def _describe_odd_lengths(draft: Draft) -> list[str]:
+    """Name bonds between blocks that are too short or too long for them."""
+    symbols = draft.atoms.get_chemical_symbols()
+    # The bonds between blocks are the last ones.
+    joints = draft.bonds[len(draft.bonds) - len(draft.joint_lengths) :]
+    return describe_odd_lengths(
+        (symbols[i], symbols[j], length)
+        for (i, j), length in zip(
+            joints.tolist(), draft.joint_lengths.tolist(), strict=True
+        )
+    )
 
 
 def _describe_lonely_atoms(topology: Topology, draft: Draft) -> list[str]:

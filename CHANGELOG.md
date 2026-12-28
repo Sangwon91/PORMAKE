@@ -285,7 +285,8 @@ the older decomposer. Please check these points:
 - A warning if a linker that ends in carbon is bonded to a metal atom, such as `E14` on
   `N_octahedral_Fe`. Cyanide, carbonyl, alkynyl and carbene groups are known to bind there and
   give no warning.
-- Warnings about bonds between blocks that are longer than 3.5 Å, nets that can fold up, and cells
+- Warnings about bonds between blocks that are longer than 3.5 Å or unusual for their elements,
+  nets that can fold up, and cells
   that are too small for their atoms.
 - `maximal_subgroups`, `lower_symmetry` and `to_p1` split node and edge types by removing
   symmetry. They also work in a web browser (Pyodide), as does
