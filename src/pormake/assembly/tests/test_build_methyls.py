@@ -201,3 +201,19 @@ def test_crowded_groups_have_no_less_room(database):
     """Overlap comes before symmetry. Without it, 0.714 was the closest."""
     framework = build(database, "fcu", "N419", "E205")
     assert framework.info["min_contact"] > 0.725
+
+
+def test_equal_primitive_axes_keep_the_hydrogen_order(zif8):
+    """Equal body diagonals can exchange places in the reduced cell."""
+    blocks = zif8.info["located_bbs"]
+    cell = zif8.atoms.cell.array
+    expected = turn_together(blocks, cell)
+    for axis in np.eye(3):
+        other = turn_together(blocks, cell + 1e-11 * np.diag(axis))
+        for slot, block in expected.items():
+            np.testing.assert_allclose(
+                other[slot].atoms.positions,
+                block.atoms.positions,
+                rtol=0,
+                atol=SAME_PLACE,
+            )

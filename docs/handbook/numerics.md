@@ -227,6 +227,12 @@ because three methyl groups meet in each of its windows. Linkers that already di
 
 ## Methyl groups
 
+On a mirror plane, a rotation and a reflection can both carry the first
+group to its copy. They give the same three sites but can exchange hydrogen
+numbers. `methyl_choice.py` takes the rotation first. This keeps the order
+in ZIF-8 when equally short body diagonals exchange places in the primitive
+cell.
+
 `src/pormake/assembly/methyl_symmetry.py` turns the groups of a finished structure, and
 `src/pormake/assembly/atom_symmetry.py` finds the operations of its other atoms.
 
@@ -243,6 +249,7 @@ because three methyl groups meet in each of its windows. Linkers that already di
 | `REPULSION_WEIGHT` | 0.01 | `src/pormake/assembly/methyl_symmetry.py` | Weight of the inverse twelfth power of the distance, as a fraction of the van der Waals distance. It chooses between turns without any overlap, and is too small to cause one |
 | `SAME_CONTACT` | 0.002 | `src/pormake/assembly/methyl_choice.py` | If atoms overlap, a symmetric arrangement may have a closest contact that is lower by this. If it is even lower and the overlaps are more than before, the groups stay as they were |
 | `MIN_ARM`, `FADING`, `MIN_DIRECTION` | 0.3, 0.3, 0.05 | `src/pormake/assembly/methyl_symmetry.py` | Atoms closer to the axis of a group than the first (ångström) do not tell where 0 degrees is. The influence of others falls by a factor of e with every step of the second (ångström). If what is left is below the third, as a fraction, a mirror plane tells it |
+| `SAME_COMPONENT` | 1e-3 | `src/pormake/assembly/methyl_symmetry.py` | Compare absolute components of a unit vector in axis order. Differences below this are less than about 0.06 degrees, well below the smallest turn of one degree. Take the first smallest component to start a turn and make the first largest component of a mirror normal positive so its sign cannot exchange hydrogens |
 | `ODD_ANGLE` | 0.271828 | `src/pormake/assembly/methyl_symmetry.py` | Six directions are equally good for 0 degrees. The one next to this angle (radians) is taken. No symmetry puts two equally far from it, so rounding cannot decide |
 | `MAX_UNEVEN` | 30 | `src/pormake/assembly/methyl_symmetry.py` | Three hydrogen atoms are a methyl group, or another one like it, if they are 120 degrees apart around the axis, up to this. In the bundled blocks they are off by 3 degrees at most, and by up to 19 in `N330` |
 | `MAX_GROUPS` | 100 | `src/pormake/assembly/methyl_choice.py` | Groups of operations that are tried. Twelve frameworks that were looked at needed 9 at most |
@@ -641,6 +648,21 @@ and crystals that are built again.
 
 ## Taking crystals apart
 
+The order of atoms in a rebuilt unit comes from one representative copy.
+The sum of pair distances orders the copies. Errors in the distances to
+the first two anchors order the candidates for the next anchor. Both
+sorts keep input order on a tie. A tolerance applied to all these distances
+would renumber atoms even in crystals whose order already agrees everywhere.
+Instead, use the same arithmetic for the keys on every computer.
+
+- With two right angles and a third angle of 60 or 120 degrees, the second
+  vector projects onto the first by exactly half its length, with the sign
+  of the cosine. Use that fraction and the height of an equilateral triangle.
+- Add the three contributions to a Cartesian position in cell order. Take
+  lengths along the coordinate axis for both single vectors and whole rows.
+  A dot product can combine multiplication and addition into one operation
+  on one computer and use two on another. That can change the last bit.
+
 The projection along parallel rods or sheets drops the corresponding
 coordinates of lattice translations in an integer basis. To compare two
 finite copies held by periodic neighbors, subtract the first neighbor's
@@ -721,6 +743,13 @@ none that exclude each other, and as many of every site as its occupancy says. T
 in this order, so that the number of atoms counts more than the comfort of any one. If the
 number still disagrees by more than 0.6 atoms and 15 %, the file does not tell which atoms
 there are, and `decompose` refuses the framework by default.
+
+For equally good choices, position number `i` out of `n` adds
+`_FIRST * i / n` to the cost, with `_FIRST` = 0.001. When symmetry requires
+several positions together, count each group once at its first position.
+Renumbering the groups gave two arrangements of the half-occupied zinc
+sites of MOF-177-NH2 the same sum. Adding the numbers of all members gave
+two arrangements of the zirconium sites in PCN-223 the same sum.
 
 If this choice leaves only molecules, try joining the atoms on the boundary of
 each region, starting with metals and branch points. A hydrogen atom that would
