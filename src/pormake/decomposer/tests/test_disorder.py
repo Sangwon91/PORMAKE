@@ -940,3 +940,18 @@ def test_when_an_expanded_region_can_share_its_solution(
     assert choice.kept[:4].sum() == 2
     if not shared_count:
         assert np.array_equal(choice.kept[:4], choice.kept[4:][::-1])
+
+
+def test_only_unequally_occupied_partial_sites_weaken_a_bond():
+    """A fully occupied site can bind either alternative of its neighbor."""
+    atoms = ase.Atoms("CO", [(0, 0, 0), (1.4, 0, 0)], cell=[10] * 3, pbc=True)
+    sites = positions_of(atoms)
+    puzzle = Puzzle(sites, [0, 1])
+    full = puzzle._gain(0, 1, 1.0)
+    assert full > 0
+    for shares in [(0.5, 0.5), (0.5, 0.519), (1, 0.3), (0.4, 1)]:
+        sites.occupancies[:] = shares
+        assert puzzle._gain(0, 1, 1.0) == full
+    for shares in [(0.5, 0.521), (0.8, 0.2)]:
+        sites.occupancies[:] = shares
+        assert 0 < puzzle._gain(0, 1, 1.0) == puzzle._gain(1, 0, 1.0) < full

@@ -486,6 +486,16 @@ class TestDescent:
         motions = scipy.sparse.identity(model.n_motions, format="csr")
         return model.descend(disturbed(model, 0.1), motions, 60, **options)
 
+    def test_a_translation_of_all_blocks_cannot_release_strain(self, model):
+        """Moving the origin leaves every bond and contact unchanged."""
+        shifts = np.zeros((model.n_motions, 3))
+        shifts[: 3 * model.n] = np.tile(np.eye(3), (model.n, 1))
+        start = disturbed(model, 0.1)
+        path = model.descend(start, scipy.sparse.csr_matrix(shifts), 1)
+        assert path.is_done
+        assert len(path.strains) == 1
+        np.testing.assert_array_equal(path.arrangement.centers, start.centers)
+
     def test_without_a_goal_it_is_a_relaxation(self, model):
         path = self.descend(model)
         relaxed, strain = model.relax(disturbed(model, 0.1))

@@ -712,6 +712,10 @@ def test_a_sheet_is_capped_in_the_middle_of_the_cutout():
     """A cap needs the neighbors on both sides along both lattice vectors."""
     sheet = pm.load_periodic_block("Zn2-bdc2")
     cutout = _cut_out(sheet)
+    # Every real atom, including each H, occurs in all nine copies.
+    expected = 9 * np.bincount(sheet.atoms.numbers)
+    expected[0] = sheet.n_connection_points
+    np.testing.assert_array_equal(np.bincount(cutout.atoms.numbers), expected)
     np.testing.assert_allclose(
         cutout.connection_points,
         sheet.connection_points + sheet.lattice.sum(axis=0),

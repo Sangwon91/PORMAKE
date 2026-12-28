@@ -4,6 +4,7 @@ import numpy as np
 import pytest
 
 from pormake.assembly import joint_net
+from pormake.assembly.block_images import Action
 from pormake.assembly.joint_net import (
     STEPS,
     JointNet,
@@ -11,6 +12,7 @@ from pormake.assembly.joint_net import (
     kinds_of,
     standard_frame,
 )
+from pormake.assembly.joint_symmetry import symmetric_motions
 
 from .settling_tools import build, joined_blocks
 
@@ -182,3 +184,31 @@ class TestStandardFrame:
             found.append(np.hstack([net.node_types[:, None], places]))
         for other in found[1:]:
             np.testing.assert_allclose(other, found[0], atol=2e-3)
+
+
+@pytest.mark.parametrize("inverted", [True, False])
+def test_equivalent_blocks_move_together(inverted):
+    """Inversion reverses a shift but preserves the sense of a spin."""
+    sign = -1 if inverted else 1
+    operations = np.array([np.eye(3), sign * np.eye(3)])
+    swap = np.array([[0, 1], [1, 0]])
+    action = Action(
+        operations.astype(int),
+        operations,
+        np.array([1, sign]),
+        swap,
+        swap,
+        np.eye(3),
+        None,
+        np.arange(2),
+    )
+    for normals, strains in [(np.empty((0, 3)), 6), (np.eye(3)[2:], 3)]:
+        basis = symmetric_motions(action, normals).toarray()
+        assert basis.shape == (18, 6 + strains)
+        np.testing.assert_allclose(
+            basis.T @ basis, np.eye(6 + strains), atol=1e-12
+        )
+        np.testing.assert_allclose(basis[:3], sign * basis[3:6])
+        np.testing.assert_allclose(basis[6:9], basis[9:12])
+        if len(normals):
+            np.testing.assert_allclose(basis[14], 0, atol=1e-12)
