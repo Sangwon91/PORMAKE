@@ -85,9 +85,17 @@ def hash_files(listed: str, project: str) -> str:
 
 
 def write_outcome(
-    out: Path, limit: int, values: dict[str, float], notes: list[str] = ()
+    out: Path,
+    limit: int,
+    values: dict[str, float],
+    notes: list[str] = (),
+    *,
+    is_trial: bool = False,
 ) -> Outcome:
     """Write the values of a limit into ``out`` and return them with their origin.
+
+    A trial, with fewer cases or on something that nobody can install, goes into a file of
+    another name, which the report of a version does not read.
 
     Raises ``ValueError`` if a value has a name that the limit does not know or if one is
     missing, and ``RuntimeError`` if the files of the package are not those of a commit.
@@ -110,7 +118,8 @@ def write_outcome(
     )
     out.mkdir(parents=True, exist_ok=True)
     text = json.dumps(asdict(outcome), indent=2, ensure_ascii=False)
-    (out / f"limit-{limit}.json").write_text(text + "\n", "utf-8")
+    name = "trial" if is_trial else "limit"
+    (out / f"{name}-{limit}.json").write_text(text + "\n", "utf-8")
     return outcome
 
 

@@ -1,5 +1,6 @@
 import sys
 from dataclasses import replace
+from types import SimpleNamespace
 
 import numpy as np
 import pytest
@@ -10,6 +11,7 @@ from net_tools import layer_net
 import pormake
 from pormake.assembly import settling
 from pormake.assembly.block_images import Shapes
+from pormake.assembly.candidates import choose_candidate
 from pormake.assembly.fits import good_fits
 from pormake.assembly.group_elements import is_closed
 from pormake.assembly.joint_symmetry import Symmetry
@@ -804,3 +806,13 @@ def test_zif8():
     assert settled.space_group == "I-43m"
     np.testing.assert_allclose(lengths, 1.99, atol=2e-3)
     np.testing.assert_allclose(angles, 109.47, atol=0.2)
+
+
+def test_a_small_turn_is_preferred_when_strain_and_symmetry_tie():
+    """A turn of ten degrees preserves the orientation within its tolerance."""
+    cell = SimpleNamespace(cell=np.eye(3))
+    first, second = [
+        SimpleNamespace(order=2, strain=1.0, arrangement=cell, turn=angle)
+        for angle in (25, 10)
+    ]
+    assert choose_candidate([first, second], 0.0) is second

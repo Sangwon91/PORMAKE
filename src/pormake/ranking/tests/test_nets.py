@@ -10,6 +10,7 @@ from net_tools import DATA
 
 import pormake as pm
 from pormake.assembly.contacts import CLASH_FRACTION
+from pormake.nets.net import NetConnectivityError
 from pormake.ranking.nets import NetFit, _alternate, _faults, _freedom
 
 
@@ -124,6 +125,25 @@ def test_nets_inside_each_other_are_left_out(database, only):
     nets = only("srs", "eta-c")
     fits = pm.rank_nets(database.get_bb("N10"), database=nets, n_built=0)
     assert [fit.name for fit in fits] == ["srs"]
+
+
+def test_a_bad_net_does_not_hide_the_next_one(database, only, monkeypatch):
+    """One contradictory entry must leave the rest of the search intact."""
+    nets = only("pcu", "nia")
+    load = nets.get_topology
+    attempted = []
+
+    def load_after_first(name):
+        """Let the first entry be the one that contradicts itself."""
+        attempted.append(name)
+        if len(attempted) == 1:
+            raise NetConnectivityError("wrong coordination number")
+        return load(name)
+
+    monkeypatch.setattr(nets, "get_topology", load_after_first)
+    fits = pm.rank_nets(database.get_bb("N16"), database=nets, n_built=0)
+    assert len(attempted) == 2
+    assert [fit.name for fit in fits] == [attempted[1]]
 
 
 def test_large_nets_are_left_out(database, only):

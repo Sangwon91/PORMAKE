@@ -132,3 +132,23 @@ def test_strain_then_doubts_then_room(
     assert {fit.name for fit in fits} == {"sql", "hcb"}
     assert fits[0].name == first
     assert len(pm.rank_nets(rod, n_built=1)) == 1
+
+
+def test_a_doubt_alone_rules_out_a_large_net(layers, monkeypatch):
+    """A doubtful result can require a larger cell even without a clash."""
+    monkeypatch.setattr("pormake.ranking.nets._ENLARGE_UP_TO", 0)
+
+    def build(self, net, nodes, edges, max_enlarged_atoms):
+        """Give every net room but leave a doubt about its joints."""
+        assert max_enlarged_atoms == 0
+        return SimpleNamespace(
+            info={
+                "relax_obj": 0.0,
+                "junctions": [None],
+                "doubts": ["bent joint"],
+                "min_contact": 1.2,
+            }
+        )
+
+    monkeypatch.setattr(pm.PeriodicBuilder, "build_by_type", build)
+    assert pm.rank_nets(rod_at(0, 120, 240)) == []
