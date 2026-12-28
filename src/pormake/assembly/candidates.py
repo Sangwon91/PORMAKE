@@ -10,11 +10,13 @@ from contextlib import contextmanager
 from typing import NamedTuple
 
 import numpy as np
+import scipy.sparse
 from numpy.typing import NDArray
 
 from .block_images import Action, Shapes
 from .joint_symmetry import Symmetry, kept_strains, skew, symmetric_motions
 from .moving_vectors import Arrangement
+from .relaxation import MAX_STEPS
 from .rigid_blocks import RigidBlocks
 
 # An arrangement is made symmetric if no block has to turn farther than one
@@ -26,6 +28,10 @@ TURN_LIMITS = (20.0, 5.0, 1.0)
 # to this number. Most need none, but atoms without any symmetry that slide
 # along each other take some hundred.
 LAST_STEPS = 500
+
+# In a large cell without symmetry one step takes a third of a second. There the
+# number of steps times the number of motions stays below this.
+MAX_LAST_MOTIONS = 3_000_000
 
 
 class Candidate(NamedTuple):
@@ -60,11 +66,23 @@ class Candidate(NamedTuple):
         return len(self.members)
 
 
+def last_steps(motions: scipy.sparse.csr_matrix) -> int:
+    """Return how many steps the arrangement chosen in the end gets at most.
+
+    Parameters
+    ----------
+    motions : scipy.sparse.csr_matrix of shape (6 n + 6, m)
+        How it may move.
+    """
+    affordable = MAX_LAST_MOTIONS // max(motions.shape[1], 1)
+    return min(LAST_STEPS, max(MAX_STEPS, affordable))
+
+
 def relaxed_to_the_end(given: "Given", candidate: Candidate) -> Candidate:
     """Relax a candidate with its symmetry until nothing changes any more."""
     start = candidate.arrangement
     action = given.symmetry.action(candidate.members, start.cell)
-    arrangement, strain = given.relax(action, start, LAST_STEPS)
+    arrangement, strain = given.relax(action, start)
     return candidate._replace(arrangement=arrangement, strain=strain)
 
 
@@ -139,10 +157,17 @@ class Given:
             model.set_shapes(model.points, model.directions)
 
     def relax(
-        self, action: Action, arrangement: Arrangement, steps: int
+        self,
+        action: Action,
+        arrangement: Arrangement,
+        steps: int | None = None,
     ) -> tuple[Arrangement, float]:
-        """Relax a symmetric arrangement with symmetric motions and shapes."""
+        """Relax a symmetric arrangement with symmetric motions and shapes.
+
+        Without a number of steps it gets those of the last relaxation.
+        """
         motions = symmetric_motions(action, self.symmetry.layers)
+        steps = steps or last_steps(motions)
         with self.symmetric_shapes(action, arrangement):
             return self.model.relax(arrangement, motions, steps)
 

@@ -1,6 +1,9 @@
+import itertools
+
 import numpy as np
 import pytest
 
+from pormake.assembly import joint_net
 from pormake.assembly.joint_net import (
     STEPS,
     JointNet,
@@ -123,6 +126,33 @@ class TestStandardFrame:
         frame = standard_frame(*joined_blocks(build(*case)))
         np.testing.assert_array_equal(frame.basis, np.eye(3))
         np.testing.assert_allclose(frame.turn, np.eye(3), atol=1e-3)
+
+    @pytest.mark.parametrize(
+        "case", [("bct", "N663", "E185"), ("lvt", "N_square_Cu", "E14")]
+    )
+    def test_equally_short_vectors_are_not_named_by_rounding(
+        self, monkeypatch, case
+    ):
+        """The two long axes of a tetragonal cell can have either name.
+
+        Which of them a reduction returns first depends on the last digits of
+        their lengths, and so on the computer.
+        """
+        joined = joined_blocks(build(*case))
+        reduce = joint_net.minkowski_reduce
+        found = set()
+        for signs in itertools.product((1, -1), repeat=3):
+            for names in itertools.permutations(range(3)):
+                change = np.diag(signs)[list(names)]
+
+                def renamed(cell, change=change):
+                    basis, to_basis = reduce(cell)
+                    return change @ basis, change @ to_basis
+
+                monkeypatch.setattr(joint_net, "minkowski_reduce", renamed)
+                frame = standard_frame(*joined)
+                found.add((frame.basis.tobytes(), frame.order.tobytes()))
+        assert len(found) == 1
 
     def test_only_the_net_decides(self):
         """Any names of the lattice vectors lead to the same new ones."""

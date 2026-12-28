@@ -270,8 +270,18 @@ def _join_blocks(
 
     first, *others = (bb.atoms for bb in bbs if bb is not None)
     atoms = first.copy()
-    for more in others:
-        atoms += more
+    # Extending one block at a time copies every earlier atom again.
+    # Leave mixed arrays (e.g. masses on only some blocks) to ASE.
+    if all(more.arrays.keys() == first.arrays.keys() for more in others):
+        for name, values in atoms.arrays.items():
+            atoms.arrays[name] = np.concatenate(
+                [values, *(more.arrays[name] for more in others)],
+                dtype=values.dtype,
+                casting="unsafe",
+            )
+    else:
+        for more in others:
+            atoms += more
     pairs: list[tuple[int, int]] = []
     bond_types: list[str] = []
     for bb, offset in zip(bbs, offsets, strict=False):

@@ -46,11 +46,17 @@ CURVATURE_STEP = 1e-3
 # Curvatures closer to 0 than this are rounding errors.
 NO_CURVATURE = 1e-6
 
+# Two motions are equally soft if their curvatures differ by less than this.
+SAME_CURVATURE = 1e-4
+
 # Equations with more unknowns than this are solved as sparse ones.
 MAX_DENSE = 400
 
 # Up to this many motions are kept as a full matrix. A symmetry leaves some ten.
 MAX_FULL = 200
+
+# For large systems find an elimination order on the graph of blocks.
+MIN_BLOCKS_FOR_ORDER = 600
 
 #: Motions, or how something changes with them, as a full matrix or a sparse one.
 type _Matrix = NDArray[np.float64] | scipy.sparse.csr_matrix
@@ -84,6 +90,7 @@ class Relaxable(ABC):
     """
 
     n_motions: int
+    _can_reorder: bool = True
 
     @abstractmethod
     def _rows(self, arrangement: Arrangement) -> Residuals:
@@ -207,6 +214,7 @@ class Relaxable(ABC):
         else:
             sparse, prepared = motions, _prepared(motions)
         is_full = isinstance(prepared, np.ndarray)
+        order = _BlockOrder(self.n_motions) if self._can_reorder else None
         damping = 1e-2
         self.find_pairs(arrangement)
         rows = self._rows(arrangement)
@@ -220,7 +228,7 @@ class Relaxable(ABC):
             gradient = reduced.T @ rows.vector()
             if np.abs(gradient).max() < 1e-9:
                 return Path(arrangement, strains, True)
-            solve = _damped_solver(_normal(reduced), gradient)
+            solve = _damped_solver(_normal(reduced), gradient, order)
             # What is worse than another arrangement need not be known well.
             hopeless = goal is not None and strain > goal
             least = NEARLY_CONVERGED if hopeless else CONVERGED
@@ -305,10 +313,31 @@ class Relaxable(ABC):
         curvatures = np.array([slope(s) - slope(-s) for s in steps])
         curvatures /= 2 * CURVATURE_STEP
         values, vectors = np.linalg.eigh((curvatures + curvatures.T) / 2)
-        motion = prepared @ vectors[:, 0]
+        # Of several such motions, or of both ways, rounding would choose one.
+        softest = vectors[:, values < values[0] + SAME_CURVATURE]
+        motion = prepared @ basis_of(softest @ softest.T)[0]
         farthest = np.linalg.norm(motion.reshape(-1, 3), axis=1).max()
         lowest = float(values[0])
         return motion / farthest, lowest if abs(lowest) > NO_CURVATURE else 0.0
+
+
+def basis_of(projector: NDArray[np.float64]) -> NDArray[np.float64]:
+    """Return orthonormal vectors, as rows, that span what a projector keeps.
+
+    All its eigenvalues are 0 or 1. So it has many bases of eigenvectors, and
+    rounding errors would choose one, on which later steps of a search depend.
+    """
+    whole = (projector + projector.T) / 2
+    sizes = np.diag(whole).copy()
+    basis = np.zeros((round(float(sizes.sum())), len(whole)))
+    for i, vector in enumerate(basis):
+        # The first long column, and not the longest, since many are equal.
+        k = int(np.argmax(sizes > 0.7 * sizes.max()))
+        # What is left of it without its parts along the vectors so far.
+        vector[:] = whole[k] - basis[:i, k] @ basis[:i]
+        vector /= np.sqrt(vector[k])
+        sizes -= vector**2
+    return basis
 
 
 def _prepared(motions: scipy.sparse.csr_matrix) -> _Matrix:
@@ -352,9 +381,47 @@ def _normal(
             return jacobian.T @ jacobian
 
 
+class _BlockOrder:
+    """Reuse the ordering while the normal equations have the same pattern."""
+
+    def __init__(self, n_motions: int) -> None:
+        self.body = n_motions - 6
+        self._last: scipy.sparse.csc_matrix | None = None
+        self._entries: scipy.sparse.csc_matrix
+        self._columns: NDArray[np.int64]
+
+    def ordered(
+        self, normal: scipy.sparse.csc_matrix
+    ) -> tuple[NDArray[np.int64], scipy.sparse.csc_matrix]:
+        """Permute the current values, rebuilding the map when contacts change."""
+        last = self._last
+        if (
+            last is None
+            or not np.array_equal(last.indptr, normal.indptr)
+            or not np.array_equal(last.indices, normal.indices)
+        ):
+            self._last = normal
+            columns = _block_order(normal, self.body)
+            self._columns = columns
+            # Permute entry numbers once, so later steps need only a gather.
+            indices = scipy.sparse.csc_matrix(
+                (np.arange(normal.nnz), normal.indices, normal.indptr),
+                shape=normal.shape,
+            )
+            self._entries = indices[:, columns][columns].tocsc()
+            self._entries.sort_indices()
+        entries = self._entries
+        matrix = scipy.sparse.csc_matrix(
+            (normal.data[entries.data], entries.indices, entries.indptr),
+            shape=normal.shape,
+        )
+        return self._columns, matrix
+
+
 def _damped_solver(
     normal: NDArray[np.float64] | scipy.sparse.csc_matrix,
     gradient: NDArray[np.float64],
+    order: _BlockOrder | None,
 ) -> Callable[[float], NDArray[np.float64]]:
     """Return a function that solves the damped normal equations.
 
@@ -365,6 +432,8 @@ def _damped_solver(
         half is used.
     gradient : numpy.ndarray of shape (m,)
         Right-hand side.
+    order : _BlockOrder or None
+        Ordering for this descent, or None to order individual motions.
 
     Returns
     -------
@@ -378,6 +447,11 @@ def _damped_solver(
         case scipy.sparse.csc_matrix():
             if size <= MAX_DENSE:
                 return _dense_solver(normal.toarray(), gradient)
+            if (
+                order is not None
+                and size >= order.body >= 6 * MIN_BLOCKS_FOR_ORDER
+            ):
+                return _block_solver(normal, gradient, order)
             ones = scipy.sparse.identity(size, format="csc")
             return lambda damping: scipy.sparse.linalg.splu(
                 (normal + damping * ones).tocsc(),
@@ -385,6 +459,60 @@ def _damped_solver(
                 diag_pivot_thresh=0.0,
                 options={"SymmetricMode": True},
             ).solve(gradient)
+
+
+def _block_order(
+    normal: scipy.sparse.csc_matrix, body: int
+) -> NDArray[np.int64]:
+    """Order three motions at a time.
+
+    Shifts and turns each come in threes whether interleaved or separate.
+    The cell couples all blocks, so eliminate its remaining strains last.
+    Only the ordering uses the smaller graph, with a dominant diagonal
+    to keep the factorization stable. The equations themselves stay full.
+    """
+    blocks = normal[:body, :body].tobsr(blocksize=(3, 3))
+    n = len(blocks.indptr) - 1
+    graph = scipy.sparse.csc_matrix(
+        (np.ones(len(blocks.indices)), blocks.indices, blocks.indptr),
+        shape=(n, n),
+    )
+    graph.setdiag(n + 1.0)
+    order = scipy.sparse.linalg.splu(
+        graph,
+        permc_spec="MMD_AT_PLUS_A",
+        diag_pivot_thresh=0.0,
+        options={"SymmetricMode": True},
+    ).perm_c
+    columns: NDArray[np.int64] = np.append(
+        3 * np.argsort(order)[:, None] + np.arange(3),
+        np.arange(body, normal.shape[0]),
+    )
+    return columns
+
+
+def _block_solver(
+    normal: scipy.sparse.csc_matrix,
+    gradient: NDArray[np.float64],
+    order: _BlockOrder,
+) -> Callable[[float], NDArray[np.float64]]:
+    """Solve in block order for any damping."""
+    columns, matrix = order.ordered(normal)
+    rhs = gradient[columns]
+    ones = scipy.sparse.identity(len(gradient), format="csc")
+
+    def solve(damping: float) -> NDArray[np.float64]:
+        """Solve the same damped system in block order."""
+        solution = np.empty_like(gradient)
+        solution[columns] = scipy.sparse.linalg.splu(
+            (matrix + damping * ones).tocsc(),
+            permc_spec="NATURAL",
+            diag_pivot_thresh=0.0,
+            options={"SymmetricMode": True},
+        ).solve(rhs)
+        return solution
+
+    return solve
 
 
 def _dense_solver(

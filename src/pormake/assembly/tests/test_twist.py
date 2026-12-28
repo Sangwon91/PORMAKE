@@ -16,6 +16,7 @@ from pormake.assembly.twist import (
     joint_energy,
     measure_joints,
     preferred_twist,
+    turning_energy,
 )
 
 
@@ -198,6 +199,31 @@ def test_energy_does_not_depend_on_which_block_comes_first(tmp_path, database):
     )
 
 
+def random_tips(rng):
+    """Return a side of a joint with atoms up to 4 angstrom from its axis."""
+    n = rng.integers(1, 9)
+    return Tips(
+        planes=rng.uniform(0, 1) * np.exp(1j * rng.uniform(0, 2 * np.pi)),
+        depths=rng.uniform(-0.5, 2, n),
+        offsets=rng.uniform(0, 4, n) * np.exp(1j * rng.uniform(0, 7, n)),
+        bonds=rng.integers(0, 3, n),
+        numbers=rng.choice([1, 6, 7, 8, 17], n),
+    )
+
+
+@pytest.mark.parametrize("seed", range(20))
+def test_a_turning_group_has_the_energy_of_each_position(seed):
+    """Atoms that never touch are left out, and nothing else is."""
+    rng = np.random.default_rng(seed)
+    here, there = random_tips(rng), random_tips(rng)
+    gap = rng.choice([0.0, 1.0])
+    np.testing.assert_allclose(
+        turning_energy(here, there, gap)(TWISTS),
+        joint_energy(here, there.turned(TWISTS), gap),
+        atol=1e-9,
+    )
+
+
 def test_block_of_a_single_atom_has_no_preference(tmp_path):
     atom = make_block(
         tmp_path, "atom", [("X", 1, 0, 0), ("Zn", 0, 0, 0)], [(0, 1)]
@@ -356,3 +382,21 @@ def test_empty_places_at_a_joint_do_not_repel_each_other():
         numbers=np.array([6, 0]),
     )
     assert joint_energy(tip, tip) == 0
+
+
+def test_rounding_does_not_choose_the_side_of_a_normal(database):
+    """Neither do the last digits choose the atoms that define a frame."""
+    rng = np.random.default_rng(1)
+    for name in ("E14", "E_bromanilate", "N16", "N79", "N163", "N651"):
+        block = database.get_bb(name)
+        expected = connection_groups(block)
+        for _ in range(5):
+            other = block.copy()
+            other.atoms.positions += 1e-12 * rng.normal(
+                size=block.atoms.positions.shape
+            )
+            found = connection_groups(other)
+            assert found.corners == expected.corners
+            np.testing.assert_allclose(
+                found.normals, expected.normals, atol=1e-6
+            )

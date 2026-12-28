@@ -89,11 +89,11 @@ from numpy.typing import ArrayLike, NDArray
 from ..blocks.building_block import BuildingBlock
 from .block_images import Action, Comparison
 from .candidates import (
-    LAST_STEPS,
     TURN_LIMITS,
     Candidate,
     Given,
     choose_candidate,
+    last_steps,
     make_candidate,
     relaxed_to_the_end,
     tolerated,
@@ -143,6 +143,10 @@ SAME_PLACE = 0.01
 # ridge, and how many motions may lead down from it.
 PUSHES = (0.05, 0.1, 0.2, 0.4, 0.8)
 MAX_BREAKING_MOTIONS = 200
+
+# At this size following an arrangement to convergence can cost more than
+# finding all the candidates. Check the linking of strands before doing so.
+MIN_BLOCKS_FOR_EARLY_CHECK = 600
 
 
 @dataclass(frozen=True, slots=True)
@@ -509,26 +513,12 @@ def _choose_improvement(
 ) -> tuple[Candidate, Arrangement, float] | None:
     """Return the best candidate that improves the given arrangement.
 
-    Candidates are compared with symmetric blocks, and the best one is judged
-    by what it is worth with the blocks at hand. If they are too irregular
-    for it, or if its strands were pulled through each other, the next one is
-    tried.
-
-    Parameters
-    ----------
-    given : Given
-        The given arrangement.
-    candidates : list of Candidate
-        What was found.
-    before : float
-        Strain of the given arrangement.
-    same : float
-        Strain that is not noticeable.
-
-    Returns
-    -------
-    tuple of (Candidate, Arrangement, float) or None
-        The candidate, and arrangement and strain with the blocks at hand.
+    Rank candidates with symmetric blocks. Return the winner together with
+    its arrangement and strain using the actual blocks. Try the next one
+    if those blocks are too irregular or the strands passed through each
+    other. For large nets check the strands before the final relaxation too.
+    Keep the given arrangement if the gain over ``before`` is within ``same``
+    and the symmetry has not improved.
     """
     # Order is worth a little strain if there would be none to pay with
     # symmetric blocks.
@@ -537,6 +527,13 @@ def _choose_improvement(
     closest = min(1.0, model.closest(model.placed))
     while candidates:
         found = choose_candidate(candidates, same)
+        candidates = [
+            c for c in candidates if c is not found and c.strain < before - same
+        ]
+        if model.n >= MIN_BLOCKS_FOR_EARLY_CHECK and is_relinked(
+            model, found.arrangement
+        ):
+            continue
         best = _in_best_place(given, relaxed_to_the_end(given, found), same)
         motions = _motions_of(given, best)
         moved = _Relaxed(
@@ -565,9 +562,6 @@ def _choose_improvement(
                 or is_relinked(model, arrangement)
             ):
                 return best, arrangement, strain
-        candidates = [
-            c for c in candidates if c is not found and c.strain < before - same
-        ]
     return None
 
 
@@ -639,18 +633,21 @@ def _motions(
     Returns
     -------
     list of scipy.sparse.csr_matrix
-        The narrower choice first.
+        The narrower choice first, or only one if there is no symmetry.
     """
     n_turns = 6 * given.model.n
     layers = given.symmetry.layers
     symmetric = symmetric_motions(action, layers)[:n_turns]
     # The last columns are the strains that the operations allow.
     symmetric = symmetric[:, : -len(kept_strains(action, layers)) or None]
+    free = scipy.sparse.identity(n_turns)
+    # Without a symmetry both are the same.
+    choices = [symmetric, free] if symmetric.shape[1] < n_turns else [free]
     return [
         scipy.sparse.csr_matrix(
             scipy.sparse.block_diag([blocks, strains.T], "csr")
         )
-        for blocks in (symmetric, scipy.sparse.identity(n_turns))
+        for blocks in choices
     ]
 
 
@@ -697,7 +694,7 @@ def _in_given_lattice(
     action = symmetry.action(candidate.members, start.cell)
     motions = _motions(given, action, kept_strains(lattice, symmetry.layers))
     with given.symmetric_shapes(action, start):
-        start, cost = model.relax(start, motions[0], LAST_STEPS)
+        start, cost = model.relax(start, motions[0], last_steps(motions[0]))
     held = candidate._replace(arrangement=start, strain=cost)
     own = _Relaxed(*_with_own_shapes(model, held, motions[-1], same), motions)
     return own if own.strain < tolerated(strain, same) else found
@@ -773,7 +770,7 @@ def _with_own_shapes(
     strain = model.strain(candidate.arrangement)
     if strain <= candidate.strain + same:
         return candidate.arrangement, strain
-    return model.relax(candidate.arrangement, motions, LAST_STEPS)
+    return model.relax(candidate.arrangement, motions, last_steps(motions))
 
 
 def _settle_as_placed(given: Given, freely: bool) -> list[Candidate]:
@@ -944,7 +941,9 @@ def _pushed(given: Given, candidate: Candidate) -> list[Candidate]:
     found = []
     for subgroup in symmetry.subgroups(group, set()):
         action = symmetry.action(subgroup.members, arrangement.cell)
-        motions = breaking_motions(whole, action, symmetry.layers)
+        motions = breaking_motions(
+            whole, action, symmetry.layers, max_motions=MAX_BREAKING_MOTIONS
+        )
         if not 0 < motions.shape[1] <= MAX_BREAKING_MOTIONS:
             continue
         # The operations that a subgroup of half the size lacks turn the

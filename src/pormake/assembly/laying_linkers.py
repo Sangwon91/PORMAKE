@@ -29,9 +29,10 @@ from .twist import (
     bend,
     coplanar_twist,
     groups_by_slot,
+    half_angle,
     hook,
-    joint_energy,
     preferred_twist,
+    turning_energy,
 )
 
 # If only the bonds of a bent linker have to bend to avoid the last bit of overlap,
@@ -66,6 +67,14 @@ NO_CLASH = 1e-4
 # are the same. With it, a step of the scan has to gain about SAME_COST.
 STAY_WEIGHT = 0.1
 
+# A linker is the same after half a turn about its axis if one side is not heavier
+# by more than this (angstrom). Rounding errors are smaller, those of files larger.
+NO_SIDE = 1e-9
+
+
+#: Energies at some twists, and the part of them that is due to bent bonds.
+type Energies = tuple[NDArray[np.float64], NDArray[np.float64]]
+type EnergyFunction = Callable[[NDArray[np.float64]], Energies]
 
 #: Returns the overlap of a linker with others at each of some twists.
 type Clash = Callable[[ArrayLike], NDArray[np.float64]]
@@ -83,8 +92,8 @@ def stand_up(linker: BuildingBlock) -> BuildingBlock:
     spread, side = weights @ across**2, _heavier_side(linker)
     turn = 0.0
     if abs(spread) > SAME_SIDE:
-        turn = -np.angle(spread) / 2
-        if (side * np.exp(1j * turn)).real < 0:
+        turn = -half_angle(spread)
+        if (side * np.exp(1j * turn)).real < -NO_SIDE:
             turn += np.pi
     elif abs(side) > SAME_SIDE:
         turn = -np.angle(side)
@@ -172,34 +181,39 @@ class Rod:
         atoms: NDArray[np.float64] = self.center + self.body @ turn @ self.frame
         return atoms
 
-    def energies(
-        self, twists: ArrayLike
-    ) -> tuple[NDArray[np.float64], NDArray[np.float64]]:
+    def energies(self, twists: ArrayLike) -> Energies:
         """Return the energy of both joints for an array of angles.
 
-        The second array is the part of it that :meth:`bend_energy` returns.
+        The second array is the part of it that is due to bent bonds.
         """
-        bends = self.bend_energy(twists)
-        energies = bends + sum(
-            joint_energy(node, linker.turned(twists))
-            for node, linker in self.joints
-        )
-        return energies, bends
+        return self.energy_function()(np.asarray(twists))
 
-    def bend_energy(self, twists: ArrayLike) -> NDArray[np.float64]:
-        """Return the part of the energy that is due to bent bonds.
+    def energy_function(self) -> EnergyFunction:
+        """Return a function that does the same as :meth:`energies`.
 
-        The bonds of a bent linker leave it at an angle to the axis, and only
-        one twist continues those of the nodes.
+        It is faster if the linker is turned more than once.
         """
-        turns = np.exp(1j * np.asarray(twists))
-        energy = np.zeros(len(turns))
-        for node, linker in self.bonds:
-            across = (linker[1] + 1j * linker[2]) * turns
-            cosines = np.column_stack([across.real, across.imag]) @ node[1:]
-            bends = bend(cosines + linker[0] * node[0])
-            energy += BEND_WEIGHT * bends**2
-        return energy
+        joints = [turning_energy(*joint) for joint in self.joints]
+        # The bonds of a bent linker leave it at an angle to the axis, and only
+        # one twist continues those of the nodes.
+        bonds = [
+            (
+                linker[0] * node[0],
+                complex(*linker[1:]) * complex(*node[1:]).conjugate(),
+            )
+            for node, linker in self.bonds
+        ]
+
+        def energies(twists: NDArray[np.float64]) -> Energies:
+            """Return the energies at each twist."""
+            turns = np.exp(1j * twists)
+            bends = np.zeros(len(turns))
+            for along, across in bonds:
+                bends += BEND_WEIGHT * bend(along + (across * turns).real) ** 2
+            total = bends + sum(joint(twists) for joint in joints)
+            return total, bends
+
+        return energies
 
     def best_twist(self) -> float:
         """Return the twist of lowest energy.
@@ -471,10 +485,11 @@ def _avoid_clashes(
             if now <= NO_CLASH:
                 continue
             if n not in known:
-                known[n] = rod.energies(starts[n] + scan)
+                rate = rod.energy_function()
+                known[n] = rate, *rate(starts[n] + scan)
             before = twists[n]
             twists[n] = _turn_away(
-                rod, clash, before, now, starts[n] + scan, *known[n]
+                clash, before, now, starts[n] + scan, *known[n]
             )
             crowd.positions[crowd.rows[rod.slot]] = rod.positions(twists[n])[
                 crowd.atoms[rod.slot]
@@ -487,11 +502,11 @@ def _avoid_clashes(
 
 
 def _turn_away(
-    rod: Rod,
     clash: Clash,
     twist: float,
     now: float,
     tried: NDArray[np.float64],
+    energies_at: EnergyFunction,
     energies: NDArray[np.float64],
     bends: NDArray[np.float64],
 ) -> float:
@@ -499,15 +514,16 @@ def _turn_away(
 
     Parameters
     ----------
-    rod : Rod
-        The linker.
     clash : callable
         Result of :func:`_clash_function`.
     twist, now : float
         Its present twist, and what the overlap there costs.
-    tried, energies, bends : numpy.ndarray of shape (n,)
-        Twists in equal steps over a full turn, the energy of the joints there,
-        and the part of it that is due to bent bonds.
+    tried : numpy.ndarray of shape (n,)
+        Twists in equal steps over a full turn.
+    energies_at : callable
+        Result of :meth:`Rod.energy_function`.
+    energies, bends : numpy.ndarray of shape (n,)
+        What it returns for ``tried``.
 
     Returns
     -------
@@ -536,7 +552,7 @@ def _turn_away(
 
     def rate_at(twists: NDArray[np.float64]) -> NDArray[np.float64]:
         """Return the costs of an array of twists."""
-        return rate(*rod.energies(twists), CLASH_WEIGHT * clash(twists))
+        return rate(*energies_at(twists), CLASH_WEIGHT * clash(twists))
 
     costs = rate(energies, bends, clashes)
     lowest = costs.min()

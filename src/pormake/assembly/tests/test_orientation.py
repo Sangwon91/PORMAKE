@@ -108,6 +108,26 @@ def test_orientations_that_look_the_same_are_listed_once(database):
     assert [len(fits) for fits in orientations.fits] == [2]
 
 
+def test_large_tables_keep_every_pair_of_orientations(database, monkeypatch):
+    """Compare the tables with and without a linker, including every atom."""
+    clusters = ClustersOnPcu(database, 1)
+    for linked in (True, False):
+        if not linked:
+            for slot in clusters.topology.edge_indices:
+                clusters.blocks[slot] = None
+                clusters.permutations[slot] = None
+        nodes = clusters.orientations()
+        direct = nodes._rate_edges(clusters.topology)
+        with monkeypatch.context() as patch:
+            patch.setattr(orientation, "MAX_ATOM_PAIRS", 1)
+            sliced = nodes._rate_edges(clusters.topology)
+        for expected, found in zip(direct, sliced, strict=True):
+            assert found.energies.shape == (2, 2)
+            np.testing.assert_allclose(
+                found.energies, expected.energies, atol=1e-12
+            )
+
+
 @pytest.mark.parametrize(
     ("net", "node"), [("pcu", "N16"), ("dia", "N156"), ("dia", "N27")]
 )

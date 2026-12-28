@@ -9,7 +9,7 @@ from ase.geometry import cell_to_cellpar
 from net_tools import layer_net
 
 import pormake
-from pormake.assembly import cells, settling
+from pormake.assembly import cells, leaning_linkers, settling
 from pormake.assembly.block_images import Shapes
 from pormake.assembly.candidates import choose_candidate
 from pormake.assembly.fits import good_fits
@@ -218,6 +218,20 @@ def test_search_does_not_repeat_its_work(monkeypatch):
     assert n_strains < 1000
 
 
+def test_opposite_bends_survive_the_budget_for_free_blocks():
+    directions = [np.array(v) for v in ((1, 0), (-1, 0), (0, 1), (0, -1))]
+    choices = [directions] * 3
+    budget = leaning_linkers.MAX_RELAXED_BLOCKS
+    all_sides = leaning_linkers._combinations(choices, 0)
+    assert len(all_sides) == 4
+    np.testing.assert_array_equal(
+        leaning_linkers._combinations(choices, budget // 4), all_sides
+    )
+    opposite = leaning_linkers._combinations(choices, budget)
+    assert len(opposite) == 2
+    np.testing.assert_array_equal(opposite[0], -np.array(opposite[1]))
+
+
 def test_a_start_that_atoms_lead_elsewhere_is_not_left_out():
     """A search that ignores atoms at first ends in an arrangement with 0.093.
 
@@ -241,6 +255,22 @@ def test_the_least_strain_does_not_lose_for_a_symmetry_that_it_has():
 
 
 class TestRidge:
+    def test_skip_a_large_space_before_diagonalizing(self):
+        model = RigidBlocks(*joined_blocks(build(*QUARTZ)))
+        symmetry = Symmetry(model)
+        whole = symmetry.action(symmetry.full.members, model.placed.cell)
+        identity = symmetry.action(np.array([0]), model.placed.cell)
+        args = whole, identity, symmetry.layers
+        motions = settling.breaking_motions(*args)
+        count = motions.shape[1]
+        assert count > 0
+        assert (
+            settling.breaking_motions(*args, max_motions=count).shape
+            == motions.shape
+        )
+        skipped = settling.breaking_motions(*args, max_motions=count - 1)
+        assert skipped.shape == (model.n_motions, 0)
+
     @pytest.fixture(scope="class")
     def structure(self):
         return joined_blocks(build(*RHO))
@@ -820,6 +850,8 @@ class TestUnusualNets:
     def test_other_links_are_refused(self, monkeypatch):
         structure = joined_blocks(on_all_edges(two_cubic_nets(), "E6"))
         monkeypatch.setattr(settling, "is_relinked", lambda *_: True)
+        assert not settle(*structure).changed
+        monkeypatch.setattr(settling, "MIN_BLOCKS_FOR_EARLY_CHECK", 0)
         assert not settle(*structure).changed
 
     @pytest.mark.parametrize("linker", ["E14", "E_2-methylimidazolate"])

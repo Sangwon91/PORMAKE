@@ -211,3 +211,17 @@ def test_clash_function_counts_every_pair_except_bonds_and_angles(
         np.testing.assert_allclose(
             _clash_function(rod, crowd, around)(twists), expected, atol=1e-9
         )
+
+
+@pytest.mark.parametrize("name", ["E_bromanilate", "E30", "E185"])
+def test_rounding_does_not_turn_a_linker_over(database, name):
+    """The first one looks the same after half a turn about its axis."""
+    linker = database.get_bb(name)
+    expected = stand_up(linker).atoms.positions
+    rng = np.random.default_rng(1)
+    for _ in range(8):
+        other = linker.copy()
+        other.atoms.positions += 1e-12 * rng.normal(size=expected.shape)
+        np.testing.assert_allclose(
+            stand_up(other).atoms.positions, expected, atol=1e-6
+        )

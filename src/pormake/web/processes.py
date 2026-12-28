@@ -24,6 +24,10 @@ from .messages import BusyError, Failure
 #: visitor who left is noticed at the second one.
 _HEARTBEAT_SECONDS = 0.1
 
+#: How long a new process may take to load the package, which does not count as
+#: time of its task. It takes about a second, and more on a busy computer.
+_START_SECONDS = 60.0
+
 # Copying this process instead would copy its threads' locks as they are.
 _PROCESSES = multiprocessing.get_context("spawn")
 
@@ -31,6 +35,10 @@ _PROCESSES = multiprocessing.get_context("spawn")
 # What a task sends has no type here: it comes out of a pipe. That is why it is
 # Any in this module. :meth:`Runner.start` says that it is what the task returns.
 type Events[Result] = Generator[Result | Failure | None, None, None]
+
+
+class _Start:
+    """What a new process sends when it begins with its task."""
 
 
 class _End:
@@ -45,7 +53,8 @@ class Runner:
     places : int
         How many tasks may run at the same time.
     max_bytes, max_seconds : float
-        Limits for each of them.
+        Limits for each of them. The time starts with the task, not with the
+        process.
     patience : float, optional
         Seconds to wait for a place. The default is long enough for a task
         that was just cancelled to end.
@@ -144,9 +153,19 @@ class Runner:
         """Yield signs of life, and parts, until the task ends."""
         try:
             yield None
+            seconds = _START_SECONDS
+            late = Failure(f"did not start within {seconds:g} seconds")
             while True:
-                outcome = yield from self._await(process, receiver)
+                outcome = yield from self._await(
+                    process, receiver, seconds, late
+                )
                 match outcome:
+                    case _Start():
+                        seconds = self._max_seconds
+                        late = Failure(
+                            f"was stopped after {seconds:g} seconds",
+                            "--max-seconds",
+                        )
                     case _End():
                         return
                     case Failure():
@@ -163,14 +182,20 @@ class Runner:
         yield outcome
 
     def _await(
-        self, process: BaseProcess, receiver: Connection
+        self,
+        process: BaseProcess,
+        receiver: Connection,
+        seconds: float,
+        late: Failure,
     ) -> Generator[None, None, Any]:
         """Yield signs of life until the task sends something; return it.
+
+        If nothing came after some seconds, ``late`` is returned.
 
         The limits are enforced from here, because no thread of the task can
         run while a library holds its interpreter lock.
         """
-        deadline = time.monotonic() + self._max_seconds
+        deadline = time.monotonic() + seconds
         while not has_message(receiver, _HEARTBEAT_SECONDS):
             # A process that was started has a number.
             if process.pid and memory_of(process.pid) > self._max_bytes:
@@ -179,10 +204,7 @@ class Runner:
                     f"was stopped at {size:.3g} GB of memory", "--max-memory"
                 )
             if time.monotonic() > deadline:
-                return Failure(
-                    f"was stopped after {self._max_seconds:g} seconds",
-                    "--max-seconds",
-                )
+                return late
             yield None
         return _receive(process, receiver)
 
@@ -208,6 +230,7 @@ def _work(
     console_log_handler.setLevel(logging.WARNING)
     warnings.simplefilter("ignore")
     threading.Thread(target=_end_with_page, daemon=True).start()
+    sender.send(_Start())
     try:
         outcome = task(*arguments)
         if isinstance(outcome, Iterator):

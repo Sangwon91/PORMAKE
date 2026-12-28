@@ -42,6 +42,8 @@ from .block_periods import bond_steps, finite_around
 from .contacts import pairs_within_two_bonds
 from .edge_ends import BlockPoint
 from .moving_vectors import (
+    STRAINED,
+    STRAINS,
     UNIT,
     Arrangement,
     Ends,
@@ -96,21 +98,8 @@ HINGE_WEIGHT = BEND_WEIGHT / 12
 # changes a period by 0.001 angstrom, which is less than any crystal tells.
 PERIOD_WEIGHT = 100 * STRETCH_WEIGHT
 
-# The six symmetric strains, as an orthonormal basis.
-STRAINS = np.array(
-    [
-        [[1.0, 0, 0], [0, 0, 0], [0, 0, 0]],
-        [[0, 0, 0], [0, 1.0, 0], [0, 0, 0]],
-        [[0, 0, 0], [0, 0, 0], [0, 0, 1.0]],
-        [[0, 0, 0], [0, 0, 0.5**0.5], [0, 0.5**0.5, 0]],
-        [[0, 0, 0.5**0.5], [0, 0, 0], [0.5**0.5, 0, 0]],
-        [[0, 0.5**0.5, 0], [0.5**0.5, 0, 0], [0, 0, 0]],
-    ]
-)
-_STRAIN_ROWS = STRAINS.reshape(6, 9)
-
-# What each of them adds to the parts of a vector, for vectors as rows.
-STRAINED = STRAINS.transpose(1, 2, 0).reshape(3, 18)
+# The volume counts as at its limit from this fraction above it.
+AT_LIMIT = 1e-6
 
 
 @dataclass(frozen=True, slots=True)
@@ -347,6 +336,9 @@ class RigidBlocks(Relaxable):
         chained = self.hinges[self.first[:, 0]] & self.hinges[self.second[:, 0]]
         self.hinges[self.first[chained, 0]] = False
         self.hinges[self.second[chained, 0]] = False
+        # Single atoms can turn freely. On these nearly singular systems
+        # the order of elimination can change which way a hinge folds.
+        self._can_reorder = not self.hinges.any()
         self._straight = np.array(
             [
                 linker and isinstance(b, BuildingBlock) and is_straight(b)
@@ -851,7 +843,8 @@ class RigidBlocks(Relaxable):
     def _add_shortfall(self, rows: Residuals, arrangement: Arrangement) -> None:
         """Add the logarithm of how much the volume falls below its limit."""
         volume = abs(np.linalg.det(arrangement.cell))
-        if volume >= self.min_volume:
+        # Some searches start just at the limit, where rounding would decide.
+        if volume > self.min_volume * (1 + AT_LIMIT):
             return
         weight = (CLASH_WEIGHT * len(self.first)) ** 0.5
         shortfall = np.log(self.min_volume / volume)
@@ -926,7 +919,7 @@ class RigidBlocks(Relaxable):
         """
         centers, rotations, cell = arrangement
         shifts, turns = step[: 6 * self.n].reshape(2, self.n, 3)
-        strain = UNIT + (step[-6:] @ _STRAIN_ROWS).reshape(3, 3)
+        strain = UNIT + (step[-6:] @ STRAINS.reshape(6, 9)).reshape(3, 3)
         return Arrangement(
             centers @ strain + shifts,
             rotations @ rotation_matrices(turns),

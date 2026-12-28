@@ -35,8 +35,9 @@ from .group_elements import (
     subset_elements,
 )
 from .joint_net import JointNet, kinds_of, rms_length
-from .moving_vectors import Arrangement
-from .rigid_blocks import STRAINS, RigidBlocks
+from .moving_vectors import STRAINS, Arrangement
+from .relaxation import basis_of
+from .rigid_blocks import RigidBlocks
 from .scaler import FOLDING_VOLUME_FRACTION
 
 # The same where only the largest turn counts, which is compared with a degree or
@@ -519,7 +520,11 @@ def symmetric_motions(
 
 
 def breaking_motions(
-    action: Action, subgroup: Action, layers: NDArray[np.float64]
+    action: Action,
+    subgroup: Action,
+    layers: NDArray[np.float64],
+    *,
+    max_motions: int | None = None,
 ) -> scipy.sparse.csr_matrix:
     """Return the motions that keep a subgroup but not the whole group.
 
@@ -531,6 +536,8 @@ def breaking_motions(
         Some of these operations.
     layers : numpy.ndarray of shape (d, 3)
         Reciprocal directions along which the cell must not be strained.
+    max_motions : int, optional
+        Return no columns if more motions than this would be needed.
 
     Returns
     -------
@@ -538,16 +545,23 @@ def breaking_motions(
         Orthonormal motions as columns.
     """
     motions = symmetric_motions(subgroup, layers)
-    shared = (symmetric_motions(action, layers).T @ motions).toarray()
-    values, vectors = np.linalg.eigh(shared.T @ shared)
-    return scipy.sparse.csr_matrix(motions @ vectors[:, values < 0.5])
+    whole = symmetric_motions(action, layers)
+    # Every motion of the whole group also keeps the subgroup. The
+    # difference in dimensions is the number of directions left over.
+    # Count them before forming a square matrix.
+    if (
+        max_motions is not None
+        and motions.shape[1] - whole.shape[1] > max_motions
+    ):
+        return scipy.sparse.csr_matrix((motions.shape[0], 0))
+    shared = (whole.T @ motions).toarray()
+    others = np.eye(motions.shape[1]) - shared.T @ shared
+    return scipy.sparse.csr_matrix(motions @ basis_of(others).T)
 
 
 def kept_directions(turns: NDArray[np.float64]) -> NDArray[np.float64]:
     """Return an orthonormal basis of the vectors that a group keeps."""
-    projector = turns.mean(axis=0)
-    values, vectors = np.linalg.eigh((projector + projector.T) / 2)
-    return vectors[:, values > 0.5].T
+    return basis_of(turns.mean(axis=0))
 
 
 def kept_strains(
@@ -562,5 +576,4 @@ def kept_strains(
         inside = np.eye(3) - axes.T @ axes
         within = inside @ STRAINS @ inside
         projector = projector @ np.einsum("kij,lij->kl", within, STRAINS)
-    values, vectors = np.linalg.eigh((projector + projector.T) / 2)
-    return vectors[:, values > 0.5].T
+    return basis_of(projector)
