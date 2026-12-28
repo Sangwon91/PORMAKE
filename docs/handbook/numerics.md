@@ -957,6 +957,7 @@ They have no scientific meaning.
 | `Limits.slots` | 5000 | `src/pormake/web/app.py` | Largest net that is built |
 | `Limits.atoms` | 30000 | `src/pormake/web/app.py` | Largest framework |
 | `Limits.seconds` | 300 | `src/pormake/web/app.py` | A build is stopped after this. The largest allowed ones take about 10 seconds |
+| `_START_SECONDS` | 60 | `src/pormake/web/processes.py` | A build runs in a process of its own, which loads the package first. The time of `Limits.seconds` starts after that: on a busy Windows computer loading alone took more than 3 seconds |
 | `MAX_UPLOAD_ATOMS` | 1000 | `src/pormake/web/catalog.py` | Largest block that can be uploaded |
 | `MAX_CONNECTIONS` | 64 | `src/pormake/web/server.py` | Connections at the same time. A browser opens about six |
 | `_KEPT_SECONDS` | 15 | `src/pormake/web/server.py` | How long a connection waits for the next request. A browser loads the files of a page within a second or two |
