@@ -136,6 +136,17 @@ def test_empty_sample_stops_measurement(gate, tmp_path):
     assert not list(tmp_path.iterdir())
 
 
+def test_the_rehearsal_holds_no_crystal_of_a_sample(gate):
+    """What is looked at before the measurement must not be in it."""
+    names = {
+        path.stem: set(path.read_text().splitlines())
+        for path in gate.SAMPLES.glob("*.txt")
+    }
+    for kind in ("mofs", "cofs"):
+        known = names.pop(f"{kind}-development")
+        assert known.isdisjoint(set().union(*names.values()))
+
+
 @pytest.mark.parametrize("sample", ["third", "fourth"])
 def test_sealed_lists_stay_closed(gate, sample, tmp_path, monkeypatch):
     """Stop before even looking up the names."""
@@ -257,6 +268,8 @@ def test_resume_and_trial(gate, tmp_path, monkeypatch):
     monkeypatch.setattr(gate, "cases", lambda _: jobs)
     monkeypatch.setattr(gate, "run", run)
     monkeypatch.setattr(gate, "signature", lambda _: "one")
+    monkeypatch.setattr(gate.record, "git", lambda *_: "")
+    monkeypatch.setattr(gate.record, "hash_sources", lambda: "present")
     arguments = ["--out", str(out), "--data", str(tmp_path)]
     gate.main(arguments)
     with (out / "crystals.jsonl").open("ab") as stream:

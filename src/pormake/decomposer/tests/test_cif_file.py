@@ -440,3 +440,13 @@ def test_a_file_of_another_format_is_refused_with_a_reason(
     with pytest.raises(DecompositionError, match=reason) as caught:
         read_cif(path)
     assert "README.md" in str(caught.value)
+
+
+def test_origin_before_an_axis_permutation(tmp_path):
+    """In Pncb:2cab the 2 still specifies the second origin of group 50."""
+    first, *_ = operations_of(
+        tmp_path / "a.cif",
+        "orthorhombic",
+        "_space_group_name_H-M_alt 'P n c b:2cab'",
+    )
+    assert as_set(*first) == of_spglib(236)

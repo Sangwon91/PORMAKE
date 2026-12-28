@@ -136,6 +136,12 @@ Pull requests do not wait for macOS, because GitHub often has no computer free f
 a change depends on the system, start the tests with macOS by hand:
 `make ci BRANCH=NAME`.
 
+Start `stable-systems.yaml` by hand for [limit 5](stable.md#the-limits).
+It builds the same structures on Ubuntu with the oldest, locked and newest
+dependencies, and on Windows and macOS with the locked versions. Download
+`limit-5.json` from the `comparison` artifact. The five other artifacts hold
+the structures so that you can inspect any differences.
+
 `.github/workflows/weekly.yaml` runs every Monday. It fetches the real RCSR files,
 runs the tests with the newest versions of all dependencies, and builds the rods and sheets
 with the nets and linkers that their [index](data-sources.md#what-can-be-built) names. A failure of the first two

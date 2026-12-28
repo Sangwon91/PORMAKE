@@ -8,7 +8,6 @@ ValueError, an exception in a comparison, and a dead worker all count.
 
 import argparse
 import ctypes
-import datetime
 import hashlib
 import json
 import math
@@ -272,6 +271,9 @@ def cases(options):
             ("tests", p)
             for p in sorted((SAMPLES.parent / "crystals").glob("*.cif"))
         ]
+    if options.sample == COF:
+        files = _files(options.data, "cofs-development", COF)
+        return list(islice(files, options.limit))
     files = _files(options.data, "mofs-development", DEVELOPMENT)
     if options.sample == DEVELOPMENT:
         return list(islice(files, options.limit))
@@ -571,7 +573,7 @@ def main(arguments: Sequence[str]) -> None:
     parser.add_argument("--data", type=Path)
     parser.add_argument(
         "--sample",
-        choices=[DEVELOPMENT, "tests", "third", "fourth"],
+        choices=[DEVELOPMENT, COF, "tests", "third", "fourth"],
         default=DEVELOPMENT,
     )
     parser.add_argument("--final", action="store_true")
@@ -588,7 +590,7 @@ def main(arguments: Sequence[str]) -> None:
         options.limit is not None and options.limit < 1
     ):
         parser.error("--limit and --processes must be positive")
-    if options.sample == DEVELOPMENT and options.limit is None:
+    if options.sample in (DEVELOPMENT, COF) and options.limit is None:
         options.limit = 60
     jobs = cases(options)
     out = options.out
@@ -596,24 +598,9 @@ def main(arguments: Sequence[str]) -> None:
         jobs[: options.limit], out, options.sample, options.processes
     )
     for number, values, notes in summarize(rows, options.final, options.sample):
-        if options.final:
-            record.write_outcome(out, number, values, notes)
-        else:
-            outcome = record.Outcome(
-                number,
-                values,
-                record.git("rev-parse", "HEAD"),
-                record.hash_sources(),
-                f'make stable ARGS="crystals {" ".join(arguments)}"',
-                platform.python_version(),
-                platform.platform(),
-                datetime.datetime.now(datetime.UTC).date().isoformat(),
-                notes,
-            )
-            text = json.dumps(asdict(outcome), ensure_ascii=False, indent=2)
-            (out / f"trial-{number}.json").write_text(
-                text + "\n", encoding="utf-8"
-            )
+        record.write_outcome(
+            out, number, values, notes, is_trial=not options.final
+        )
 
 
 if __name__ == "__main__":

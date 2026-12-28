@@ -511,3 +511,14 @@ def test_copies_within_one_cell_are_counted():
     double = pcu(space_group="Im-3m")
     assert len(expand(double).positions) == 2
     assert count_copies(expand(double)) == 2
+
+
+def test_images_must_agree_on_the_multiplicity_of_a_node():
+    """Near a twofold axis, only one of three pairs rounds to a single site."""
+    net = pcu(
+        space_group="P6",
+        cell=(1.0, 1.0, 1.0, 90.0, 90.0, 120.0),
+        nodes=(NetNode("V1", 6, (0.5012, 0.0006, 0.0)),),
+    )
+    with pytest.raises(NetConnectivityError, match="special position"):
+        expand(net)
