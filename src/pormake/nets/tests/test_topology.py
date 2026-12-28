@@ -157,6 +157,15 @@ def test_edge_ends_locate_both_nodes(database, name):
         np.testing.assert_allclose(in_cells, np.rint(in_cells), atol=1e-6)
 
 
+@pytest.mark.parametrize("name", ["pcu", "stack"])
+@pytest.mark.parametrize("function", ["get_edge_ends", "get_edge_length"])
+def test_a_node_is_no_edge(database, name, function):
+    """A node of a stack has two neighbors as well, but they are edges."""
+    topo = pormake.stack(2) if name == "stack" else database.get_topo(name)
+    with pytest.raises(ValueError, match=r"slot 0 .* a node, not an edge"):
+        getattr(topo, function)(0)
+
+
 @pytest.mark.parametrize("m", [2, (1, 1, 1), (3, 1, 2)])
 @pytest.mark.parametrize("name", ["pcu", "cdh", "hms"])
 def test_a_supercell_is_the_same_net(database, name, m):

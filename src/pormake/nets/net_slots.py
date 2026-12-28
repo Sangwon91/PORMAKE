@@ -13,7 +13,7 @@ from numpy.typing import NDArray
 
 from ..platform.ase_values import cell_of
 from ..platform.local_structure import LocalStructure, Normalization
-from .neighbor_list import NeighborList
+from .neighbor_list import Neighbor, NeighborList
 from .net import NetConnectivityError
 
 
@@ -410,6 +410,19 @@ class NetSlots:
         """
         return [n.index for n in self.neighbor_list[i]]
 
+    def _ends_of(self, i: SupportsIndex) -> list[Neighbor]:
+        """Return the two neighbors of an edge slot, and refuse a node.
+
+        A node can have two neighbors as well, such as a sheet in a stack.
+        """
+        neighbors = self.neighbor_list[i]
+        if self._node_types[i] >= 0:
+            raise ValueError(
+                f"slot {i} of {self.name} is a node, not an edge. "
+                "`edge_indices` has the slots of the edges"
+            )
+        return neighbors
+
     def get_edge_length(self, i: SupportsIndex) -> float:
         """Return the through-space length of edge slot ``i``.
 
@@ -426,8 +439,13 @@ class NetSlots:
         -------
         float
             Euclidean distance between the edge's two adjacent nodes.
+
+        Raises
+        ------
+        ValueError
+            If the slot is a node.
         """
-        n1, n2 = self.neighbor_list[i]
+        n1, n2 = self._ends_of(i)
         diff = n1.distance_vector - n2.distance_vector
         return np.linalg.norm(diff)
 
@@ -452,8 +470,13 @@ class NetSlots:
         image : numpy.ndarray of int, shape (3,)
             Lattice vector from the unit cell of the first node to the
             unit cell of the second.
+
+        Raises
+        ------
+        ValueError
+            If the slot is a node.
         """
-        n1, n2 = self.neighbor_list[i]
+        n1, n2 = self._ends_of(i)
         positions = self.atoms.positions
         image = self._images(
             n2.distance_vector - n1.distance_vector,

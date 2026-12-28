@@ -505,7 +505,7 @@ class Framework:
                 t = topology.node_types[i]
                 comments.append(f"    Node {i}, Type {t}, {located_bbs[i]}")
             for i in topology.edge_indices:
-                t = tuple(topology.edge_types[i])
+                t = tuple(topology.edge_types[i].tolist())
                 comments.append(f"    Edge {i}, Type {t}, {located_bbs[i]}")
 
         for key, name in (
