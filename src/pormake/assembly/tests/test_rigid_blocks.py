@@ -15,6 +15,7 @@ from pormake.assembly.twist import (
 )
 
 from .settling_tools import DATA, bonds_and_angles, build, joined_blocks
+from .test_linker_states import cyanide
 
 # Planar linkers with and without neighbors on the ring, no linker, a large
 # and a single atom as bent linkers.
@@ -255,6 +256,25 @@ def test_no_room_is_infinite_strain():
 
 
 class TestLinkers:
+    def test_a_straight_linker_spans_its_whole_length(self, database):
+        """The two half bonds and C-N cover 0.75 + 1.15 + 0.75 Å."""
+        node = database.get_bb("N_octahedral_Fe")
+        blocks = [node, cyanide(), node.copy()]
+        joints = [(0, 0, 1, 0, 0, 0, 0), (1, 1, 2, 0, 0, 0, 0)]
+        model = RigidBlocks(blocks, joints, 15 * np.eye(3))
+        (pair,) = model._facing()
+        first, last, axis, span = pair
+        assert (first, last, axis) == ((0, 0), (2, 0), 1)
+        np.testing.assert_allclose(span, [0, 0, 2.65])
+
+    def test_each_bent_hinge_sees_both_neighboring_planes(self):
+        """Each sulfur in the thioether joins two planar groups."""
+        model = model_of(THIOETHER)
+        indices, _ = model._planes_beside
+        count = model.hinges.sum()
+        assert count > 1
+        np.testing.assert_array_equal(np.bincount(indices), np.full(count, 2))
+
     @pytest.mark.parametrize(
         ("case", "bent", "hinge"),
         [(MOF5, False, False), (ZIF8, True, False), (SODALITE, True, True)],

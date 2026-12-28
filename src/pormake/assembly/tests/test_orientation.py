@@ -4,6 +4,7 @@ import numpy as np
 import pytest
 from scipy.spatial.transform import Rotation
 
+from pormake.assembly import orientation
 from pormake.assembly.edge_ends import resolve_edge_ends
 from pormake.assembly.fits import good_fits, superimpose
 from pormake.assembly.orientation import (
@@ -143,6 +144,19 @@ def test_order_does_not_depend_on_how_the_block_was_drawn(database, net, node):
         rotation = Rotation.random(None, seed)
         turned.atoms.positions = rotation.apply(block.atoms.positions)
         np.testing.assert_allclose(list_arms(turned), expected, atol=0.02)
+
+
+@pytest.mark.parametrize("limit", [7, 8, 9])
+def test_alternating_pcu_needs_room_for_eight_nodes(
+    database, monkeypatch, limit
+):
+    """A node must alternate with its neighbor along each of three axes."""
+    monkeypatch.setattr(orientation, "MAX_SUPERCELL_NODES", limit)
+    clusters = ClustersOnPcu(database, 1)
+    repeats = clusters.orientations().find_better_supercell(
+        clusters.topology, 0.5
+    )
+    assert repeats == (None if limit < 8 else (2, 2, 2))
 
 
 def test_single_cell_names_the_supercell_that_would_help(database):

@@ -167,6 +167,10 @@ def test_atoms_on_a_line(numbers, symbol, order):
     )
     assert (group.symbol, group.order) == (symbol, order)
     assert 0.01 < group.largest_shift < 0.03
+    centered = group.positions - positions.mean(axis=0)
+    for turn, image in zip(group.turns, group.images, strict=True):
+        np.testing.assert_allclose(turn.T @ turn, np.eye(3), atol=1e-12)
+        np.testing.assert_allclose(centered @ turn, centered[image], atol=1e-12)
     assert (
         np.linalg.matrix_rank(group.positions - group.positions[0], 1e-9) == 1
     )

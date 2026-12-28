@@ -5,11 +5,13 @@ of the nodes of ``uov`` well, and the mirror image of the block fits the others.
 """
 
 import logging
+from types import SimpleNamespace
 
 import numpy as np
 import pytest
 
 import pormake
+from pormake.assembly.build_input import report_unused_mirror_images
 from pormake.assembly.fits import superimpose
 
 
@@ -141,6 +143,27 @@ def test_mirror_images_can_be_excluded(build, conformer, caplog):
     assert framework.info["mirrored"] == ()
     assert mirrored_nodes(framework, conformer) == ()
     assert not any("mirror" in m for m in messages(caplog, logging.INFO))
+
+
+@pytest.mark.parametrize("hand", [1, -1])
+def test_only_an_inverted_environment_needs_a_warning(
+    stereocenter, caplog, hand
+):
+    """Four unequal arms leave only one exact fit, even after reordering."""
+    block = stereocenter.copy()
+    block.atoms.positions[block.connection_point_indices] = [
+        [2, 0, 0],
+        [0, 3, 0],
+        [0, 0, 4],
+        [-2, -3, -4],
+    ]
+    points = block.local_structure().positions
+    target = SimpleNamespace(positions=hand * points[[2, 0, 3, 1]])
+    net = SimpleNamespace(node_indices=[0], local_structure=lambda i: target)
+    with caplog.at_level(logging.INFO):
+        report_unused_mirror_images(net, [block], {}, {id(block): np.inf})
+    warnings = [m for m in messages(caplog, logging.INFO) if "mirror" in m]
+    assert len(warnings) == int(hand < 0)
 
 
 def test_block_with_a_stereocenter_keeps_its_hand(build, stereocenter, caplog):

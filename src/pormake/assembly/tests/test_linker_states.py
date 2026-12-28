@@ -7,6 +7,7 @@ from pormake.assembly import linker_states
 from pormake.assembly.contacts import total_overlap
 from pormake.assembly.draft import connect
 from pormake.assembly.edge_ends import resolve_edge_ends
+from pormake.assembly.linker_images import LinkerImages, Step
 from pormake.assembly.linker_states import Linkers, Shape, distinct_angles
 from pormake.assembly.twist import axis_frame, groups_by_slot
 
@@ -81,6 +82,28 @@ def cyanide():
 
 
 class TestLinkers:
+    @pytest.mark.parametrize("angle", [0, np.pi / 4, np.pi, 2 * np.pi])
+    def test_a_twist_must_obey_both_reflections(
+        self, mounted, angle, monkeypatch
+    ):
+        """Reflection t -> a - t fixes a/2 and a/2 + pi modulo full turns."""
+        linkers, *_ = mounted
+        images = LinkerImages(
+            linkers, np.arange(linkers.n)[None], np.eye(3)[None]
+        )
+
+        def reflect(g, n, order):
+            """The first mirror is fixed, the other offset by half the angle."""
+            return [Step(order, -1, angle * g)]
+
+        monkeypatch.setattr(images, "step", reflect)
+        both = images._one_set(np.array([0, 1]), np.array([0, 0]), 0, 0)
+        if angle in (0, 2 * np.pi):
+            _, twists = both
+            np.testing.assert_allclose(sorted(twists), [0, np.pi])
+        else:
+            assert both is None
+
     @pytest.fixture(params=[("pcu", "N_octahedral_Fe"), ("pts", None)])
     def mounted(self, request, builder, database):
         """Return crowded linkers, and what is needed to join the blocks."""
