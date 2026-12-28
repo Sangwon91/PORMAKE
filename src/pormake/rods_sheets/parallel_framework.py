@@ -69,7 +69,12 @@ def make_framework(
         "supercell": cells,
     }
     return Framework(
-        merged.atoms, merged.bonds, merged.bond_types, dict(info), wrap=wrap
+        merged.atoms,
+        merged.bonds,
+        merged.bond_types,
+        dict(info),
+        wrap=wrap,
+        bond_images=merged.bond_images,
     )
 
 

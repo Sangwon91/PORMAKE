@@ -48,16 +48,21 @@ class Merged:
     carriers: NDArray[np.int64]
 
     @cached_property
+    def bond_images(self) -> NDArray[np.int64]:
+        """numpy.ndarray of shape (n_bonds, 3): Cell of the second atom of every bond."""
+        first, second = self.atoms.positions[self.bonds.T]
+        inverse = np.linalg.inv(self.atoms.cell.array)
+        cells = (self.vectors - second + first) @ inverse
+        return np.rint(cells).astype(int)
+
+    @cached_property
     def near(self) -> NDArray[np.int64]:
         """numpy.ndarray of shape (n, 5): Pairs of atoms at most two bonds apart.
 
         Two atoms may be joined through several images, so the three numbers
         of the cell of the second atom follow the two indices.
         """
-        first, second = self.atoms.positions[self.bonds.T]
-        inverse = np.linalg.inv(self.atoms.cell.array)
-        cells = np.rint((self.vectors - second + first) @ inverse).astype(int)
-        return pairs_within_two_bonds(self.bonds, cells)
+        return pairs_within_two_bonds(self.bonds, self.bond_images)
 
 
 def fuse(task: ParallelTask, solution: Solution, located: Located) -> Merged:

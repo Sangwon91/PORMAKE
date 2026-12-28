@@ -129,6 +129,11 @@ class NeighborList:
         """Return the number of slots."""
         return len(self._neighbor_list)
 
+    @property
+    def max_index(self) -> int:
+        """Largest slot index, one less than the number of slots."""
+        return len(self) - 1
+
     @override
     def __repr__(self) -> str:
         """Return a multi-line per-slot listing of neighbor counts and records.

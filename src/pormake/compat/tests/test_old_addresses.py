@@ -198,3 +198,12 @@ print(json.dumps(errors))
         f"pormake.{name}",
         f"module 'pormake' has no attribute '{name}'",
     ]
+
+
+def test_small_names_of_the_release_are_still_there(database):
+    """The format of the console and the last slot of a neighbor list."""
+    from pormake.log import console_log_handler, formatter
+
+    assert console_log_handler.formatter is formatter
+    net = database.get_topo("pcu")
+    assert net.neighbor_list.max_index == net.n_slots - 1 == 3

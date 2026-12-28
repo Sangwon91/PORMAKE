@@ -15,6 +15,7 @@ from ..nets.topology import Topology
 from ..platform.log import logger
 from .cells import Structure
 from .donors import describe_carbon_on_metals
+from .doubts import NO_ROOM
 from .draft import Draft
 from .edge_ends import Blocks, Image, filled
 from .fits import GOOD_FIT, is_achiral
@@ -276,7 +277,7 @@ def _describe_missing_room(
         for i in topology.node_indices
     )
     return (
-        f"The unit cell of {topology.name} is too small for its atoms because "
+        f"The unit cell of {topology.name} {NO_ROOM} because "
         f"building block {filled(draft.blocks, slot).name} does not suit node "
         f"type {topology.node_types[slot]} (RMSD {rmsd:.2f}). The structure is "
         "not usable."

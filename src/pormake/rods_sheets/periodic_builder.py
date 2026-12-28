@@ -57,6 +57,7 @@ from typing import NamedTuple, TypedDict, Unpack
 
 from ..assembly.builder import MAX_ENLARGED_ATOMS, Builder
 from ..assembly.capping import find_stand_ins
+from ..assembly.contacts import has_room
 from ..assembly.doubts import find_doubts
 from ..assembly.framework import Framework
 from ..blocks.building_block import BuildingBlock, refuse_defects
@@ -64,6 +65,7 @@ from ..blocks.periodic_block import Block
 from ..nets.net import NetDescription, NetEdge, NetNode
 from ..nets.repeats import repeat
 from ..nets.topology import Topology
+from ..platform.ase_values import cell_of
 from ..platform.log import logger
 
 # Whoever builds needs the error as well.
@@ -292,7 +294,8 @@ class PeriodicBuilder:
         PeriodicBuildError
             If the blocks do not suit the net, have no common period, leave
             connection points unpaired or cannot be joined without large gaps or
-            bends, or if the time limit expires.
+            bends, if the cell would have no room for the atoms, or if the time
+            limit expires.
         """
         options = _Search(mirror, wrap, seconds, max_enlarged_atoms)
         return self._frameworks(topology, bbs, options, only_best=True)[0]
@@ -397,6 +400,7 @@ class PeriodicBuilder:
                 wrap=options.wrap,
                 seconds=options.seconds,
             )
+            frameworks = _with_room(frameworks, topology, bbs)
             if only_best:
                 frameworks = frameworks[:1]
             self._report(frameworks, bbs)
@@ -424,6 +428,7 @@ class PeriodicBuilder:
             )
             for each, solution in chosen[: 1 if only_best else N_REFINED]
         ]
+        frameworks = _with_room(frameworks, topology, bbs)
         self._report(frameworks, bbs)
         free = found[0].free
         equal = [
@@ -453,3 +458,33 @@ class PeriodicBuilder:
                 "mirror=False to keep all blocks as they are.",
                 " and ".join(sorted(mirrored)),
             )
+
+
+def _with_room(
+    frameworks: list[Framework],
+    topology: Topology,
+    bbs: Sequence[Block | None],
+) -> list[Framework]:
+    """Leave out what has more atoms in its cell than there is room for.
+
+    Raises
+    ------
+    PeriodicBuildError
+        If nothing is left.
+    """
+    left = [
+        framework
+        for framework in frameworks
+        if has_room(len(framework.atoms), cell_of(framework.atoms))
+    ]
+    if not left:
+        names = " and ".join(
+            dict.fromkeys(b.name for b in bbs if b is not None)
+        )
+        raise PeriodicBuildError(
+            f"{names} would lie on top of each other on {topology.name}: the "
+            "cell has no room for the atoms. This happens if the connection "
+            "points of a rod or sheet lie inside of it, where only a longer "
+            "linker reaches them. Take another linker, rod or sheet."
+        )
+    return left

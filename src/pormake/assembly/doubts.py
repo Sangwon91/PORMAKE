@@ -11,15 +11,20 @@ import ase
 import numpy as np
 from numpy.typing import NDArray
 
+from ..platform.ase_values import cell_of
 from .cells import SAME_CONTACT
 from .contacts import (
     CLASH_FRACTION,
     ClosePair,
     closest_contact,
     closest_pair,
+    has_room,
 )
 from .framework import Framework, bond_images_of
 from .owners import Owners, blocks_of, find_owners
+
+# What the message about a cell in which no contacts are searched for says of it.
+NO_ROOM = "is too small for its atoms"
 
 # Elements whose atoms hold each other by hydrogen bonds, and the least distance
 # (angstrom) between the hydrogen atom and the one that it is not bonded to.
@@ -71,14 +76,23 @@ def find_doubts(framework: Framework) -> list[str]:
             "about its blocks"
         )
     doubts = list(info["doubts"])
-    # It is 0 if the cell has no room for the atoms, and one of the doubts says so.
-    if 0 < info["min_contact"] < CLASH_FRACTION:
+    # Builder names the block to blame for a cell without room.
+    is_said = any(NO_ROOM in doubt for doubt in doubts)
+    if info["min_contact"] < CLASH_FRACTION and not is_said:
         doubts.insert(0, describe_overlap(framework))
     return doubts
 
 
 def describe_overlap(framework: Framework) -> str:
-    """Say how close the closest atoms are, and which ones these are."""
+    """Say how close the closest atoms are, and which ones these are.
+
+    If the cell has no room for the atoms, there are too many of these to name them.
+    """
+    if not has_room(len(framework.atoms), cell_of(framework.atoms)):
+        return (
+            f"The unit cell {NO_ROOM}: the building blocks lie on top of each "
+            "other. They do not suit the net, and the structure is not usable."
+        )
     text = (
         f"Atoms overlap: the closest are at {100 * framework.info['min_contact']:.0f}% "
         "of their van der Waals distance."
