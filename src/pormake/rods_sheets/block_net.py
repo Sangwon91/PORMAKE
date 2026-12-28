@@ -756,7 +756,9 @@ def onto_lattice(
     cross, cosine = np.cross(axis, new), axis @ new
     if cosine < -1 + 1e-9:
         # Turned over about the axis farthest from its own.
-        side = unit(np.cross(axis, np.eye(3)[np.argmin(np.abs(axis).round(6))]))
+        size = np.abs(axis)
+        first = np.argmax(size <= size.min() + 1e-6)
+        side = unit(np.cross(axis, np.eye(3)[first]))
         half_turn: NDArray[np.float64] = 2 * np.outer(side, side) - np.eye(3)
         return half_turn
     skew = np.array(

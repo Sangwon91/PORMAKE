@@ -20,10 +20,12 @@ from ..blocks.building_block import BuildingBlock
 from ..blocks.periodic_block import Block, rotation
 from .block_net import MAX_GAP, BlockNet, find_moves, finish, relax
 from .mixed_arrangement import Arrangement, Origin
+from .periodic_joints import ranked
 from .poses import as_rotation
 from .rod_patterns import (
     DIRECTION,
     SAME_AXIS,
+    SAME_DIRECTION,
     START_DIRECTION,
     Array,
     Sites,
@@ -412,9 +414,9 @@ def _search(
         ]
         choices = {}
         for slot, neighbors in ends.items():
-            options = sorted(
-                _choices(task, slot, neighbors, rods, tolerance, count),
-                key=lambda g: round(g.error, 6),
+            options = ranked(
+                list(_choices(task, slot, neighbors, rods, tolerance, count)),
+                (lambda g: g.error, SAME_DIRECTION),
             )
             if not options:
                 break

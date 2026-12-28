@@ -329,7 +329,8 @@ def axis_frames(
     numpy.ndarray of shape (m, 3, 3)
     """
     # Rounding: nearly parallel axes must not flip between references.
-    smallest = np.argmin(np.abs(axes).round(3), axis=1)
+    size = np.abs(axes)
+    smallest = np.argmax(size <= size.min(axis=1, keepdims=True) + 1e-3, axis=1)
     others = np.eye(3)[smallest]
     if ups is not None:
         sizes = np.linalg.norm(_cross(axes, ups), axis=1)
