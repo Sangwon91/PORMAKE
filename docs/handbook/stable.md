@@ -92,6 +92,11 @@ changes that are in no commit.
   counts as missed. The notes give the counts by kind and list who excluded what and why.
   Tests that are written for a missed error prove nothing about the next one, so afterwards
   `--draw 2` takes 200 others, and so on. The notes say which draw it was.
+  On GitHub, start **Stable checks** on the commit to measure. Leave the seed empty for
+  a measurement. Giving a seed makes it a trial. The workflow divides the changes among
+  18 jobs by the time their tests took and waits for all 18 results. Download **outcome**
+  for the numbers and the survivors. To repeat with a review, give the path of the
+  reviewed file and the branch or commit that holds it. Keep the measured commit unchanged.
 - **Old scripts (7).** With the tag `v0.2.3` available, `make stable ARGS="old_code --out FOLDER"`
   runs the 33 README blocks in order, then counts each script and notebook once. It compares
   printed numbers, slots, CIF files and the public names and arguments of both versions. Every

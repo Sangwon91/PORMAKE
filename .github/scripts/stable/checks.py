@@ -200,7 +200,9 @@ def execute(folder, paths, times):
         PORMAKE_OFFLINE="1",
         OPENBLAS_NUM_THREADS="1",
         PYTHONDONTWRITEBYTECODE="1",
+        PYTHONHASHSEED="0",
     )
+    env.pop("GH_TOKEN", None)
     log = folder / "worker.log"
     with (
         log.open("w") as output,
@@ -250,6 +252,7 @@ def collect(folder, task):
         path,
         {
             "origin": origin,
+            "part": path.name,
             "times": times,
             "root": str(folder),
             "sha256": digest(data),
@@ -262,23 +265,32 @@ def read_part(path, origin):
     part = json.loads(path.read_text("utf-8"))
     if part["origin"] != origin:
         raise ValueError(f"{path} belongs to another commit, program or scope")
+    if part["part"] != path.name:
+        raise ValueError(f"Wrong coverage part in {path}")
     data = path.with_suffix(".coverage")
     if digest(data) != part["sha256"]:
         raise ValueError(f"Coverage data changed for {path}")
     return part
 
 
-def context_files(pool, directory, origin, supplied):
+def part_count(origin):
+    """Use fewer parts for a selection of tests or folders."""
+    return 3 if origin.get("tests") else 6 if origin["folders"] else PARTS
+
+
+def context_files(pool, directory, origin, supplied, number=None):
     """Return only parts of a complete run, reusing finished parts on restart."""
     folders = origin["folders"]
     paths = origin.get("tests") or [str(PACKAGE / f) for f in folders]
-    count = 3 if origin.get("tests") else 6 if folders else PARTS
+    count = part_count(origin)
     manifest = supplied or directory / "coverage.json"
     if (supplied or manifest.exists()) and json.loads(
         manifest.read_text("utf-8")
     ) != origin:
         raise ValueError("Coverage is from another commit, program or scope")
     parts = [manifest.parent / f"part-{i}.json" for i in range(1, count + 1)]
+    if number is not None and not 1 <= number <= count:
+        raise ValueError(f"Choose a coverage part from 1 to {count}")
     if not supplied:
         todo = [
             (
@@ -287,12 +299,14 @@ def context_files(pool, directory, origin, supplied):
                 origin,
             )
             for i, p in enumerate(parts, 1)
-            if not p.exists()
+            if not p.exists() and number in (None, i)
         ]
         for task, _ in parallel(pool, todo, collect):
             print(f"Completed {task[0].name}", flush=True)
+    if number is not None:
+        parts = [parts[number - 1]]
     results = {p: read_part(p, origin) for p in parts}
-    if not supplied:
+    if not supplied and number in (None, 1):
         save(manifest, origin)
     return results
 
@@ -443,6 +457,86 @@ def identifier(change):
     return hashlib.sha256(repr(change).encode()).hexdigest()
 
 
+def divide(changes, tests, count):
+    """Give the longest remaining case to the least loaded worker."""
+    costs = {c: sum(tests.selection(c).values()) for c in changes}
+    groups = [[] for _ in range(count)]
+    loads = [0.0] * count
+    for change in sorted(changes, key=costs.__getitem__, reverse=True):
+        i = min(range(count), key=loads.__getitem__)
+        groups[i].append(change)
+        # Even an easy failure needs to start a Python interpreter.
+        loads[i] += 1 + costs[change]
+    return groups
+
+
+def join(folder, run, groups, changes):
+    """Require every expected result, then restore the original draw order."""
+    results = {}
+    for i, group in enumerate(groups, 1):
+        path = folder / f"share-{i}.json"
+        if not path.is_file():
+            raise ValueError(f"Missing share {i} of {len(groups)}")
+        data = json.loads(path.read_text("utf-8"))
+        if data["run"] != run or data["share"] != [i, len(groups)]:
+            raise ValueError(f"{path} belongs to another run")
+        rows = data["results"]
+        if rows.keys() != {identifier(c) for c in group}:
+            raise ValueError(f"Incomplete or unexpected results in {path}")
+        for change in group:
+            value = rows[identifier(change)]
+            if value not in ("", "unreached") and not value.startswith(
+                ("exit ", "timeout ", "memory limit ", "missing ")
+            ):
+                raise ValueError(f"Unknown result in {path}")
+            results[change] = value
+    return {c: results[c] for c in changes}
+
+
+def share_number(value):
+    """Read a one-based share number and the number of workers."""
+    i, count = map(int, value.split("/"))
+    if not 1 <= i <= count:
+        raise argparse.ArgumentTypeError("Give a share such as 1/18")
+    return i, count
+
+
+def run_cases(args, origin, scope, files, changes, reasons):
+    """Use the same coverage and selection rules locally and on GitHub."""
+    key = hashlib.sha256(json.dumps(origin).encode()).hexdigest()
+    directory = args.out / f"checks-{key}"
+    with ExitStack() as stack:
+        pool = None if args.join else copies(stack, args.processes)
+        if not args.coverage:
+            directory.mkdir(parents=True, exist_ok=True)
+        parts = context_files(pool, directory, origin, args.coverage)
+        tests = contexts(parts, files, changes)
+        # The timing files determine test order as well as share boundaries.
+        inputs = [scope, *(digest(path) for path in parts)]
+        key = hashlib.sha256(json.dumps(inputs).encode()).hexdigest()
+        if args.share or args.join:
+            count = args.join or args.share[1]
+            groups = divide(changes, tests, count)
+            run = [key, sorted(reasons)]
+            if args.join:
+                return tests, join(args.out, run, groups, changes)
+            number, _ = args.share
+            changes = groups[number - 1]
+        cases = directory / key
+        cases.mkdir(parents=True, exist_ok=True)
+        results = measure(pool, cases, changes, tests)
+        if args.share:
+            save(
+                args.out / f"share-{number}.json",
+                {
+                    "run": run,
+                    "share": args.share,
+                    "results": {identifier(c): v for c, v in results.items()},
+                },
+            )
+    return tests, results
+
+
 def survivors(results, tests, root):
     """Give the reviewer a stable ID and the evidence for each miss."""
     return [
@@ -554,8 +648,8 @@ def sample(folders, seed, count, reviewed_ids=()):
     return files, chosen
 
 
-def main(arguments: Sequence[str]) -> None:
-    """Run limit six. A smaller sample, other seed or folder is a trial."""
+def options(arguments):
+    """Require complete coverage for a share or a join."""
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--out", type=Path, required=True)
     parser.add_argument("--errors", type=int, default=200)
@@ -577,20 +671,26 @@ def main(arguments: Sequence[str]) -> None:
     parser.add_argument(
         "--reviewed", type=Path, help="annotated survivors.json"
     )
+    stage = parser.add_mutually_exclusive_group()
+    stage.add_argument("--part", type=int, help="collect coverage part N only")
+    stage.add_argument("--share", type=share_number, help="run share I/N")
+    stage.add_argument("--join", type=int, help="join N shares in --out")
     args = parser.parse_args(arguments)
+    if args.join is not None and args.join < 1:
+        parser.error("Give a positive number of shares")
+    if (args.join or args.share) and not args.coverage:
+        parser.error("Give --coverage FILE with --join or --share")
+    if args.part is not None and args.coverage:
+        parser.error("A coverage part cannot use --coverage")
     if min(args.processes, args.errors, args.draw) < 1:
         parser.error("Give positive numbers for processes, errors and draw")
-    seed = SEED + args.draw - 1 if args.seed is None else args.seed
-    folders = sorted(set(args.folders))
+    args.folders = sorted(set(args.folders))
     if any(
         not f.isidentifier() or not (record.ROOT / PACKAGE / f).is_dir()
-        for f in folders
+        for f in args.folders
     ):
         parser.error("Give folder names under src/pormake")
-    trial = bool(
-        folders or args.sample or args.seed is not None or args.errors < 200
-    )
-    origin = identity(folders)
+    origin = identity(args.folders)
     if args.sample:
         paths = args.sample.read_text("utf-8").splitlines()
         if not paths or any(
@@ -599,27 +699,34 @@ def main(arguments: Sequence[str]) -> None:
         ):
             parser.error("Supply test paths under src/ or tests/")
         origin["tests"] = paths
-    commit = origin["commit"]
-    passed, failed, notes = (
-        (0, 0, ["Trial without GitHub"]) if trial else jobs(commit)
+    return args, origin
+
+
+def main(arguments: Sequence[str]) -> None:
+    """Run limit six. A smaller sample, other seed or folder is a trial."""
+    args, origin = options(arguments)
+    seed = SEED + args.draw - 1 if args.seed is None else args.seed
+    folders = args.folders
+    trial = bool(
+        folders or args.sample or args.seed is not None or args.errors < 200
     )
+    passed, failed, notes = 0, 0, ["Trial without GitHub"]
+    if not trial and not args.share and args.part in (None, 1):
+        passed, failed, notes = jobs(origin["commit"])
     scope = dict(**origin, seed=seed, errors=args.errors)
     reasons = reviewed(args.reviewed, scope)
+    if args.part is not None:
+        args.out.mkdir(parents=True, exist_ok=True)
+        if args.part == 1 and args.reviewed:
+            shutil.copyfile(args.reviewed, args.out / "reviewed.json")
+        with ExitStack() as stack:
+            pool = copies(stack, 1)
+            context_files(pool, args.out, origin, None, args.part)
+        return
     files, changes = sample(folders, seed, args.errors, reasons)
-    key = hashlib.sha256(json.dumps(origin).encode()).hexdigest()
-    directory = args.out / f"checks-{key}"
-    directory.mkdir(parents=True, exist_ok=True)
-    with ExitStack() as stack:
-        pool = copies(stack, args.processes)
-        parts = context_files(pool, directory, origin, args.coverage)
-        tests = contexts(parts, files, changes)
-        # A different coverage run can select different tests or a new order.
-        inputs = [scope, *(digest(path) for path in parts)]
-        cases = (
-            directory / hashlib.sha256(json.dumps(inputs).encode()).hexdigest()
-        )
-        cases.mkdir(exist_ok=True)
-        results = measure(pool, cases, changes, tests)
+    tests, results = run_cases(args, origin, scope, files, changes, reasons)
+    if args.share:
+        return
     misses = survivors(results, tests, record.ROOT)
     count, percent, summary = scores(results, misses, reasons)
     if identity(folders) != {k: v for k, v in origin.items() if k != "tests"}:

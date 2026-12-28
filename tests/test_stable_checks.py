@@ -369,3 +369,88 @@ def test_named_review_and_unreached_line(tmp_path, checks):
     results = {changes[0]: "unreached", changes[1]: "exit 1"}
     with pytest.raises(ValueError, match="unreached"):
         checks.scores(results, [row], reasons)
+
+
+def test_divide_by_time(checks):
+    """A long test gets a worker while two shorter ones share the other."""
+    times = {"a": 3, "b": 9, "c": 6}
+    tests = checks.Tests(times, {}, 100)
+    changes = [
+        checks.Change("code.py", i, i, i + 1, "0", "number", False)
+        for i in range(3)
+    ]
+    tests.reached = {("code.py", i): {name} for i, name in enumerate(times)}
+    a, b, c = changes
+    assert checks.divide(changes, tests, 2) == [[b], [c, a]]
+
+
+def test_join_matches_one_local_run(checks, tmp_path, monkeypatch):
+    """Use separate directories as on GitHub and refuse an incomplete set."""
+    import shutil
+
+    package(tmp_path)
+    (tmp_path / "test_tiny.py").write_text(
+        TEST.replace("2 + 2", "count(0) + 1")
+    )
+    monkeypatch.setattr(checks.record, "ROOT", tmp_path)
+    monkeypatch.setattr(checks.record, "git", lambda *_: "")
+    monkeypatch.setattr(checks, "PARTS", 2)
+    monkeypatch.setattr(
+        checks, "identity", lambda _: {"commit": "a", "folders": []}
+    )
+    monkeypatch.setattr(checks, "copies", lambda *_: workers)
+    workers = Queue()
+    workers.put(tmp_path)
+    outcomes = []
+
+    def store(out, limit, values, notes, *, is_trial):
+        """Compare everything except the invocation and the date."""
+        assert is_trial and limit == 6
+        outcomes.append((values, notes, (out / "survivors.json").read_bytes()))
+
+    def run_part(folder, paths):
+        """Stand in for pytest's part selector in the tiny package."""
+        assert paths[0] == "--part"
+        return baseline(
+            folder,
+            [
+                "test_tiny.py::"
+                + {"1/2": "test_count", "2/2": "test_other"}[paths[1]]
+            ],
+        )
+
+    baseline = checks.baseline
+    monkeypatch.setattr(checks, "baseline", run_part)
+    monkeypatch.setattr(checks.record, "write_outcome", store)
+    monkeypatch.setattr(
+        checks, "try_change", lambda _, task: "" if task[1] else "unreached"
+    )
+    inputs = ["--seed", "317", "--errors", "4"]
+    parts, result = tmp_path / "parts", tmp_path / "result"
+    for i in (1, 2):
+        checks.main([*inputs, "--out", str(parts), "--part", str(i)])
+    assert not outcomes
+    inputs.extend(["--coverage", str(parts / "coverage.json")])
+    checks.main([*inputs, "--out", str(tmp_path / "local")])
+    result.mkdir()
+    join = [*inputs, "--out", str(result), "--join", "2"]
+    for i in (1, 2):
+        worker = tmp_path / str(i)
+        checks.main([*inputs, "--out", str(worker), "--share", f"{i}/2"])
+        assert not (worker / "trial-6.json").exists()
+        shutil.copy(worker / f"share-{i}.json", result)
+        if i == 1:
+            with pytest.raises(ValueError, match="Missing share"):
+                checks.main(join)
+            assert not (result / "survivors.json").exists()
+    checks.main(join)
+    assert len(outcomes) == 2 and outcomes[0] == outcomes[1]
+    path = result / "share-1.json"
+    data = json.loads(path.read_text())
+    data["results"].popitem()
+    checks.save(path, data)
+    with pytest.raises(ValueError, match="Incomplete"):
+        checks.main(join)
+    with pytest.raises(ValueError, match="another run"):
+        checks.main([*join, "--seed", "319"])
+    assert len(outcomes) == 2
