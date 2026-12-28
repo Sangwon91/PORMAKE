@@ -20,6 +20,7 @@ from ..blocks.metals import is_metal
 from ..blocks.periodic_block import Block
 from .block_net import outward
 from .joint_lengths import find_arms
+from .periodic_joints import rank
 
 type Array = NDArray[np.float64]
 type Indices = NDArray[np.int64]
@@ -29,6 +30,8 @@ DIRECTION = 0.002
 # A start for relaxation when copies of the same block differ slightly.
 START_DIRECTION = 0.08
 SAME_AXIS = 0.05
+# Dot products of unit directions and relative errors in the fitted net.
+SAME_DIRECTION = 1e-6
 
 
 class Sites(NamedTuple):
@@ -90,7 +93,9 @@ def _turns(
 ) -> Iterator[Array]:
     """Turn the least parallel pair onto every pair with that angle."""
     angles = own @ own.T
-    i, j = np.unravel_index(np.argmin(abs(angles)), angles.shape)
+    size = np.abs(angles)
+    first = np.argmax(size <= size.min() + SAME_DIRECTION)
+    i, j = np.unravel_index(first, angles.shape)
     cosine = angles[i, j]
     if abs(cosine) >= 1 - DIRECTION:
         return
@@ -98,7 +103,7 @@ def _turns(
     angles = wanted @ wanted.T
     differences = abs(angles - cosine)
     a, b = np.where((differences < tolerance) & (abs(angles) < 1 - DIRECTION))
-    order = np.argsort(differences[a, b].round(6), kind="stable")
+    order = list(rank(differences[a, b], SAME_DIRECTION))
     pairs = _frames(wanted[a[order]], wanted[b[order]])
     for hand in (1, -1) if mirror else (1,):
         yield from (frame.T * [1, 1, hand]) @ pairs

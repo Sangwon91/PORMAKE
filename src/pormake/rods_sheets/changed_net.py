@@ -30,6 +30,7 @@ from .block_net import (
 )
 from .joint_lengths import SAME_ARM
 from .new_block_starts import settle_new_blocks
+from .periodic_joints import rank, ranked
 
 # The vectors of the cell along which layers and chains do not repeat.
 _OPEN_VECTORS = {3: [], 2: [2], 1: [0, 1]}
@@ -85,8 +86,12 @@ class Places:
         for piece in self.pieces:
             height = self.centers[piece].mean(axis=0) @ normal / period
             level = int(np.floor(height + 1e-6))
-            found.append((round(float(height - level), 6), level, piece))
-        found.sort(key=lambda one: (one[0], one[2].min()))
+            found.append((float(height - level), level, piece))
+        found = ranked(
+            found,
+            (lambda one: one[0], 1e-6),
+            (lambda one: int(one[2].min()), 0),
+        )
         following = [*found[1:], found[0]]
         return [
             self._step(
@@ -147,7 +152,7 @@ class Places:
         shortest = self._shortest(ways[starts, ends])
         lengths = np.linalg.norm(shortest, axis=1)
         good = np.flatnonzero(misfits <= misfits.min() + _SAME_PLACE)
-        best = good[np.argmin(lengths[good].round(3))]
+        best = good[next(rank(lengths[good], 1e-3))]
         return _Step(
             below,
             level,
