@@ -473,3 +473,29 @@ def test_origin_before_an_axis_permutation(tmp_path):
         "_space_group_name_H-M_alt 'P n c b:2cab'",
     )
     assert as_set(*first) == of_spglib(236)
+
+
+@pytest.mark.parametrize("group", ["P 1", "P -1"])
+@pytest.mark.parametrize(
+    ("start", "end", "image"),
+    [(".", ".", 0), ("1_455", "1_555", 1), ("1_655", "1_455", -2)],
+)
+def test_typed_bonds_need_explicit_atoms(tmp_path, group, start, end, image):
+    """Subtract the two translations only when symmetry generates no atoms."""
+    path = write(
+        tmp_path / "bond.cif",
+        ["C1 .1 .2 .3", "O1 .2 .2 .3"],
+        header=f"_space_group_name_H-M_alt '{group}'",
+    )
+    with path.open("a") as stream:
+        stream.write(f"""loop_
+_geom_bond_atom_site_label_1
+_geom_bond_atom_site_label_2
+_geom_bond_site_symmetry_1
+_geom_bond_site_symmetry_2
+_geom_bond_distance
+_ccdc_geom_bond_type
+C1 O1 {start} {end} 1.20 D
+""")
+    expected = [("C1", "O1", (image, 0, 0), 1.2, "D")] if group == "P 1" else []
+    assert read_cif(path).bonds == expected

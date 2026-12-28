@@ -10,7 +10,7 @@ from ase.data import covalent_radii
 
 import pormake as pm
 from pormake.decomposer import DecompositionError, disorder
-from pormake.decomposer.connecting import repeats
+from pormake.decomposer.connecting import _Paths, repeats
 from pormake.decomposer.crystal import read_crystal
 from pormake.decomposer.positions import Positions
 from pormake.decomposer.puzzle import Puzzle
@@ -970,3 +970,42 @@ def test_exactly_one_of_the_alternative_positions_completes_a_site():
     assert cost_of(problem, one) == cost_of(problem, ~one) == before
     assert cost_of(problem, neither) > empty
     assert np.isinf(cost_of(problem, ~neither))
+
+
+@pytest.mark.parametrize("period", [3.0, 9.0])
+def test_a_carbon_bridge_can_close_in_another_cell(period):
+    """A path returns to the same atom only across a period of the chain."""
+    n = 2 if period == 3 else 3
+    atoms = ase.Atoms(
+        "C" * n,
+        [[1.5 * i, 0, 0] for i in range(n)],
+        cell=[period, 10, 10],
+        pbc=True,
+    )
+    paths = _Paths(positions_of(atoms), [1])
+    ends = [(j, cell) for _, _, _, j, cell in paths._paths_from(0)]
+    if n == 2:
+        assert len(ends) == 1
+        atom, (a, b, c) = ends[0]
+        assert (atom, abs(a), b, c) == (0, 1, 0, 0)
+    else:
+        assert ends == [(2, (0, 0, 0))]
+
+
+@pytest.mark.parametrize("n", [5, 6, 7, 9])
+def test_a_shortened_site_list_counts_only_distinct_names(n):
+    """Labels can occur repeatedly among the possible positions of one site."""
+    labels = [f"C{k}" for k in range(n)]
+    sites = Positions(
+        [6] * n,
+        np.column_stack([np.arange(n) / n, np.zeros((n, 2))]),
+        np.diag([40, 10, 10]),
+        np.ones(n),
+        [None] * n,
+        labels,
+        None,
+    )
+    expected = ", ".join(labels[:6])
+    if n > 6:
+        expected += f" and {n - 6} more"
+    assert sites.names_of([0, 0, *range(n), 1]) == expected
