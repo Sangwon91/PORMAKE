@@ -17,7 +17,13 @@ import numpy as np
 from numpy.typing import ArrayLike, NDArray
 
 from ..assembly.block_periods import bond_steps
-from ..assembly.bond_partners import describe_changes, paired_ends, points_of
+from ..assembly.bond_partners import (
+    describe_changes,
+    describe_counts,
+    paired_ends,
+    points_of,
+    recounted,
+)
 from ..assembly.contacts import closest_contact, number_parts
 from ..assembly.edge_ends import Image
 from ..assembly.framework import Framework
@@ -633,22 +639,13 @@ def _changed_bonds(
         joints = defaultdict(list)
         for m in met:
             joints[m.one, m.p, m.two, m.q].append(m.atoms)
-        return describe_changes(
-            (
-                pair
-                for (i, p, j, q), bonds in joints.items()
-                for pair in paired_ends(
-                    pieces[i].block,
-                    points[i][p],
-                    p,
-                    pieces[j].block,
-                    points[j][q],
-                    q,
-                    bonds,
-                )
-            ),
-            periodic=True,
-        )
+        ends, counts = [], []
+        for (i, p, j, q), bonds in joints.items():
+            one, other = pieces[i].block, pieces[j].block
+            first, second = points[i][p], points[j][q]
+            ends += paired_ends(one, first, p, other, second, q, bonds)
+            counts.append(recounted(one, first, other, second, bonds))
+        return describe_changes(ends, periodic=True) + describe_counts(counts)
     return []
 
 

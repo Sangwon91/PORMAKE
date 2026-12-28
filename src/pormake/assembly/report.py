@@ -14,7 +14,14 @@ from ..blocks.building_block import BuildingBlock
 from ..nets.topology import Topology
 from ..platform.log import logger
 from .bond_lengths import describe_odd_lengths
-from .bond_partners import End, describe_changes, paired_ends, points_of
+from .bond_partners import (
+    End,
+    describe_changes,
+    describe_counts,
+    paired_ends,
+    points_of,
+    recounted,
+)
 from .cells import Structure
 from .donors import describe_carbon_on_metals
 from .doubts import NO_ROOM
@@ -142,6 +149,7 @@ def _changes(structure: Structure, draft: Draft) -> list[str]:
         i: points_of(b, slot=i) for i, b in enumerate(blocks) if b is not None
     }
     bonds: list[tuple[End, End]] = []
+    counts: list[str] = []
     for i, p, j, q, image in list_joints(
         structure.task.edges, blocks, draft.permutations
     ):
@@ -152,7 +160,8 @@ def _changes(structure: Structure, draft: Draft) -> list[str]:
         bonds.extend(
             paired_ends(one, points[i][p], p, other, points[j][q], q, pairs)
         )
-    return describe_changes(bonds)
+        counts.append(recounted(one, points[i][p], other, points[j][q], pairs))
+    return describe_changes(bonds) + describe_counts(counts)
 
 
 def describe(

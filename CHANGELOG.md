@@ -547,7 +547,8 @@ the older decomposer. Please check these points:
   between orientations that fit about equally well, including in larger
   cells and nets with rods or sheets. Blocks with different records stay
   distinct. The log and `find_doubts` compare the bonds made after removals
-  with the partner elements of all copies of a unit. Exchanging positions
+  with the partner elements of all copies of a unit. They also name joints
+  with more or fewer bonds than at the cut. Exchanging positions
   around the same atom can leave these counts unchanged. To keep every bond
   of the original crystal, use `parts.build()`.
 - 40 bundled nets that could not be loaded, for example `ddy`, `roa` and `tcb`. Two of

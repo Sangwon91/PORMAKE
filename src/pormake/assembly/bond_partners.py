@@ -177,6 +177,46 @@ def paired_ends(
     return list(zip(ends, partners, strict=True))
 
 
+def recounted(
+    one: Block,
+    first: Point,
+    other: Block,
+    second: Point,
+    pairs: list[tuple[int, int]],
+) -> str:
+    """Name the bonds of a joint that has more or fewer than were cut there.
+
+    A cut bond is recorded at both its ends, so the points of a crystal
+    agree. If one oxygen between two metal atoms meets a point with one
+    bond, it bonds to that atom with both.
+    """
+    if one.caps is not None or other.caps is not None or not pairs:
+        return ""
+    if all(
+        len(point.ends) in (0, len(pairs))
+        or not any(end.partner for end in point.ends)
+        for point in (first, second)
+    ):
+        return ""
+    names = {
+        _bond(one.atoms[i].symbol, other.atoms[j].symbol) for i, j in pairs
+    }
+    return " and ".join(sorted(names))
+
+
+def describe_counts(joints: Iterable[str]) -> list[str]:
+    """Say at how many joints :func:`recounted` gives a name."""
+    counts = Counter(filter(None, joints))
+    if not counts:
+        return []
+    details = ", ".join(f"{n} {name}" for name, n in sorted(counts.items()))
+    return [
+        "Compared with the source blocks, the number of bonds changes at some "
+        f"joints ({details}). Atoms there have more or fewer neighbors than in "
+        "the original crystal."
+    ]
+
+
 def _originals(
     bonds: list[tuple[End, End]],
 ) -> dict[tuple[int, int], str]:
