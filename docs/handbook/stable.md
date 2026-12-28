@@ -52,10 +52,22 @@ changes that are in no commit.
   spglib and networkx, and nothing of PORMAKE but its answers. Accuracy is compared among
   crystals of the same kind, finite blocks or rods and sheets, and the shares of refusals and of both
   kinds are reported.
+- **Known materials and speed (3 and 8).** Compare conventional cells, with
+  hexagonal axes for ZIF-7 and quartz. If equal lengths differ by more than
+  0.001 Å or an angle is off by more than 0.01°, count at least 100 % error.
+  Take the medians of seven runs in separate processes for import CPU time,
+  build CPU time and peak resident memory of the whole process. Compare each
+  with its record in `speed.json` on the same processor model.
 - **Everything in the package (4).** Every net gets, on each type of node, the block with the right
   number of connection points that fits best among a few. Every block gets a net. Rods and sheets
   get the nets and linkers of [their index](data-sources.md#what-can-be-built). The bonds of the structure are
   compared with the edges of the net, and the CIF file is read again.
+- **The same everywhere (5).** Compare every pair of systems, keeping atom
+  indices and the periodic images of bonds when wrapping atoms into the cell.
+  Compare cell vectors with *a* along *x* and *b* in the *xy* plane so a
+  change of angle counts in Å as well. Even atoms of the same element count
+  as exchanged if all sites match within 0.001 Å and their indices differ.
+  Count a missing or failed structure once, even if several systems lost it.
 - **Errors on purpose (6).** One operator, constant or condition is changed at a random place of
   `src/pormake`, chosen with a fixed seed. One that changes no result does not count; somebody
   who did not write the program confirms this for each.
