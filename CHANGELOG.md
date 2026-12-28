@@ -480,8 +480,8 @@ the older decomposer. Please check these points:
 - Large nets need less work to scale and settle. The builder checks for strand
   crossings before the final relaxation, limits the number of starting directions
   for independently moving linkers and tries fewer alternatives once an
-  arrangement has settled. Single-atom hinges keep the original order of
-  elimination.
+  arrangement has settled and the next choices show no gain. Single-atom
+  hinges keep the original order of elimination.
 - The builder compares hundreds of node orientations in batches. If only a
   mirrored arrangement can pair all bonds at a joint, the builder keeps it
   when a later attempt with the original blocks fails.

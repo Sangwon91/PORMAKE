@@ -5,6 +5,7 @@ of the nodes of ``uov`` well, and the mirror image of the block fits the others.
 """
 
 import logging
+from types import SimpleNamespace
 
 import numpy as np
 import pytest
@@ -281,6 +282,36 @@ def test_a_shared_draft_settles_only_once(builder, database, monkeypatch):
     )
     assert tried
     assert len(settled) == len(set(map(id, settled)))
+
+
+@pytest.mark.parametrize("first, expected", [(2.17, 2.04), (2.60, 2.43)])
+def test_a_promising_alternative_keeps_the_search_open(
+    monkeypatch, first, expected
+):
+    task = SimpleNamespace(
+        options=SimpleNamespace(may_settle=True),
+        topology=SimpleNamespace(n_slots=540),
+    )
+
+    def draft(before, after):
+        return SimpleNamespace(
+            strain=before,
+            rmsds=np.zeros(1),
+            contact=1.0,
+            located_bbs=[],
+            joint_lengths=[1.0],
+            outcome=SimpleNamespace(strain=after, changed=True),
+        )
+
+    def settle(candidate):
+        return cells.Structure(task, candidate, candidate)
+
+    given = draft(10, 2.43)
+    others = [draft(11, first), draft(12, 2.04), draft(13, 2.06)]
+    monkeypatch.setattr(cells, "list_arrangements", lambda *_: others)
+    found = cells.Found(given, object(), {})
+    result = cells._try_others(settle(given), found, settle)
+    assert result.strain == expected
 
 
 def test_mirrored_nodes_that_equal_the_block_are_not_listed(builder, database):

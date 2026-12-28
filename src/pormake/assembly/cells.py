@@ -263,8 +263,14 @@ def _try_others(
     count = MAX_OTHERS
     if result.draft.outcome.changed:
         count = min(count, max(1, MAX_OTHER_SLOTS // task.topology.n_slots))
-    for draft in others[:count]:
+    for i, draft in enumerate(others[:MAX_OTHERS]):
+        if i >= count:
+            break
         other = settle(draft)
+        # Even a gain too small to replace the first draft can signal
+        # a better arrangement further down the list.
+        if other.strain < result.strain * (1 - SAME_STRAIN):
+            count = MAX_OTHERS
         if other.settled_better_than(result):
             result = other
         if result.strain < SMALL_STRAIN:
