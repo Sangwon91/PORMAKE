@@ -1,6 +1,6 @@
 """Choose the kinds of bonds at neighboring slots before fitting the atoms."""
 
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterator, Mapping, Sequence
 from functools import lru_cache
 
 import numpy as np
@@ -10,18 +10,18 @@ from scipy.optimize import linear_sum_assignment
 from ..nets.topology import Topology
 from .bond_partners import Point, differences
 from .choice import Joint, Problem
-from .edge_ends import EdgeEnds, Permutations, filled
-from .fits import Fit, good_orders
+from .edge_ends import EdgeEnds, Image, Permutations, filled, list_joints
+from .fits import GOOD_FIT, Fit, good_orders
 from .orientation import NodeOrientations
 from .task import Task
 
 type Pattern = tuple[Point, ...]
 type Groups = dict[Pattern, list[Fit]]
 
-# A deviation of one on the unit sphere is a turn of 60 degrees.
-MAX_PARTNER_RMSD = 1.0
-# Bound the pair tables even when every point differs from every other.
-MAX_PATTERNS = 128
+# Partners may decide between fits within this much of the best RMSD.
+PARTNER_WINDOW = 0.10
+# Least meaningful difference of two fits on the unit sphere.
+SAME_FIT = 1e-6
 
 
 def labels(points: Sequence[Point]) -> NDArray[np.int64]:
@@ -31,25 +31,33 @@ def labels(points: Sequence[Point]) -> NDArray[np.int64]:
     return np.array([indices[p] for p in points], dtype=np.int64)
 
 
-def _groups(
-    fits: list[Fit], points: Sequence[Point], changes: NDArray[np.float64]
-) -> Groups:
-    """Keep the best fits of each pattern that suits the slot."""
-    limit = max(MAX_PARTNER_RMSD, min(f.rmsd for f in fits))
+def _groups(fits: list[Fit], points: Sequence[Point]) -> Groups:
+    """Rank patterns by fit, breaking near ties by hand and point order."""
+    best = min(f.rmsd for f in fits)
+    limit = max(best, min(GOOD_FIT, best + PARTNER_WINDOW))
+    kept = sorted(
+        (f for f in fits if f.rmsd <= limit + SAME_FIT), key=lambda f: f.rmsd
+    )
     groups: Groups = {}
-    fits = sorted(fits, key=lambda f: round(f.rmsd, 6))
-    for fit in fits:
-        if round(fit.rmsd, 6) <= round(limit, 6):
-            pattern = tuple(points[i] for i in fit.permutation)
-            groups.setdefault(pattern, []).append(fit)
-    if len(groups) > MAX_PATTERNS:
-        rows = np.arange(len(points))
-        ranked = sorted(
-            groups, key=lambda p: changes[rows, groups[p][0].permutation].sum()
-        )
-        keep = set(ranked[:MAX_PATTERNS])
-        groups = {p: g for p, g in groups.items() if p in keep}
+    for fit in _ranked(kept):
+        pattern = tuple(points[i] for i in fit.permutation)
+        groups.setdefault(pattern, []).append(fit)
     return groups
+
+
+def _ranked(kept: list[Fit]) -> Iterator[Fit]:
+    """Within each band of equal RMSDs take the first hand and point order."""
+    start = 0
+    while start < len(kept):
+        stop = start + 1
+        while (
+            stop < len(kept) and kept[stop].rmsd <= kept[start].rmsd + SAME_FIT
+        ):
+            stop += 1
+        yield from sorted(
+            kept[start:stop], key=lambda f: (f.mirrored, tuple(f.permutation))
+        )
+        start = stop
 
 
 @lru_cache(maxsize=4096)
@@ -123,11 +131,26 @@ def local_changes(task: Task) -> dict[int, NDArray[np.float64]]:
                 result[i] = np.zeros((len(points), len(points)))
             j = edge.nodes[1 - side]
             other = task.points.get(edge.slot, task.points[j])
+            slot = edge.slot if edge.slot in task.points else j
+            if slot in task.given:
+                end = side if slot == edge.slot else edge.connections[1 - side]
+                other = [other[task.given[slot][end]]]
             k = edge.connections[side]
             for p, point in enumerate(points):
                 count, wrong, different = min(_score(point, q) for q in other)
                 result[i][k, p] = (count * base + wrong) * base + different
     return result
+
+
+def _ordinary(
+    fits: list[Fit], known: dict[tuple[int, ...], list[Fit]]
+) -> list[Fit]:
+    """Equal slots must share a list so their images are found only once."""
+    key = tuple(map(id, fits))
+    if key not in known:
+        kept = sorted(good_orders(fits, None), key=lambda f: f.rmsd)
+        known[key] = sorted(_ranked(kept), key=lambda f: f.mirrored)
+    return known[key]
 
 
 def _choose(
@@ -138,6 +161,7 @@ def _choose(
     Several nodes may have to turn together to keep all partners. After
     fixing one pattern at each node the geometry search cannot do that.
     """
+    known: dict[tuple[int, ...], list[Fit]] = {}
     ordinary = {}
     index = {}
     for slot, patterns in groups.items():
@@ -146,7 +170,7 @@ def _choose(
             for fit in group:
                 fits.append(fit)
                 index[slot, id(fit)] = n
-        ordinary[slot] = good_orders(fits, None)
+        ordinary[slot] = _ordinary(fits, known)
     orientations = NodeOrientations(
         topology, task.edges, task.bbs, task.permutations, ordinary
     )
@@ -163,8 +187,7 @@ def choose_orders(
     task: Task,
     topology: Topology,
     fits: dict[int, list[Fit]],
-    changes: dict[int, NDArray[np.float64]],
-) -> tuple[dict[int, list[Fit]], dict[int, NDArray[np.int64]]]:
+) -> tuple[dict[int, list[Fit]], dict[int, NDArray[np.int64]], bool]:
     """Choose compatible node patterns and fix only decisive linker orders.
 
     All scores are integers. One change of element outweighs all changes
@@ -172,8 +195,7 @@ def choose_orders(
     choice, so it cannot tip the balance.
     """
     groups = {
-        i: _groups(options, task.points[i], changes[i])
-        for i, options in fits.items()
+        i: _groups(options, task.points[i]) for i, options in fits.items()
     }
     base = _base(task)
     sizes = list(map(len, groups.values()))
@@ -200,11 +222,13 @@ def choose_orders(
     if any(joint.energies.any() for joint in joints):
         states = _choose(task, topology, groups, Problem(sizes, joints, 0.0))
     fixed = {}
+    missing = False
     costs = [np.zeros(size) for size in sizes]
     for edge, joint, options in zip(task.edges, joints, tables, strict=True):
         i, j = joint.first, joint.second
         pair = states[i], states[j]
         best = min(options, key=lambda table: table[pair])
+        missing |= bool(best[pair] >= base**2)
         if len(options) == 2 and options[0][pair] != options[1][pair]:
             order = filled(task.permutations, edge.slot)
             fixed[edge.slot] = order if best is options[0] else order[::-1]
@@ -215,6 +239,7 @@ def choose_orders(
         else:
             costs[i] += _relative(best, states[i])
             costs[j] += _relative(best.T, states[j])
+    known: dict[tuple[int, ...], list[Fit]] = {}
     chosen = {}
     for i, k, totals in zip(groups, states, costs, strict=True):
         kept = [
@@ -223,13 +248,48 @@ def choose_orders(
             if cost == totals[k]
             for fit in group
         ]
-        chosen[i] = good_orders(kept, None)
-    return chosen, fixed
+        chosen[i] = _ordinary(kept, known)
+    return chosen, fixed, missing
 
 
 def _relative(table: NDArray[np.float64], state: int) -> NDArray[np.float64]:
     """Change of cost relative to a state, worst over all neighbor choices."""
     return (table - table[state]).max(axis=1)
+
+
+def changed_ends(task: Task, orders: Permutations) -> int:
+    """Count differences of element for comparisons between cells or hands."""
+    if not task.points:
+        return 0
+    return sum(
+        _score(task.points[i][p], task.points[j][q])[1]
+        for i, p, j, q, _ in list_joints(task.edges, task.bbs, orders)
+    )
+
+
+def alternate_images(task: Task, orders: Permutations) -> Image | None:
+    """Repeat where two images of one node both want the same linker end."""
+    if not task.points:
+        return None
+    repeats = [1, 1, 1]
+    for edge in task.edges:
+        order = orders[edge.slot]
+        if (
+            order is None
+            or edge.slot in task.given
+            or edge.nodes[0] != edge.nodes[1]
+        ):
+            continue
+        a, b = task.points[edge.slot]
+        left, right = (task.points[i][p] for i, p in edge.points(orders))
+        if (_score(left, a)[1] - _score(left, b)[1]) * (
+            _score(right, a)[1] - _score(right, b)[1]
+        ) > 0:
+            for k, n in enumerate(edge.image):
+                if n:
+                    repeats[k] = 2
+                    break
+    return (repeats[0], repeats[1], repeats[2]) if 2 in repeats else None
 
 
 def directed(task: Task, orders: Permutations) -> set[int]:

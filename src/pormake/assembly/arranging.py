@@ -5,13 +5,12 @@ shows only in the whole structure, whose shape follows from the blocks.
 """
 
 import math
+from collections import Counter, defaultdict
 from collections.abc import Iterable, Mapping
 from dataclasses import replace
 
 import numpy as np
 from numpy.typing import NDArray
-from scipy.optimize import linprog
-from scipy.sparse import coo_matrix
 
 from ..blocks.building_block import BuildingBlock
 from ..nets.topology import Topology
@@ -24,8 +23,8 @@ from .fits import Fit, good_fits
 from .laying_linkers import stand_up
 from .open_ends import turn_to_open_ends
 from .orientation import NodeChoice, NodeOrientations
-from .partner_orders import choose_orders, labels, local_changes
-from .several_bonds import IncompatibleJoint
+from .partner_orders import SAME_FIT, choose_orders, labels, local_changes
+from .several_bonds import IncompatibleJoint, first_assignment
 from .task import Task
 
 # A structure with less strain per edge than this needs no further attempts to
@@ -83,7 +82,11 @@ def arrange_nodes(
     changes = local_changes(task)
     fits = _list_fits(task, gains, changes=changes)
     if changes:
-        fits, fixed = choose_orders(task, topology, fits, changes)
+        fits, fixed, missing = choose_orders(task, topology, fits)
+        if missing:
+            # An unequal count can create extra bonds. Let the usual
+            # geometry search compare the different counts first.
+            fits, fixed = _list_fits(task, gains), {}
         orders = task.permutations.copy()
         for slot, order in fixed.items():
             orders[slot] = order
@@ -210,7 +213,7 @@ def _list_fits(
                 widths = labels(task.points[i])
             elif bb.has_several_bonds:
                 widths = (
-                    _signed_counts(bb)
+                    _kinds_of_counts(bb)
                     if split
                     else np.array(list(map(len, bb.holders)))
                 )
@@ -226,32 +229,65 @@ def _list_fits(
     return fits
 
 
-def _signed_counts(block: BuildingBlock) -> NDArray[np.int64]:
-    """Mark which ends must supply several partners.
+type Multiplicities = tuple[int, ...]
 
-    A repeated atom needs as many distinct atoms at the other end. Give it
-    a negative count, the partners a positive one and single bonds zero.
-    """
-    return np.array(
-        [
-            0 if len(h) == 1 else -len(h) if len(set(h)) == 1 else len(h)
-            for h in block.holders
-        ],
-        np.int64,
-    )
+
+def _multiplicities(block: BuildingBlock) -> list[Multiplicities]:
+    """How many bonds each distinct atom supplies at each point."""
+    return [
+        tuple(sorted(Counter(h).values(), reverse=True)) for h in block.holders
+    ]
+
+
+def _kinds_of_counts(block: BuildingBlock) -> NDArray[np.int64]:
+    """Number the different ways a point can supply its bonds."""
+    counts = _multiplicities(block)
+    numbers = {kind: i for i, kind in enumerate(dict.fromkeys(counts))}
+    return np.array([numbers[kind] for kind in counts], np.int64)
 
 
 def _counts(
     task: Task, slot: int, fits: list[Fit]
-) -> dict[tuple[int, ...], list[Fit]]:
-    """Group fits that give every neighbor the same signed count."""
-    counts = _signed_counts(filled(task.bbs, slot))
-    groups: dict[tuple[int, ...], list[Fit]] = {}
+) -> dict[tuple[Multiplicities, ...], list[Fit]]:
+    """Group fits that give every neighbor the same counts."""
+    counts = _multiplicities(filled(task.bbs, slot))
+    groups: dict[tuple[Multiplicities, ...], list[Fit]] = {}
     for fit in fits:
-        groups.setdefault(tuple(counts[fit.permutation].tolist()), []).append(
+        groups.setdefault(tuple(counts[i] for i in fit.permutation), []).append(
             fit
         )
     return groups
+
+
+def _compatible(a: Multiplicities, b: Multiplicities) -> bool:
+    """Can the atoms be paired without using one pair twice?"""
+    if sum(a) != sum(b):
+        return min(sum(a), sum(b)) == 1 and max(*a, *b) == 1
+    # The k busiest atoms on one side can take at most k bonds from
+    # each atom on the other side (the Gale-Ryser criterion).
+    return all(
+        sum(a[:k]) <= sum(min(k, n) for n in b) for k in range(1, len(a) + 1)
+    )
+
+
+def _limits(
+    task: Task,
+    columns: Mapping[tuple[int, int], Mapping[Multiplicities, list[int]]],
+) -> list[list[int]]:
+    """Forbid pairs of patterns that leave an impossible joint."""
+    natural = [
+        None
+        if bb is None
+        else np.arange(bb.n_connection_points, dtype=np.int64)
+        for bb in task.bbs
+    ]
+    return [
+        left + right
+        for a, p, b, q, _ in list_joints(task.edges, task.bbs, natural)
+        for x, left in columns[a, p].items()
+        for y, right in columns[b, q].items()
+        if not _compatible(x, y)
+    ]
 
 
 def _pair_bonds(
@@ -259,7 +295,7 @@ def _pair_bonds(
 ) -> tuple[Task, dict[int, list[Fit]]] | None:
     """Retry an impossible pairing with the bond counts as constraints.
 
-    Look for one pattern per block such that the signed counts cancel at
+    Look for one pattern per block that permits distinct pairs of atoms at
     every joint. A linker, too, can have two different ends. Prefer the
     patterns whose best fits have the least squared error on the net.
     """
@@ -271,37 +307,24 @@ def _pair_bonds(
             fits[i] = [Fit(order, False, 0.0)]
             if i not in task.given:
                 fits[i].append(Fit(order[::-1], False, 0.0))
-    natural = [
-        None
-        if bb is None
-        else np.arange(bb.n_connection_points, dtype=np.int64)
-        for bb in task.bbs
-    ]
-    joints = list_joints(task.edges, task.bbs, natural)
-    rows = {}
-    for k, (a, p, b, q, _) in enumerate(joints):
-        rows[a, p] = rows[b, q] = k
-    entries = []
+    columns = defaultdict(lambda: defaultdict(list))
     options = []
+    sizes = []
     costs = []
-    for row, (slot, choices) in enumerate(fits.items(), start=len(joints)):
-        for pattern, group in _counts(task, slot, choices).items():
-            column = len(options)
+    for slot, choices in fits.items():
+        patterns = _counts(task, slot, choices)
+        sizes.append(len(patterns))
+        for pattern, group in patterns.items():
+            for p, width in enumerate(pattern):
+                columns[slot, p][width].append(len(options))
             options.append((slot, group))
             costs.append(min(f.rmsd for f in group) ** 2)
-            entries.append((row, column, 1))
-            for p, width in enumerate(pattern):
-                if width:
-                    entries.append((rows[slot, p], column, width))
-    x, y, v = zip(*entries, strict=True)
-    rhs = [0] * len(joints) + [1] * len(fits)
-    matrix = coo_matrix((v, (x, y)), shape=(len(rhs), len(options)))
-    result = linprog(costs, A_eq=matrix, b_eq=rhs, bounds=(0, 1), integrality=1)
-    if not result.success or result.x is None:
+    selected = first_assignment(costs, sizes, _limits(task, columns), SAME_FIT)
+    if not selected:
         return None
     orders = task.permutations.copy()
     restricted = {}
-    for rank in np.flatnonzero(np.rint(result.x)).tolist():
+    for rank in selected:
         slot, group = options[rank]
         if slot in nodes:
             restricted[slot] = group

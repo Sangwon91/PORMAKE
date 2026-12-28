@@ -31,8 +31,8 @@ ABSOLUTE_RMSD_TOLERANCE = 1e-3
 # atoms can have changed places.
 MAX_MIRROR_DISPLACEMENT = 1.0
 
-# The mirror image of a chiral block has to lower the RMSD by this much to
-# take its place, on the regular net and in the finished structure. It is a
+# To win by fit alone a mirror image must lower the RMSD by this much,
+# on the regular net and in the finished structure. It is a
 # tenth of what makes a block unsuitable for a slot, and turns the connections
 # by about 2 degrees.
 MIN_MIRROR_GAIN = 0.03
@@ -78,8 +78,8 @@ def mirror_gain(bb: BuildingBlock, mirror: bool | None = None) -> float:
 
     A chiral block and its mirror image are different molecules, or at least
     different conformations. The hand that was asked for is kept unless the
-    other one fits clearly better. If the block has a stereocenter it is kept
-    in any case, since only breaking bonds could change it.
+    other fits better or keeps more cut bonds at a similar fit. A block with
+    a stereocenter keeps its hand unless mirroring is explicitly allowed.
 
     Parameters
     ----------
@@ -161,7 +161,7 @@ def good_fits(
             for match, rmsd in zip(matches, rmsds, strict=True)
         ]
 
-    if 0 < gain < math.inf:
+    if 0 < gain < math.inf and changes is None:
         own, other = (min(f.rmsd for f in hands[m]) for m in (False, True))
         del hands[other >= own - gain]
     fits = [fit for hand in hands.values() for fit in hand]

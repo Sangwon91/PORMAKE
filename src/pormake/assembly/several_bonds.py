@@ -17,6 +17,7 @@ from itertools import product
 import numpy as np
 from numpy.typing import NDArray
 from scipy.optimize import linear_sum_assignment, linprog
+from scipy.sparse import coo_matrix
 
 from ..blocks.building_block import BuildingBlock
 from ..blocks.partners import PARTNERS
@@ -71,6 +72,8 @@ def pair_atoms(
     if min(n, m) == 1:
         return [(i, j) for i in range(n) for j in range(m)]
     costs = _costs(first, second, priority)
+    if priority is not None:
+        return _first_pairs(costs)
     rows, columns = linear_sum_assignment(costs)
     return list(zip(rows.tolist(), columns.tolist(), strict=True))
 
@@ -83,12 +86,97 @@ def _costs(
     """Compare the lengths and order only for equally suitable partners."""
     n, m = len(first), len(second)
     gaps = first[:, np.newaxis] - second
-    costs = np.round(np.sum(gaps**2, axis=2) / _SAME) * _SAME
+    costs = np.sum(gaps**2, axis=2)
     if priority is not None:
-        costs += priority * (n * costs.max() + 1)
+        return costs + priority * (n * costs.max() + 1)
+    costs = np.round(costs / _SAME) * _SAME
     # Of equally good choices, the one that keeps the order.
     order = np.abs(np.subtract.outer(np.arange(n), np.arange(m)))
     return costs + _SAME**2 * order / n**2
+
+
+def _first_pairs(costs: NDArray[np.float64]) -> list[tuple[int, int]]:
+    """Take the first column that still permits an optimal completion."""
+    remaining = list(range(len(costs)))
+    limit = costs[linear_sum_assignment(costs)].sum() + _SAME
+    result = []
+    for i in range(len(costs)):
+        for j in remaining:
+            rest = costs[i + 1 :, [k for k in remaining if k != j]]
+            if costs[i, j] + rest[linear_sum_assignment(rest)].sum() <= limit:
+                limit -= costs[i, j]
+                result.append((i, j))
+                remaining.remove(j)
+                break
+    return result
+
+
+def first_assignment(
+    costs: list[float],
+    sizes: list[int],
+    constraints: list[list[int]],
+    tolerance: float,
+) -> list[int]:
+    """Choose one column per group and at most one per constraint.
+
+    With repeated atoms a pairing is an integer program. Different solvers
+    may return different optima. Keep the first feasible column of each
+    group that stays within tolerance of the original minimum.
+    """
+    n = len(costs)
+    rows = np.repeat(np.arange(len(sizes)), sizes)
+    equal = coo_matrix(
+        (np.ones(n), (rows, np.arange(n))), shape=(len(sizes), n)
+    )
+    limited = None
+    if constraints:
+        rows = np.repeat(
+            np.arange(len(constraints)), list(map(len, constraints))
+        )
+        cols = np.concatenate(constraints)
+        limited = coo_matrix(
+            (np.ones(len(cols)), (rows, cols)), shape=(len(constraints), n)
+        )
+    bounds = np.tile([0, 1], (n, 1))
+
+    def solve():
+        return linprog(
+            costs,
+            A_eq=equal,
+            b_eq=np.ones(len(sizes)),
+            A_ub=limited,
+            b_ub=np.ones(len(constraints)) if constraints else None,
+            bounds=bounds,
+            integrality=1,
+            options={"mip_rel_gap": 0.0},
+        )
+
+    result = solve()
+    if not result.success or result.fun is None or result.x is None:
+        return []
+    selected = result.x
+    limit = result.fun + tolerance
+    start = 0
+    chosen = []
+    for size in sizes:
+        for col in range(start, start + size):
+            bounds[col, 0] = 1
+            if selected[col] > 0.5:
+                break
+            trial = solve()
+            if (
+                trial.x is not None
+                and trial.fun is not None
+                and trial.fun <= limit
+            ):
+                selected = trial.x
+                break
+            bounds[col] = 0
+        else:
+            return []
+        chosen.append(col)
+        start += size
+    return chosen
 
 
 def atoms_behind(block: Block, point: int, anchor: int) -> list[int]:
@@ -181,19 +269,12 @@ def _distinct_pairs(
     repeated = [pair for pair, count in Counter(possible).items() if count > 1]
     # The rows and columns are individual cuts. Entries for different
     # cuts of the same atom can ask for different partners.
-    eye = np.eye(n)
-    result = linprog(
-        costs.ravel(),
-        A_ub=[[pair == p for p in possible] for pair in repeated],
-        b_ub=np.ones(len(repeated)),
-        A_eq=np.vstack([eye.repeat(n, axis=1), np.tile(eye, n)]),
-        b_eq=np.ones(2 * n),
-        bounds=(0, 1),
-        integrality=1,
+    limits = [list(range(j, n * n, n)) for j in range(n)]
+    limits.extend(
+        [i for i, p in enumerate(possible) if p == pair] for pair in repeated
     )
-    if not result.success or result.x is None:
-        return []
-    return [possible[k] for k in np.flatnonzero(np.rint(result.x))]
+    selected = first_assignment(costs.ravel().tolist(), [n] * n, limits, _SAME)
+    return [possible[k] for k in selected]
 
 
 def _closest_pairs(

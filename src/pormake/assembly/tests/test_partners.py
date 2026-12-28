@@ -247,3 +247,124 @@ def test_a_node_with_many_arms_needs_more_than_the_nearest_fit():
         changes=1 - np.eye(8)[wanted],
     )
     assert any(np.array_equal(fit.permutation, wanted) for fit in fits)
+
+
+def test_a_cap_is_not_a_changed_partner(cyanides):
+    choice = cyanides.net.blocks_on_crystal
+    builder = pm.Builder()
+    blocks = builder.make_bbs_by_type(
+        choice.topology, choice.node_bbs, choice.edge_bbs
+    )
+    edge = choice.topology.edge_indices[0]
+    blocks[edge] = pm.cap_ends(blocks[edge], cap="H")
+    result = builder.build(choice.topology, blocks)
+    assert not any("partners" in d for d in pm.find_doubts(result))
+
+
+def test_bonds_listed_in_a_different_order(tmp_path):
+    path = tmp_path / "metals.xyz"
+    path.write_text(
+        "3\npormake=joint-bonds pormake_partners=Fe-N,Cu-O\n"
+        "Fe 0 0 0\nCu 1 0 0\nX 0.5 1 0\n1 2 S\n0 2 S\n"
+    )
+    [point] = points_of(pm.BuildingBlock(path))
+    assert tuple(e.partner for e in point.ends) == ("N", "O")
+
+
+def test_a_linker_cannot_turn_if_the_donor_would_change(cyanides):
+    from pormake.assembly.partner_orders import directed, local_changes
+    from pormake.assembly.task import make_task
+
+    choice = cyanides.net.blocks_on_crystal
+    net = choice.topology
+    blocks = pm.Builder().make_bbs_by_type(
+        net, choice.node_bbs, choice.edge_bbs
+    )
+    given = {int(i): np.arange(2) for i in net.edge_indices}
+    given[next(iter(given))] = np.array([1, 0])
+    task = make_task(net, blocks, given, {}, None)
+    orders = [np.arange(bb.n_connection_points) for bb in blocks]
+    assert directed(task, orders) == set(given)
+    costs = local_changes(task)
+    assert any(a.any() for a in costs.values())
+
+
+def test_distance_roundoff_does_not_exchange_tied_atoms():
+    from pormake.assembly.several_bonds import pair_atoms
+
+    first = np.array([[0.0, 0, 0], [0.0000001, 0, 0]])
+    second = np.array([[np.sqrt(1.0005), 0, 0], [-np.sqrt(1.0005), 0, 0]])
+    for sign in (1, -1):
+        assert pair_atoms(first, second * sign, np.zeros((2, 2))) == [
+            (0, 0),
+            (1, 1),
+        ]
+
+
+def test_the_copies_of_one_unit_had_different_partners(tmp_path):
+    """One Ag had two C neighbors and the other had two N neighbors."""
+    from pormake.assembly.bond_partners import describe_changes
+
+    path = tmp_path / "silver.xyz"
+    path.write_text(
+        "3\npormake_partners=Ag-C~N/Ag-C~N\n"
+        "Ag 0 0 0\nX 1 0 0\nX -1 0 0\n0 1 S\n0 2 S\n"
+    )
+    silver = pm.BuildingBlock(path)
+    silver.write(path)
+
+    def report(pairs):
+        return describe_changes(
+            (point.ends[0], End(neighbor))
+            for i, symbols in enumerate(pairs)
+            for point, neighbor in zip(
+                points_of(silver, slot=i), symbols, strict=True
+            )
+        )
+
+    assert not report(["NN", "CC"])
+    [change] = report(["NC", "CN"])
+    assert "1 Ag-C (formerly Ag-N)" in change
+    assert "1 Ag-N (formerly Ag-C)" in change
+    assert "different partners" in change
+
+
+def test_repeated_atoms_break_ties_in_input_order():
+    from pormake.assembly.several_bonds import _distinct_pairs
+
+    assert _distinct_pairs([0, 0, 1], [0, 1, 2], np.zeros((3, 3))) == [
+        (0, 0),
+        (0, 1),
+        (1, 2),
+    ]
+
+
+def test_first_possible_pattern_breaks_ties_in_the_bond_counts():
+    from pormake.assembly.several_bonds import first_assignment
+
+    # One of the two nodes must turn. A difference below the tolerance
+    # cannot decide which, even when the first solution found turns it.
+    assert first_assignment(
+        [1e-8, 0.0, 0.0, 0.0], [2, 2], [[0, 2], [1, 3]], 1e-6
+    ) == [0, 3]
+
+
+def test_the_holders_must_allow_distinct_bonds():
+    from pormake.assembly.arranging import _compatible
+
+    assert _compatible((2, 1, 1), (2, 2))
+    assert not _compatible((2, 1, 1), (1,))
+    assert not _compatible((3, 3, 1), (3, 3, 1))
+    assert _compatible((1, 1), (1,))
+
+
+def test_turning_two_bonds_on_the_same_atom_keeps_its_neighbors(tmp_path):
+    from pormake.assembly.bond_partners import describe_changes
+
+    path = tmp_path / "metal.xyz"
+    path.write_text(
+        "3\npormake_partners=Mo-N/Mo-O\n"
+        "Mo 0 0 0\nX 1 0 0\nX -1 0 0\n0 1 S\n0 2 S\n"
+    )
+    a, b = points_of(pm.BuildingBlock(path), slot=0)
+    assert not describe_changes([(a.ends[0], End("O")), (b.ends[0], End("N"))])

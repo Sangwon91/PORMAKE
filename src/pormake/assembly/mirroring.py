@@ -17,6 +17,7 @@ from .fits import MIN_MIRROR_GAIN
 from .located_nodes import locate_nodes
 from .open_ends import turn_to_open_ends
 from .orientation import NodeOrientations
+from .partner_orders import changed_ends
 from .task import Task
 
 
@@ -100,6 +101,13 @@ def _prefer_own_hand(task: Task, found: Found, built: Built) -> Found:
     # known in the end.
     gains = {key: gain and np.inf for key, gain in task.gains.items()}
     own, draft = _find_draft(task, gains, built), found.draft
+    if (
+        draft.has_room >= own.draft.has_room
+        and draft.rmsds.max() <= own.draft.rmsds.max() + MIN_MIRROR_GAIN
+        and changed_ends(task, draft.permutations)
+        < changed_ends(task, own.draft.permutations)
+    ):
+        return found
     if own.draft.has_room >= draft.has_room and (
         own.draft.rmsds.max() < draft.rmsds.max() + MIN_MIRROR_GAIN
     ):
