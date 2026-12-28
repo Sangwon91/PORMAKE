@@ -388,6 +388,18 @@ class Joint:
     cost: float
 
 
+def order_cost(n: int, step: float) -> NDArray[np.float64]:
+    """Prefer the input order for bonds with equal assignment costs.
+
+    Two bonds to the same place give identical rows. An exchange that
+    crosses their order always increases the sum of squared index changes.
+    All n preferences together cost less than one step of the cost table,
+    so they cannot outweigh a better fit.
+    """
+    indices = np.arange(n, dtype=float)
+    return np.square(indices[:, None] - indices) * (step / n**3)
+
+
 def ranked[Item](
     items: Sequence[Item],
     *criteria: tuple[Callable[[Item], float], float],

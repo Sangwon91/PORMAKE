@@ -558,6 +558,13 @@ choice uses these margins. The coordinates, scores and cell stay as fitted.
   `block_net.py` and 1e-3 in `overlays.py`. The latter allows for motion
   during refinement and is less than one tenth of a degree near a right
   angle.
+- Two bonds from the same place on a strand can have identical rows in
+  the assignment table, as in MOF-74 on `etb`. Among equal assignments
+  prefer the one that moves the bond numbers least, measured by the sum
+  of squared changes. For `n` bonds the sum is less than `n³`. Multiply by
+  one cost step divided by `n³` so that one step always wins. The steps
+  already used to compare fits are 1e-9 for positions on strands in
+  `poses.py` and 1e-6 for direction cosines in `wiring.py`.
 - For blocks on strands the pose, wiring and division of the bonds use
   a margin of 1e-3 in their squared errors. The relative weights of a
   stretch along and across a strand are given below. Among equally good

@@ -13,6 +13,7 @@ from pormake.rods_sheets import (
     larger_cells,
     making_room,
     overlays,
+    poses,
     rod_patterns,
     wiring,
 )
@@ -131,3 +132,50 @@ def test_roundoff_alone_cannot_call_for_a_larger_cell():
     one = SimpleNamespace(misfit=1e-14)
     twice = larger_cells.Arranged(None, [one], [], (2, 1, 1))
     assert not twice.only_better_than(2e-14).free
+
+
+def _from_last(solve):
+    """Give an assignment solver the same rows in reverse order."""
+
+    def other(costs):
+        """Choose the other optimum when two rows are identical."""
+        rows, columns = solve(costs[::-1])
+        return rows, columns[::-1]
+
+    return other
+
+
+def test_two_bonds_to_one_strand_keep_their_partners(database, monkeypatch):
+    """Each linker of MOF-74 has two bonds at each end on the strand."""
+
+    def build():
+        """Build the crystal using the edges of etb as its strands."""
+        rod = database.get_bb("Zn-MOF-74")
+        return PeriodicBuilder().build_by_type(
+            database.get_topo("etb"),
+            {0: rod},
+            {-2: rod, -1: database.get_bb("dobdc-ring")},
+        )
+
+    first = build()
+    monkeypatch.setattr(
+        poses, "linear_sum_assignment", _from_last(poses.linear_sum_assignment)
+    )
+    second = build()
+    np.testing.assert_array_equal(first.bonds, second.bonds)
+    np.testing.assert_allclose(
+        first.atoms.positions, second.atoms.positions, rtol=0, atol=1e-6
+    )
+
+
+def test_equal_directions_keep_the_order_of_the_bonds(monkeypatch):
+    """A finite block can have several bonds to the same neighbor."""
+    out = np.repeat(np.eye(3), 3, axis=0)
+    block = SimpleNamespace(connection_points=out)
+    first = wiring._orders(block, out, out, None)
+    monkeypatch.setattr(
+        wiring,
+        "linear_sum_assignment",
+        _from_last(wiring.linear_sum_assignment),
+    )
+    assert wiring._orders(block, out, out, None) == first

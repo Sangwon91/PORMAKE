@@ -25,7 +25,7 @@ from ..blocks.periodic_block import (
     sheet_symmetries,
 )
 from .block_net import PeriodicBuildError, onto_lattice, outward
-from .periodic_joints import ranked
+from .periodic_joints import order_cost, ranked
 from .sites import Sites, block_sites
 
 # Rotations about the axis of a rod that are tried, in degrees.
@@ -404,6 +404,7 @@ def _pair(
     to_line = inverse @ lattice
     middle = places.mean(axis=0)
     n = len(places)
+    preference = order_cost(n, 1e-9)
     turned = np.sum(
         (out[:, np.newaxis] - directions[:, np.newaxis]) ** 2, axis=-1
     )
@@ -427,7 +428,10 @@ def _pair(
                 + turned[which[rest]]
             )
             columns = np.array(
-                [linear_sum_assignment(each)[1] for each in costs.round(9)]
+                [
+                    linear_sum_assignment(each)[1]
+                    for each in costs.round(9) + preference
+                ]
             )
             chosen = np.arange(len(rest))[:, np.newaxis], np.arange(n), columns
             better = along[chosen].mean(axis=1)
