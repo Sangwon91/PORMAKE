@@ -185,9 +185,13 @@ def rank_nets(
 
     Examples
     --------
-    >>> database = Database()
-    >>> best = rank_nets([database.get_bb("N10"), database.get_bb("N409")])[0]
-    >>> framework = Builder().build_by_type(best.topology, best.nodes, best.edges)
+    >>> import pormake as pm
+    >>> database = pm.Database()
+    >>> blocks = [database.get_bb("N10"), database.get_bb("N409")]
+    >>> best = pm.rank_nets(blocks, n_built=3)[0]
+    >>> best.topology.name
+    'tbo'
+    >>> mof = pm.Builder().build_by_type(best.topology, best.nodes, best.edges)
     """
     match blocks:
         case BuildingBlock() | PeriodicBlock():

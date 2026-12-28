@@ -30,10 +30,13 @@ class DecompositionError(ValueError):
 
     Examples
     --------
+    >>> import pormake as pm
     >>> try:
-    ...     parts = pm.decompose(path)
-    ... except DecompositionError as error:
-    ...     parts = pm.decompose(path, **error.options)
+    ...     parts = pm.decompose("MOF-177-NH2.cif")
+    ... except pm.DecompositionError as error:
+    ...     print(error.options)
+    ...     parts = pm.decompose("MOF-177-NH2.cif", **error.options)
+    {'ambiguous': 'accept'}
     """
 
     def __init__(

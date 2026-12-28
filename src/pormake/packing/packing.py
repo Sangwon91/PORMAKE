@@ -187,6 +187,21 @@ def stack_layers(
     -----
     A warning is logged if atoms in different layers overlap, stating the
     spacing needed to avoid overlap.
+
+    Examples
+    --------
+    The node above the middle of the pore, in every second layer:
+
+    >>> import pormake as pm
+    >>> database = pm.Database()
+    >>> layers = pm.Builder().build_by_type(
+    ...     database.get_topo("hcb"),
+    ...     {0: database.get_bb("N10")},
+    ...     {(0, 0): database.get_bb("E14")},
+    ... )
+    >>> staggered = pm.stack_layers(layers, "staggered")
+    >>> staggered.info["packing"]["summary"]
+    'staggered, 2 layers per cell, 6.18 angstrom apart'
     """
     given = _read_stacking(stacking)
     slips = isinstance(given, str) and has_slip(given)
@@ -303,6 +318,21 @@ def interpenetrate(
     make contact. Here the copies are kept rigid, so the result applies to the
     framework as given. Copies that overlap because of a given ``shift`` cause a
     warning.
+
+    Examples
+    --------
+    >>> import pormake as pm
+    >>> database = pm.Database()
+    >>> mof = pm.Builder().build_by_type(
+    ...     database.get_topo("pcu"),
+    ...     {0: database.get_bb("N16")},
+    ...     {(0, 0): database.get_bb("E14")},
+    ... )
+    >>> two = pm.interpenetrate(mof, 2)
+    >>> len(mof.atoms), len(two.atoms)
+    (424, 848)
+    >>> two.info["packing"]["shifts"]
+    array([[0.25, 0.25, 0.25]])
     """
     copies = _count(copies, "copies")
     nets = Nets(framework)

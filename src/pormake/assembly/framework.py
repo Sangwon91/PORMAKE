@@ -168,10 +168,17 @@ class Framework:
 
     Examples
     --------
-    >>> framework = pm.Builder().build(topology, bbs)
+    >>> import pormake as pm
+    >>> database = pm.Database()
+    >>> framework = pm.Builder().build_by_type(
+    ...     database.get_topo("tbo"),
+    ...     {0: database.get_bb("N10"), 1: database.get_bb("N409")},
+    ... )
     >>> framework.atoms.get_chemical_formula()
-    >>> framework.info["max_rmsd"]
-    >>> framework.write_cif("framework.cif")
+    'C288H96Cu48O192'
+    >>> print(f"{framework.info['max_rmsd']:.2f}")
+    0.01
+    >>> framework.write_cif("HKUST-1.cif")
     """
 
     # The bonds and, in fractional coordinates, the vectors between their atoms

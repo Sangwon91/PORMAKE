@@ -246,6 +246,21 @@ class Builder:
         -------
         Framework
             The assembled framework.
+
+        Examples
+        --------
+        MOF-5. ``topology.describe()`` lists the types of a net:
+
+        >>> import pormake as pm
+        >>> database = pm.Database()
+        >>> mof = pm.Builder().build_by_type(
+        ...     database.get_topo("pcu"),
+        ...     {0: database.get_bb("N16")},
+        ...     {(0, 0): database.get_bb("E14")},
+        ... )
+        >>> mof.atoms.get_chemical_formula()
+        'C192H96O104Zn32'
+        >>> mof.write_cif("pcu-N16-E14.cif")
         """
         bbs = self.make_bbs_by_type(topology, node_bbs, edge_bbs)
         # Whoever makes the list first may still fill the empty slots.

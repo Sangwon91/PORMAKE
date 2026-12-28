@@ -141,6 +141,21 @@ class BuildingBlock:
         -------
         BuildingBlock
             The block. It holds copies of everything that was given.
+
+        Examples
+        --------
+        Ethyne as a linker. Each ``X`` is in the middle of the bond that will
+        join the block to the next one:
+
+        >>> import ase
+        >>> import pormake as pm
+        >>> atoms = ase.Atoms(
+        ...     "XC2X", [(0, 0, -1.3), (0, 0, -0.6), (0, 0, 0.6), (0, 0, 1.3)]
+        ... )
+        >>> pm.BuildingBlock.from_atoms(
+        ...     atoms, "ethyne", [(0, 1), (1, 2), (2, 3)], ["S", "T", "S"]
+        ... )
+        BuildingBlock: ethyne, # of connection points: 2
         """
         atoms = atoms.copy()
         if joint_bonds and bonds is None:

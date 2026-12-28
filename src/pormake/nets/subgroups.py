@@ -12,13 +12,18 @@ smallest possible steps, as in the group-subgroup tables of International
 Tables A1. Repeating the step gives a ladder that ends in P1, where every
 slot is its own type:
 
+>>> import pormake as pm
+>>> database, builder = pm.Database(), pm.Builder()
 >>> net = database.get_topology("pcu") * 2  # Pm-3m, 8 nodes per cell
->>> for r in maximal_subgroups(net):
-...     print(r)
+>>> steps = pm.maximal_subgroups(net)
+>>> for step in steps:
+...     print(step)
 Fm-3m (k, index 2): 2 node types, 1 edge type
 ...
->>> checkerboard = lower_symmetry(net, maximal_subgroups(net)[0])
->>> builder.build_by_type(checkerboard, {0: block_a, 1: block_b})
+>>> checkerboard = pm.lower_symmetry(net, steps[0])
+>>> zinc, copper, linker = map(database.get_bb, ("N16", "N214", "E14"))
+>>> nodes = {0: zinc, 1: copper}
+>>> mof = builder.build_by_type(checkerboard, nodes, {(0, 1): linker})
 
 Only patterns that repeat with the unit cell of the topology can be described,
 so take a supercell first (``net * 2``) to let neighbouring cells differ.
@@ -32,8 +37,10 @@ Edges split too. Where edges of different symmetry join the same two node
 types, name them by their symmetry class instead, a negative number: that of
 edge slot ``i`` is ``topology.node_types[i]``.
 
->>> layered = lower_symmetry(net, reduction)  # e.g. pcu to P4/mmm
->>> builder.build_by_type(layered, {0: node_block}, {-2: linker})
+>>> [step] = [step for step in steps if step.space_group == "P4/mmm"]
+>>> layered = pm.lower_symmetry(net, step)
+>>> pillar = database.get_bb("E34")
+>>> mof = builder.build_by_type(layered, {0: zinc}, {-1: linker, -2: pillar})
 
 ``topology.describe(symmetry_edge_type=True)`` lists the classes.
 
@@ -220,6 +227,19 @@ def lower_symmetry(
     ------
     ValueError
         If the reduction was computed for a different net.
+
+    Examples
+    --------
+    In ``pcu`` all nodes are equivalent. After this step, neighbors can get
+    different blocks:
+
+    >>> import pormake as pm
+    >>> net = pm.Database().get_topo("pcu") * 2
+    >>> steps = pm.maximal_subgroups(net)
+    >>> print(steps[0])
+    Fm-3m (k, index 2): 2 node types, 1 edge type
+    >>> net.unique_node_types, pm.lower_symmetry(net, steps[0]).unique_node_types
+    (array([0]), array([0, 1]))
     """
     tags = np.empty(topology.n_slots, dtype=int)
     n_types = (len(reduction.node_types), len(reduction.edge_types))

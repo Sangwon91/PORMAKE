@@ -4,6 +4,7 @@ A crystal that was taken apart into nodes and linkers is a periodic graph: so
 many vertices per cell, and edges between them. This module finds its name and
 puts it on the topology of that name:
 
+>>> from pormake.database.net_identity import PeriodicGraph, identify
 >>> graph = PeriodicGraph(1, [[0, 0]] * 3, [[1, 0, 0], [0, 1, 0], [0, 0, 1]])
 >>> net = identify(graph)
 >>> net.name, net.certainty
