@@ -526,6 +526,9 @@ the older decomposer. Please check these points:
 
 ### Fixed
 
+- On a layer with six equally near neighbors, roundoff could exchange
+  linker slots or make `PeriodicBuilder` choose a more bent arrangement of
+  rods. The same input now keeps the order of the inferred edges.
 - Equivalent atoms could exchange numbers on different computers, including
   the methyl hydrogens in ZIF-8. Rebuilding MOF-177-NH2 could also select
   different positions for eight zinc atoms at half occupancy.

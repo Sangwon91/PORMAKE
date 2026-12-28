@@ -38,6 +38,16 @@
 
 ## Nets and symmetry
 
+When no edges are listed, the first neighbor in a symmetry orbit sets
+the order and direction of its edges. In `missing_edges.py`, lengths within
+`_SAME_LENGTH` (1e-10 in the units of the net) of the shortest remaining
+length tie. This covers the last bits lost converting angles to vectors
+and is far below the precision of the printed coordinates. Use vertex
+order, then the order of the cell translations (y, x, z). In the triangular
+layer `hxl` this keeps all six neighbors together. Choosing a different
+first one could exchange linker slots and change which fits were tried.
+Edges given by endpoints or centers keep their own numbering.
+
 | Constant | Value | Place | Meaning and reason |
 | --- | --- | --- | --- |
 | `SAME_POINT` | 2e-3 | `src/pormake/nets/unit_cell.py` | Fractional coordinates closer than this are the same point. Sources print four or five decimals |
@@ -553,6 +563,48 @@ chooses what is built, and then the strain decides.
 | `SAME_PLACE` | 1e-6 | `src/pormake/blocks/building_block.py` | If the connection points of a block and of the one it replaces are farther apart, it was moved, and it is treated like any other block |
 
 ## Rods and sheets
+
+The first of equally good choices stays first. Compare each value with
+the best remaining value, then use the next criterion within that group.
+Rounding the values separately can split a tie at a half step. Only the
+choice uses these margins. The coordinates, scores and cell stay as fitted.
+
+- In `poses.py` and `rod_patterns.py`, differences up to 1e-6 in direction
+  cosines, sums of squared direction differences and relative errors of
+  alignment tie. This is smaller than the error from the printed bond
+  directions. It also applies to groups of bonds in `rod_neighbors.py`.
+  The first of equally perpendicular bonds sets the frame. When choosing
+  a reference axis, compare absolute components within 1e-6 in
+  `block_net.py` and 1e-3 in `overlays.py`. The latter allows for motion
+  during refinement and is less than one tenth of a degree near a right
+  angle.
+- Two bonds from the same place on a strand can have identical rows in
+  the assignment table, as in MOF-74 on `etb`. Among equal assignments
+  prefer the one that moves the bond numbers least, measured by the sum
+  of squared changes. For `n` bonds the sum is less than `n³`. Multiply by
+  the tolerance divided by `n³` and add this to the unrounded costs. A
+  gain of one tolerance always wins. Keep the former precision of the
+  cost tables, 1e-9 for positions on strands in `poses.py` and 1e-6 for
+  direction cosines in `wiring.py`. Both are well below the 1e-3 margin
+  for comparing the resulting fits.
+- For blocks on strands the pose, wiring and division of the bonds use
+  a margin of 1e-3 in their squared errors. The relative weights of a
+  stretch along and across a strand are given below. Among equally good
+  wirings compare the starting orientations first, then how much the cell
+  is skewed. Ratios of longest to shortest stretch within 0.01 tie, less
+  than the strain allowed in a common period. After relaxation, compare
+  strain, contact and volume in that order. A difference of at most one
+  cubic ångström in volume cannot decide between similar cells.
+- A larger cell must improve the fit by the factor `WORTH`, with a gain
+  beyond `SAME_MISFIT` per original cell. Halving a negligible residual
+  does not warrant twice the atoms. Turning a linker for room must improve
+  the strain by more than `SCORE_TOLERANCE` on the strain scale. When
+  trying more turns, the largest bend must also decrease by more than
+  `SAME_BEND` (1e-4 degrees), well below the one-degree search step.
+- For layers of an existing crystal, `changed_net.py` keeps the first block
+  order within 1e-6 of the repeat height and the first of displacements
+  within 1e-3 ångström. Both are smaller than the errors of the sites used
+  to align the layers.
 
 | Constant | Value | Place | Meaning and reason |
 | --- | --- | --- | --- |
