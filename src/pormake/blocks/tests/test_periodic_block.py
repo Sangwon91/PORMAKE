@@ -341,3 +341,9 @@ def test_bonds_to_metal_atoms_make_no_stereocenter(symbols, bonds, expected):
     bonds = [(0, 1), (0, 2), (0, 3), (0, 4), *bonds]
     rod = PeriodicBlock.from_atoms(atoms, "rod", bonds)
     assert rod.stereocenters.tolist() == expected
+
+
+def test_identity_leaves_the_rod_in_place(chain):
+    """A rotation without a shift must preserve the origin of a rod."""
+    result = chain.transformed(np.eye(3))
+    np.testing.assert_allclose(result.atoms.positions, chain.atoms.positions)

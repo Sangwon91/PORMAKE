@@ -542,6 +542,8 @@ the older decomposer. Please check these points:
   Copies can sit at different heights, and a mixed layer can double along one or both axes.
   `max_enlarged_atoms=0` keeps one cell. `mirror=False` also preserves the handedness of each
   finite block.
+- CIF files of some rods, such as R417 on `sql`, showed the mirror image, because `PeriodicBuilder`
+  returned left-handed cell vectors.
 - `Builder` can pair two bonds from one atom with two different atoms even
   when that requires reversing a linker.
 - 40 bundled nets that could not be loaded, for example `ddy`, `roa` and `tcb`. Two of

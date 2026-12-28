@@ -13,6 +13,8 @@ Only the names are here. The files are in the published sets.
 | `mofs-third.txt`, `mofs-fourth.txt` | 950 each, drawn on 2026-12-28 | CoRE MOF 2019, see [below](#the-third-and-the-fourth-sample) |
 | `cofs-third.txt`, `cofs-fourth.txt` | 250 each, drawn on 2026-12-28 | CURATED COFs, see [below](#the-third-and-the-fourth-sample) |
 | `rods-test.txt` | 410 of the 805 with rods or sheets in any direction | CoRE MOF 2019, chosen by the hash of the file name |
+| `mofs-development.txt` | 1,000 of the 2,500 crystals of CoRE MOF 2019 that served the development, one for each compound, drawn at random on 2026-12-28 | CoRE MOF 2019 |
+| `cofs-development.txt` | The 284 that are in no sample. The measurement was rehearsed with them | CURATED COFs |
 
 These numbers say how unknown crystals come out only as long as nobody changes PORMAKE because of
 these crystals. So do not look for errors here, but in other crystals. If you change
