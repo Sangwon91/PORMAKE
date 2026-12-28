@@ -53,7 +53,7 @@ MAX_DENSE = 400
 MAX_FULL = 200
 
 # For large systems find an elimination order on the graph of blocks.
-MIN_BLOCKS_FOR_ORDER = 200
+MIN_BLOCKS_FOR_ORDER = 600
 
 #: Motions, or how something changes with them, as a full matrix or a sparse one.
 type _Matrix = NDArray[np.float64] | scipy.sparse.csr_matrix

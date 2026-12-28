@@ -146,7 +146,7 @@ MAX_BREAKING_MOTIONS = 200
 
 # At this size following an arrangement to convergence can cost more than
 # finding all the candidates. Check the linking of strands before doing so.
-MIN_BLOCKS_FOR_EARLY_CHECK = 500
+MIN_BLOCKS_FOR_EARLY_CHECK = 600
 
 
 @dataclass(frozen=True, slots=True)
