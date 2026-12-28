@@ -655,6 +655,41 @@ def test_an_overlap_that_no_turn_removes_is_reported(sql, database, caplog):
     assert "Atoms overlap" in caplog.text
 
 
+@pytest.mark.parametrize("linker", ["E14", "E34", "E1"])
+def test_a_cell_without_room_is_reported(database, caplog, linker):
+    """The connection points of this sheet lie inside of it, 6 angstrom too deep.
+
+    A linker between them presses the sheets into each other, down to a cell with a
+    height of 0.17 angstrom.
+    """
+    framework = build(stack(), database.get_bb("S119"), database.get_bb(linker))
+    assert framework.info["min_contact"] == 0
+    (text,) = [
+        doubt
+        for doubt in find_doubts(framework)
+        if "too small for its atoms" in doubt
+    ]
+    assert text in caplog.text
+
+
+def test_bonds_keep_their_images_in_a_thin_cell(database):
+    """The nearest copy of an atom need not be the one that the block bonds it to."""
+    sheet = database.get_bb("S119")
+    framework = build(stack(), sheet, database.get_bb("E14"), wrap=False)
+    atoms = framework.atoms
+    real = (sheet.atoms.numbers[sheet.bonds] != 0).all(axis=1)
+    expected = np.linalg.norm(sheet.bond_vectors[real], axis=1)
+    first, second = framework.bonds[: len(expected)].T
+    vectors = (
+        atoms.positions[second]
+        + framework.bond_images[: len(expected)] @ atoms.cell.array
+        - atoms.positions[first]
+    )
+    np.testing.assert_allclose(
+        np.linalg.norm(vectors, axis=1), expected, atol=1e-6
+    )
+
+
 def test_caps_that_replace_one_linker_can_overlap(sql, database, caplog):
     """The fluorine atoms are 1.55 angstrom apart, with radii of 1.47."""
     caps = cap_ends(database.get_bb("E19"), "F")

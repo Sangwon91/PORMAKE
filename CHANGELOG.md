@@ -531,6 +531,9 @@ the older decomposer. Please check these points:
   when that requires reversing a linker.
 - 40 bundled nets that could not be loaded, for example `ddy`, `roa` and `tcb`. Two of
   them, `llw-z` and `mhq`, had wrong coordinates in their files. ([#27])
+- No warning said so when rods or sheets were pressed together so much that the cell had no room
+  for the atoms, or when two atoms were at the same place, and CIF files gave wrong lengths for
+  the bonds in such a cell.
 - CIF files lost bonds when two atoms were bonded through several cell boundaries, as
   in small cells, and could not hold bonds longer than 6 Å.
 - `Framework.wrap`, and so every build, moved atoms near a face of the cell onto it, which changed
