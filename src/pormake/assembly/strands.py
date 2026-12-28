@@ -20,6 +20,11 @@ WAY_STEPS = 32
 # other. Many are in one plane by symmetry.
 SAME_PLANE = 1e-6
 
+# By symmetry, strands can also meet just at their ends, where rounding errors
+# would tell whether they do. So all ends are moved by up to this (angstrom), the
+# same way in both arrangements.
+END_OFFSET = 1e-3
+
 
 def is_relinked(model: RigidBlocks, arrangement: Arrangement) -> bool:
     """Return whether strands passed each other on the way to an arrangement.
@@ -42,8 +47,9 @@ def is_relinked(model: RigidBlocks, arrangement: Arrangement) -> bool:
     bool
     """
     cell = model.placed.cell
+    beside = _offsets(model)
     start, stop = (
-        _strands(model, a) @ cell for a in (model.placed, arrangement)
+        _strands(model, a) @ cell + beside for a in (model.placed, arrangement)
     )
     first, second, images = _near_pairs(
         np.concatenate([start, stop], axis=1), cell
@@ -102,6 +108,23 @@ def _strands(
         [starts, stops], axis=1
     ) @ np.linalg.inv(cell)
     return ends
+
+
+def _offsets(model: RigidBlocks) -> NDArray[np.float64]:
+    """Return where the ends of the strands are moved to, off any symmetry.
+
+    Strands that share a block or a joint keep a common end there.
+
+    Returns
+    -------
+    numpy.ndarray of shape (2 m, 2, 3)
+    """
+    m = len(model.first)
+    numbers = np.arange(3 * (model.n + m), dtype=float).reshape(-1, 3)
+    offsets = END_OFFSET * np.cos(numbers**2)
+    blocks = np.append(model.first[:, 0], model.second[:, 0])
+    joints = model.n + np.tile(np.arange(m), 2)
+    return offsets[np.stack([blocks, joints], axis=1)]
 
 
 def _near_pairs(

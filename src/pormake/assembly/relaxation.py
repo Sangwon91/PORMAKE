@@ -46,6 +46,9 @@ CURVATURE_STEP = 1e-3
 # Curvatures closer to 0 than this are rounding errors.
 NO_CURVATURE = 1e-6
 
+# Two motions are equally soft if their curvatures differ by less than this.
+SAME_CURVATURE = 1e-4
+
 # Equations with more unknowns than this are solved as sparse ones.
 MAX_DENSE = 400
 
@@ -310,10 +313,31 @@ class Relaxable(ABC):
         curvatures = np.array([slope(s) - slope(-s) for s in steps])
         curvatures /= 2 * CURVATURE_STEP
         values, vectors = np.linalg.eigh((curvatures + curvatures.T) / 2)
-        motion = prepared @ vectors[:, 0]
+        # Of several such motions, or of both ways, rounding would choose one.
+        softest = vectors[:, values < values[0] + SAME_CURVATURE]
+        motion = prepared @ basis_of(softest @ softest.T)[0]
         farthest = np.linalg.norm(motion.reshape(-1, 3), axis=1).max()
         lowest = float(values[0])
         return motion / farthest, lowest if abs(lowest) > NO_CURVATURE else 0.0
+
+
+def basis_of(projector: NDArray[np.float64]) -> NDArray[np.float64]:
+    """Return orthonormal vectors, as rows, that span what a projector keeps.
+
+    All its eigenvalues are 0 or 1. So it has many bases of eigenvectors, and
+    rounding errors would choose one, on which later steps of a search depend.
+    """
+    whole = (projector + projector.T) / 2
+    sizes = np.diag(whole).copy()
+    basis = np.zeros((round(float(sizes.sum())), len(whole)))
+    for i, vector in enumerate(basis):
+        # The first long column, and not the longest, since many are equal.
+        k = int(np.argmax(sizes > 0.7 * sizes.max()))
+        # What is left of it without its parts along the vectors so far.
+        vector[:] = whole[k] - basis[:i, k] @ basis[:i]
+        vector /= np.sqrt(vector[k])
+        sizes -= vector**2
+    return basis
 
 
 def _prepared(motions: scipy.sparse.csr_matrix) -> _Matrix:

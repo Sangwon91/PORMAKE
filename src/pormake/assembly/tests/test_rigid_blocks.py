@@ -282,6 +282,33 @@ def test_a_cell_is_held_at_its_smallest_volume():
     assert abs(np.linalg.det(relaxed.cell)) > 1.03 * volume
 
 
+def test_rounding_does_not_decide_whether_a_cell_is_at_its_smallest_volume():
+    """A search often starts there, and its first step depends on it."""
+    model = model_of(ZIF8)
+    volume = abs(np.linalg.det(model.placed.cell))
+    steps = []
+    for error in (1e-12, -1e-12):
+        model.min_volume = volume * (1 + error)
+        path = model.descend(model.placed, None, 1)
+        steps.append(path.arrangement.cell)
+    np.testing.assert_allclose(*steps, atol=1e-6)
+
+
+@pytest.mark.parametrize("size", [3, 40])
+def test_the_basis_of_a_subspace_does_not_depend_on_rounding(size):
+    """The images of all axes are equally long here."""
+    rng = np.random.default_rng(2)
+    projector = np.eye(size) - np.full((size, size), 1 / size)
+    basis = relaxation.basis_of(projector)
+    np.testing.assert_allclose(basis @ basis.T, np.eye(size - 1), atol=1e-9)
+    np.testing.assert_allclose(basis.T @ basis, projector, atol=1e-9)
+    for _ in range(5):
+        error = 1e-13 * rng.normal(size=projector.shape)
+        np.testing.assert_allclose(
+            relaxation.basis_of(projector + error), basis, atol=1e-9
+        )
+
+
 def test_no_room_is_infinite_strain():
     model = model_of(ZIF8)
     tiny = model.placed._replace(cell=0.3 * model.placed.cell)

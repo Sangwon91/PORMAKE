@@ -337,3 +337,13 @@ def test_the_blocks_of_the_database_have_no_defects(database):
     refuse_defects(map(database.get_bb, database.bb_list))
     cap = ase.Atoms("HX", [(0, 0, 0), (0.6, 0, 0)])
     refuse_defects([pormake.BuildingBlock.from_atoms(cap, "H")])
+
+
+def test_rounding_does_not_choose_the_atom_behind_a_connection_point(database):
+    """Both oxygen atoms of a chelating group are equally far from the point."""
+    block = database.get_bb("E_bromanilate")
+    expected = block.anchors.tolist()
+    rng = np.random.default_rng(1)
+    for _ in range(5):
+        block.atoms.positions += 1e-12 * rng.normal(size=(block.n_atoms, 3))
+        assert block.anchors.tolist() == expected

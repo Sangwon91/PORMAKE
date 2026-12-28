@@ -367,7 +367,7 @@ def _shortest_bases(
     Returns
     -------
     numpy.ndarray of int, shape (k, 3, 3)
-        Coefficients of the vectors, as rows.
+        Coefficients of the vectors, as rows. The sets are in a fixed order.
     """
     cell = np.linalg.cholesky(metric)
     basis, to_basis = minkowski_reduce(cell)
@@ -386,7 +386,10 @@ def _shortest_bases(
     # Different angles do not have the same sum with these factors.
     sums = products[:, [0, 0, 1], [1, 2, 2]] @ [1.0, 2**0.5, np.pi]
     limit = sums.min() + SAME_LENGTH * shortest[-1] ** 2
-    shortest_triples: NDArray[np.int64] = triples[sums <= limit]
+    # Rounding decides which of equally short vectors a reduction names first.
+    shortest_triples: NDArray[np.int64] = np.unique(
+        triples[sums <= limit], axis=0
+    )[::-1]
     return shortest_triples
 
 
