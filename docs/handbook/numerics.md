@@ -147,6 +147,7 @@ angle. All weights below are relative to the first term.
 | `CLASH_SCAN_STEP` | 5 | `src/pormake/assembly/laying_linkers.py` | Step of the angle when a linker has to turn away from other atoms |
 | `N_REFINEMENTS`, `REFINEMENT` | 6, 4 | `src/pormake/assembly/laying_linkers.py` | The best angle is refined so often, each time with a step that is smaller by this factor, down to 0.001 degrees. With steps of 1 degree, an error of 1e-6 in the net moved a linker by a whole step, and the next ones with it |
 | `STAY_WEIGHT` | 0.1 | `src/pormake/assembly/laying_linkers.py` | Weight of a squared turn (radian). It keeps a linker in its place where all angles are the same |
+| `NO_SIDE` | 1e-9 | `src/pormake/assembly/laying_linkers.py` | A linker looks the same after half a turn about its axis if neither side is heavier by more than this (ångström, mean over its atoms). Rounding errors are smaller, and what files leave of a symmetry is larger |
 | `SAME_TWIST` | `radians(0.01)` | `src/pormake/assembly/laying_linkers.py` | If a linker was turned by less, its neighbors are not looked at again |
 | `MAX_AT_ONCE` | 1,000,000 | `src/pormake/assembly/linker_states.py` | Up to this many distances are found at once, for several states of the linkers. It limits memory: a million take 16 MB. The result does not depend on it |
 | `NO_CLASH` | 1e-4 | `src/pormake/assembly/laying_linkers.py` | An overlap that costs less is none: two atoms that are too close by 0.001 ångström |
@@ -331,7 +332,7 @@ derivative.
 | `MAX_ASYMMETRY` | 0.2 | `src/pormake/assembly/block_images.py` | A block has a symmetry if its connection points deviate by less than this (ångström). Paddlewheels from crystals are no exact squares, and the cell of HKUST-1 with such a one is cubic nevertheless |
 | `MAX_ATOM_SHIFT` | 0.6 | `src/pormake/assembly/block_images.py` | The same for its atoms |
 | `PART_TOLERANCES` | 0.2, 0.05, 0.01 | `src/pormake/assembly/joint_net.py` | Layers in one cell and nets that interpenetrate are not joined, so where they are is measured. They have a symmetry if every block is this close to the image of another one, in units of the distance between joined blocks. The first value that gives a group is used, and the parts are moved to where the symmetry is exact |
-| `SAME_LENGTH` | 1e-3 | `src/pormake/assembly/joint_net.py` | Lattice vectors of a net are equally short if they differ by less than this fraction. Of these, the net alone chooses the ones that all calculations use |
+| `SAME_LENGTH` | 1e-3 | `src/pormake/assembly/joint_net.py` | Lattice vectors of a net are equally short if they differ by less than this fraction. Of these, the net alone chooses the ones that all calculations use. Those between which the net does not decide are taken in a fixed order, and not in that of the reduction, which rounding decides |
 | `SAME_PLACE` | 1e-6 | `src/pormake/assembly/joint_net.py` | Two linkers side by side between the same nodes have the same mean of their neighbors. Blocks closer than this fraction of the lattice vectors are at one place, and then the arrangement is found without the symmetry of the net, because a place does not tell which block is the image. Rounding errors are about 1e-15 |
 | `MAX_IMAGES` | 1,000,000 | `src/pormake/assembly/joint_symmetry.py` | Bound for the operations times the blocks of one net; limits memory |
 | `HINGE_WEIGHT` | `BEND_WEIGHT / 12` | `src/pormake/assembly/rigid_blocks.py` | How strongly a single atom between two blocks, such as the oxygen of a zeolite, keeps its angle. Five silica crystals have 139 to 160 degrees there. Their cells change by less than 1 % for weights between 0.4 and 3 |
@@ -352,6 +353,8 @@ derivative.
 | `PUSHES` | 0.05, 0.1, 0.2, 0.4, 0.8 | `src/pormake/assembly/settling.py` | How far (ångström or radians) the block that moves most is pushed off a ridge. The start with the least strain is relaxed, so the values only have to be spaced closely enough |
 | `CURVATURE_STEP` | 1e-3 | `src/pormake/assembly/relaxation.py` | Step for the second derivative of the strain, from differences of its gradient |
 | `NO_CURVATURE` | 1e-6 | `src/pormake/assembly/relaxation.py` | A second derivative closer to 0 than this is a rounding error and shows no way down |
+| `AT_LIMIT` | 1e-6 | `src/pormake/assembly/rigid_blocks.py` | A cell is at its smallest volume from this fraction above it. Some searches start just there, and their first step would depend on rounding |
+| `SAME_CURVATURE` | 1e-4 | `src/pormake/assembly/relaxation.py` | Motions whose second derivatives differ by less than this lead down equally well. Then a fixed order of the motions decides, and not rounding |
 | `MAX_BREAKING_MOTIONS` | 200 | `src/pormake/assembly/settling.py` | Up to this many motions that break a symmetry are examined for a way down; limits time |
 | `MAX_GROUPS`, `MAX_DEPTH`, `MAX_RELAXED_BLOCKS` | 40, 3, 3000 | `src/pormake/assembly/leaning_linkers.py` | Bounds of the search over symmetries; they limit time. They count groups, steps and blocks and never seconds, so that every computer gives the same result |
 | `MAX_COMBINATIONS` | 16 | `src/pormake/assembly/leaning_linkers.py` | Linkers that no operation of a group connects can lean to different sides. Up to this many combinations are all tried. With more, all linkers go on to their next side together, and the result can depend on [how the net is described](#names-of-the-lattice-vectors); limits time |
@@ -359,6 +362,7 @@ derivative.
 | `SAME_PLACE` | 0.01 | `src/pormake/assembly/settling.py` | Two such places are the same for the blocks if the roots of their strains differ by less than this fraction of the root of `SAME_STRAIN`. For most blocks all are, and nothing more is calculated |
 | `WAY_STEPS` | 32 | `src/pormake/assembly/strands.py` | In how many steps the way of the blocks is looked at, to see whether two nets passed through each other |
 | `SAME_PLANE` | 1e-6 | `src/pormake/assembly/strands.py` | Two bonds that are this close (ångström) to one plane are on neither side of each other. Symmetry puts many there |
+| `END_OFFSET` | 1e-3 | `src/pormake/assembly/strands.py` | By symmetry, two such bonds can also end in one place, and small errors would tell whether they passed each other. So all ends are moved by up to this (ångström), in the same way before and after |
 
 ### When the bonds fix the turns
 
@@ -584,6 +588,7 @@ chooses what is built, and then the strain decides.
 | `SAME_ROOM` | 1e-6 | `src/pormake/assembly/cap_places.py` | Caps have equal room if it differs by less |
 | `N_ROUNDS` | 5 | `src/pormake/assembly/cap_places.py` | Caps next to each other are turned again until none changes any more, but no more often than this many times the number of caps |
 | `SAME_PLACE` | 1e-6 | `src/pormake/blocks/building_block.py` | If the connection points of a block and of the one it replaces are farther apart, it was moved, and it is treated like any other block |
+| `SAME_DISTANCE` | 1e-3 | `src/pormake/blocks/building_block.py` | Two atoms are equally far from a connection point if their distances, in units of the covalent radii, differ by less than this. Both oxygen atoms of a chelating group are. Then the first bond in the file counts, and not rounding |
 
 ## Rods and sheets
 

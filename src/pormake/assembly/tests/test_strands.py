@@ -71,3 +71,32 @@ def test_a_linker_may_turn_about_its_ends(cubic_nets):
         axis /= np.linalg.norm(axis)
         rotations[body] = 2 * np.outer(axis, axis) - np.eye(3)
     assert not is_relinked(model, start._replace(rotations=rotations))
+
+
+def test_strands_that_meet_just_at_their_ends(cubic_nets):
+    """A linker is two strands, and two linkers meet in their middles here.
+
+    Where they end up in one place, small errors do not tell whether they passed
+    each other. By symmetry, such arrangements are not rare.
+    """
+    (blocks, joints, cell), model, parts = cubic_nets
+    centers, rotations, _ = model.placed
+    # The middles of all blocks are at the corners, edges, faces and the center.
+    places = np.rint(2 * centers @ np.linalg.inv(cell)) / 2 @ cell
+    middles = [
+        model.atoms.vectors[model.atoms.bodies == n].mean(axis=0) @ rotation
+        for n, rotation in enumerate(rotations)
+    ]
+    shifted = moved(blocks, places - middles - centers)
+    model = RigidBlocks(shifted, joints, cell)
+    start = model.placed
+    rng = np.random.default_rng(4)
+    for share, answers in ((0.4, {False}), (0.5, None), (0.6, {True})):
+        push = parts[:, None] * ([share, 0, 0] @ cell)
+        found = set()
+        for size in (0, 1e-12, *[1e-5] * 8):
+            error = size * rng.normal(size=push.shape)
+            centers = start.centers + push + error
+            found.add(is_relinked(model, start._replace(centers=centers)))
+        assert len(found) == 1
+        assert answers in (None, found)

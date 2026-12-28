@@ -25,6 +25,7 @@ from numpy.typing import ArrayLike, NDArray
 from ..blocks.periodic_block import Block
 from .block_periods import finite_around
 from .moving_vectors import (
+    STRAINED,
     Arrangement,
     Change,
     Ends,
@@ -32,7 +33,7 @@ from .moving_vectors import (
     Residuals,
     lengths_of,
 )
-from .rigid_blocks import STRAINED, RigidBlocks
+from .rigid_blocks import RigidBlocks
 from .twist import (
     Groups,
     connection_groups,
