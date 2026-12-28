@@ -52,6 +52,7 @@ def package(folder):
 
 def test_changes_on_a_copy(tmp_path, checks, monkeypatch):
     """Exercise real coverage, collection, timeouts, crashes and resumption."""
+    monkeypatch.setattr(checks, "COLD_START", 1)
     original = tmp_path / "original"
     worker = tmp_path / "copy"
     for folder in (original, worker):
@@ -520,3 +521,21 @@ def test_last(shared):
     selection = tests.selection(change)
     assert list(selection) == ["other.py::test", last, first]
     assert tests.budgets(selection)[last] >= 0.15
+
+
+def test_a_cached_case_can_run_first(checks, monkeypatch, tmp_path):
+    """The first lookup of a crystal can take seconds after a cached timing."""
+    from types import SimpleNamespace
+
+    progress = tmp_path / "progress"
+    progress.write_text('"lookup"\n')
+    polls = iter((None, 0))
+    clock = iter((0, 0, 8))
+    child = SimpleNamespace(pid=1, poll=lambda: next(polls), returncode=0)
+    monkeypatch.setattr(checks, "memory_of", lambda _: 0)
+    monkeypatch.setattr(
+        checks,
+        "time",
+        SimpleNamespace(monotonic=lambda: next(clock), sleep=lambda _: None),
+    )
+    assert checks.watch(child, progress, {"lookup": 0.001}) == ""

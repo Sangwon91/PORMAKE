@@ -29,6 +29,9 @@ from pormake.platform.bounded import memory_of
 PACKAGE = Path("src/pormake")
 SEED = 628019
 PARTS = 24
+# A lookup timed with a warm cache can be the first to decompose a crystal
+# on a fresh worker. Allow a minute for that in addition to its usual cost.
+COLD_START = 60
 WORKER = Path(__file__).with_name("_check_tests.py")
 
 
@@ -175,7 +178,7 @@ def watch(child, progress, times):
             for line in stream:
                 last = json.loads(line)
                 normal = times.get(last, 120)
-                deadline = time.monotonic() + 5 + 10 * normal
+                deadline = time.monotonic() + COLD_START + 10 * normal
             if time.monotonic() > deadline:
                 return f"timeout {last}"
             if memory_of(child.pid) > 2 * 2**30:
