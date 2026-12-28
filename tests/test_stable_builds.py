@@ -160,6 +160,31 @@ def test_worker_limits(gate, tmp_path):
     assert values["longest build in minutes"] >= stopped.seconds / 60
 
 
+def test_a_dead_worker_is_seen_before_reading(gate, tmp_path, monkeypatch):
+    """On Windows, looking for a result already fails if nobody writes one."""
+    worker = gate.Worker(tmp_path / "build.cif", hang)
+    try:
+        worker.start(gate.Case("nets", str(tmp_path / "started")))
+
+        class Broken:
+            """A pipe whose other end is gone."""
+
+            def poll(self):
+                """Fail as on Windows."""
+                raise BrokenPipeError("The pipe has been ended")
+
+            def close(self):
+                """Leave nothing open."""
+
+        pipe = worker.pipe
+        monkeypatch.setattr(worker, "pipe", Broken())
+        result = worker.poll(20, gate.GB)
+        pipe.close()
+    finally:
+        worker.close()
+    assert result.state == "crash" and "worker exited" in result.reason
+
+
 def test_process_count_does_not_change_choices(gate):
     """Change both scheduling and process count in real builds."""
     cases = [gate.Case("nets", name) for name in ("pcu", "lcw_component_3")]
