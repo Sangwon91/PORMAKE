@@ -12,7 +12,7 @@
 | --- | --- | --- | --- |
 | Nets | `src/pormake/database/topologies/` | 2404 | Systre `.cgd`, one net per file, named by its symbol |
 | Node blocks and linkers | `src/pormake/database/bbs/` | 661 and 241, plus one cap | XYZ with `X` atoms and a bond list |
-| Older files of 53 of them | `src/pormake/database/bbs_before_repair/` | 53 | The same, see [below](#blocks-that-lacked-atoms) |
+| Older files of 59 of them | `src/pormake/database/bbs_before_repair/` | 59 | The same, see [below](#blocks-that-lacked-atoms) |
 | Rods, sheets and three linkers for them | `src/pormake/database/periodic_bbs/` | 1,694 rods, 405 sheets | The same, rods and sheets as extended XYZ with a lattice, and `index.tsv`, see [below](#rods-and-sheets-from-crystals) |
 | Symmetry operations | `src/pormake/nets/space_groups.txt` | 755 settings of the 230 space groups | One setting per line: its symbols, a tab, its operations |
 | Names of space groups | `src/pormake/nets/space_group_settings.txt` | 752 settings | One setting per line: the number of the group, its Hall symbol, its Hermann-Mauguin symbols |
@@ -511,7 +511,7 @@ combines all linkers with all nodes would get carbonates instead of carboxylates
 
 Many bundled blocks were cut from published crystals, whose files often leave out
 hydrogen atoms. After 0.2.3, all blocks were checked and compared with units of published
-crystals, and 53 were completed: 51 with hydrogen atoms, `N356` and `N448` with
+crystals, and 59 were completed: 57 with hydrogen atoms, `N356` and `N448` with
 oxygen atoms. `src/pormake/database/tests/test_repaired_blocks.py` lists them with the number of
 atoms. These rules were kept, and hold for the next one, too:
 

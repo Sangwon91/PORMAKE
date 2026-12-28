@@ -21,11 +21,12 @@ METALS = set(METAL_LIKE) - {"B", "Si", "Ge", "As"}
 
 # What was added, one symbol and number for all of these blocks.
 ADDED = {
-    "H1": "E76 E146 N99 N590 N651",
+    "H1": "E76 E146 E213 N99 N403 N590 N651",
     "H2": "E119 E225 N33 N104 N286 N390 N423 N500 N572 N634 N635 N655 N663"
     " N684 N689",
-    "H4": "E109 E111 N17 N127 N190 N301 N342 N419 N475 N490 N510 N576 N581"
-    " N659",
+    "H3": "E115",
+    "H4": "E109 E111 E116 E170 E229 N17 N127 N190 N301 N342 N419 N475 N490 N510"
+    " N576 N581 N659",
     "H6": "N9 N134 N354",
     "H8": "N45 N171 N379 N642 N656",
     "H12": "N138 N183",
@@ -140,7 +141,8 @@ def test_the_added_atoms_have_room_and_usual_bonds(database, name):
         (partner,) = near[i]
         length = distances[i, partner]
         if symbols[i] == "H":
-            assert 0.84 < length < 0.98
+            # On carbon in E170 and E229, as long as the others there.
+            assert 0.84 < length < (1.1 if symbols[partner] == "C" else 0.98)
         else:
             # Carboxylate and uranyl.
             usual = {"C": 1.25, "U": 1.77}[symbols[partner]]
@@ -251,7 +253,9 @@ def test_carbon_atoms_have_the_hydrogen_that_their_bonds_ask_for(blocks, older):
     assert wrong == long_rings | {"N565", "N213"}
 
     found = {name for name in ADDED if lacks_hydrogen(older.get_bb(name))}
-    assert found == {"E76", "E111", "E119", "E225", "N190"}
+    assert found == {
+        "E76", "E111", "E116", "E119", "E213", "E225", "N190"
+    }  # fmt: skip
 
 
 def valence(metal, length):
