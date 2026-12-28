@@ -40,8 +40,7 @@ MAX_LONG_BOND = 2.8
 CONTACT_SCALE = 1.35
 
 # In a triangle of a metal atom and two bonded atoms, the farther one is only
-# behind the nearer one if its relative distance is larger by this factor. The
-# atoms of a ring that is bonded with its face are all equally far.
+# behind the nearer one if its relative distance is larger by this factor.
 _BEHIND = 1.05
 
 # Elements that donate electrons to metal atoms.
@@ -198,15 +197,26 @@ def _drop_atoms_behind_others(
         for (b, cell_b), far in near[i].items():
             if metal[b]:
                 continue
-            for a, step in near[b]:
+            for (a, step), between in near[b].items():
                 if metal[a]:
                     continue
                 close = near[i].get((a, add(cell_b, step)))
                 if close is None:
                     continue
-                # A carbon atom holds no metal atom beside its own donor.
-                has_donor = numbers[b] == CARBON and numbers[a] in _DONORS
-                if far > close * (1.0 if has_donor else _BEHIND):
+                if numbers[a] == numbers[b] == CARBON:
+                    # On the face of a ring or beside an alkyne the metal
+                    # projects onto the C-C bond. Only an obtuse angle at
+                    # the nearer carbon puts the other one behind it.
+                    carbon = covalent_radii[CARBON]
+                    scale = covalent_radii[numbers[i]] + carbon
+                    hidden = (far**2 - close**2) * scale**2 > (
+                        2 * carbon * between
+                    ) ** 2
+                else:
+                    # A carbon atom holds no metal atom beside its own donor.
+                    has_donor = numbers[b] == CARBON and numbers[a] in _DONORS
+                    hidden = far > close * (1.0 if has_donor else _BEHIND)
+                if hidden:
                     behind.append((b, cell_b))
                     break
         for b, cell_b in behind:

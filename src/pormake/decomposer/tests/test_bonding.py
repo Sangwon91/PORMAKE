@@ -34,6 +34,32 @@ def test_ring_bonded_with_its_face_keeps_all_bonds():
     assert sum("Fe0" in pair for pair in pairs) == 5
 
 
+def test_unequal_bonds_to_a_ferrocene_ring():
+    # One ring of BUCSEY. Fe-C distances vary from 1.92 to 2.11 Å.
+    ring = [
+        (-0.747, 0.445, 1.845),
+        (-1.318, 1.169, 0.763),
+        (-0.281, 1.898, 0.126),
+        (0.933, 1.627, 0.814),
+        (0.643, 0.728, 1.875),
+    ]
+    pairs, _ = bonded("FeC5", [(0, 0, 0), *ring])
+
+    assert {("Fe0", f"C{i}") for i in range(1, 6)} <= pairs
+
+
+def test_copper_beside_an_alkyne_and_beyond_its_end():
+    # WAKTOS. The projection of Cu onto the alkyne lies between the carbons.
+    alkyne = [(0, 0, 0), (0.849, -0.833, -0.391)]
+    pairs, _ = bonded("C2Cu", [*alkyne, (-0.838, -1.447, -1.305)])
+    assert {("C0", "Cu2"), ("C1", "Cu2")} <= pairs
+
+    # Moving beyond the first carbon puts the second behind it, although
+    # it is still just within the search radius of Cu.
+    pairs, _ = bonded("C2Cu", [(0, 0, 0), (1.25, 0, 0), (-0.2, 2, 0)])
+    assert pairs == {("C0", "C1"), ("C0", "Cu2")}
+
+
 def test_hydrogen_has_one_bond():
     pairs, _ = bonded("OHO", [(0, 0, 0), (1.05, 0, 0), (2.2, 0, 0)])
     assert pairs == {("O0", "H1")}

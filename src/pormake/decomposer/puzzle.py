@@ -12,7 +12,15 @@ import numpy as np
 
 from .elements import HYDROGEN, is_metal
 from .graph import Copy, add
-from .positions import COUNT_METALS, FULL, MAX_BOND, MOST_NEIGHBORS, Positions
+from .positions import (
+    COUNT_METALS,
+    FULL,
+    MAX_BOND,
+    MIN_BOND_DISORDERED,
+    MIN_METAL_OXYGEN,
+    MOST_NEIGHBORS,
+    Positions,
+)
 from .selection import Problem
 
 # What a selection of positions costs: an atom more or less than the occupancy
@@ -145,6 +153,14 @@ class Puzzle:
         gain = _GAIN_BOND
         if partial and abs(shares[0] - shares[1]) > _SAME_SHARE:
             gain = _GAIN_UNEQUAL
+        # A very short metal-oxygen bond is possible, but weaker evidence
+        # for a site than a normal bond when both fit.
+        if ratio < MIN_BOND_DISORDERED and positions.metal_oxygen(i, j):
+            return (
+                gain
+                * (ratio - MIN_METAL_OXYGEN)
+                / (MIN_BOND_DISORDERED - MIN_METAL_OXYGEN)
+            )
         return gain * min(1.0, (MAX_BOND - ratio) / (MAX_BOND - _LONG_BOND))
 
     def _add_rings(self, region: Sequence[int]) -> None:

@@ -726,15 +726,35 @@ are one vertex. The cycles must span the remaining directions.
 Values that are not listed either limit the time of a search or decide details of one
 module. They are at the top of the modules, each with its reason.
 
+For two bonded carbon atoms within reach of a metal, use the angle at the nearer
+carbon. The other carbon lies behind it only if that angle is obtuse. With distances
+in ångström, this means that the square of the longer metal–carbon distance exceeds
+the sum of the squares of the shorter one and the C–C distance. This keeps a metal
+on the face of a ring or beside an alkyne bonded to both carbons. In 1,000 MOFs
+and 284 COFs, the ratio of those metal–carbon distances reached 1.063 in a
+ferrocene ring and 1.053 and 1.058 in copper and silver alkynes. In all three
+the metal projects between the carbons. Raising the cutoff for all elements
+would also count phosphorus behind oxygen in phosphates.
+
+Check apparent O–O bonds again after choosing among the surrounding positions.
+An oxygen with two fully occupied hydrogen sites at bonding distance cannot also
+bind oxygen. In the same crystals four such O–O contacts of 1.30 Å would have
+cost four Pr–water bonds of 2.50 Å. A hydrogen within bonding distance of a
+nonmetal goes with that site even if it is also near a metal. For example, the
+hydrogens 3.04 to 3.25 Å from two alternative Cs sites are 0.97 Å from carbon.
+Without a nonmetal carrier, hydrogen can still bridge metal atoms.
+
 | Constant | Value | Place in `src/pormake/decomposer/` | Meaning and reason |
 | --- | --- | --- | --- |
 | `BOND_SCALE` | 1.2 | `bonding.py` | Atoms closer than this multiple of the sum of their covalent radii are bonded |
 | `METAL_BOND_SCALE`, `MAX_METAL_BOND` | 1.1, 3.4 | `bonding.py` | The same between two metal atoms, and at most this long. The wide limit would join the metal atoms of an oxide cluster across its oxygen atoms |
 | `DONOR_BOND_SCALE`, `MAX_LONG_BOND` | 1.28, 2.8 | `bonding.py` | The same between a metal atom and a donor such as N or O. These distances in the bundled blocks have a gap from 1.28 to 1.36 |
-| `_BEHIND` | 1.05 | `bonding.py` | A metal atom that is bonded to one of two bonded atoms is not bonded to the other one if that is relatively farther by more than this. Atoms that are held side by side, as in a peroxide, a nitrate or a ring on whose face the metal atom sits, differ by up to 1.02 in 335 crystals. A carbon atom next to a bonded donor does not count as bonded at any distance |
+| `_BEHIND` | 1.05 | `bonding.py` | For pairs other than C–C, the farther atom lies behind the nearer one above this ratio of distances in units of the respective sums of radii. For carbon behind a donor the ratio is 1. Peroxide and nitrate donors differed by up to a factor of 1.02 in 335 crystals |
 | `_LENGTH_ERROR` | 0.1 | `listed_bonds.py` | A list of bonds is not used if one of its lengths differs by more (angstrom) from the distance of the two atoms. PORMAKE writes three decimals. A larger error means that the list and the atoms do not belong together, or that the image of an atom is wrong |
 | `CONTACT_SCALE` | 1.35 | `bonding.py` | Contacts up to this are reported as doubtful, not bonded. For two carbon atoms it is 2.05 Å, closer than atoms of different molecules ever are |
-| `MIN_BOND`, `MIN_BOND_DISORDERED` | 0.6, 0.82 | `positions.py` | Shorter distances are no bonds. The second value holds for atoms that are not always there: positions of a disordered ring can be as close as the shortest real bonds |
+| `MIN_BOND`, `MIN_BOND_DISORDERED` | 0.6, 0.82 | `positions.py` | Lower limits in units of the sum of the radii. The second applies between disordered nonmetals and to O–O even at full occupancy. The latter gives 1.08 Å, below the 1.21 Å of dioxygen. The 1,284 crystals had 306 O–O pairs between the two limits, including split sites at 0.90 Å on Zr and 1.02 Å on Sm |
+| `_SHORT_OXYGEN` | 1.2 | `disorder.py` | Warn about retained O–O distances below this length in ångström. After choosing the positions, 72 pairs in nine crystals were still at 1.097 to 1.192 Å. They are shorter than dioxygen, but distance alone does not establish which position to leave out |
+| `MIN_METAL_OXYGEN` | 0.65 | `positions.py` | Lower limit for a metal–oxygen bond. Of 52,509 contacts in the search range from 0.6 upwards, six Mn–O and two U–O distances at split metal sites were below 0.65, all near 0.62. The shortest retained uranyl bond was 1.76 Å (0.670). In `puzzle.py` the weight of a bond rises linearly from zero here to its full value at `MIN_BOND_DISORDERED`. This favors a site 1.92 and 1.99 Å from two Zn atoms over one 1.97 and 1.31 Å away |
 | `_METALS_APART` | 0.8 | `positions.py` | The same between two metal atoms that are not always there. Those of one cluster are farther apart, those of a cluster in two orientations are closer |
 | `_APART`, `_APART_CH`, `_APART_HH` | 2.05, 1.7, 1.2 | `positions.py` | Atoms that are not bonded are at least this far apart. Two positions that are closer exclude each other below `_AVERAGED` = 0.85 of it, in between it speaks against having both |
 | `FULL` | 0.99 | `positions.py` | An atom with this occupancy is always there |

@@ -138,6 +138,214 @@ def test_atom_listed_twice_is_dropped(tmp_path):
     assert crystal.set_aside[0].reason == "at the same place as Zn1"
 
 
+def test_two_oxygen_positions_are_too_close_for_dioxygen(tmp_path):
+    # NUSXEG. The two full sites are 0.905 Å apart, both within reach of Zr.
+    rows = [
+        ("Fe1", "Fe", (4, 0, 0)),
+        ("Fe2", "Fe", (5, 0, 0)),
+        ("Zr1", "Zr", (0, 0, 0)),
+        ("O2", "O", (-0.805, -1.940, -0.440)),
+        ("O3", "O", (-0.432, -1.644, 0.329)),
+    ]
+    crystal = read_crystal(write(tmp_path / "a.cif", rows, []))
+
+    assert crystal.atoms.symbols.count("O") == 1
+    assert len(crystal.bonds) == 1
+    assert any("O2" in w and "O3" in w for w in crystal.warnings)
+
+
+def test_split_oxygen_at_samarium(tmp_path):
+    # WAPTEP. The two sites are farther apart than in NUSXEG, still only 1.02 Å.
+    rows = [
+        ("Sm2", "Sm", (0.985, -1.232, -1.615)),
+        ("O36", "O", (0, 0, 0)),
+        ("O37", "O", (-0.860, 0.290, -0.476)),
+    ]
+    crystal = read_crystal(write(tmp_path / "a.cif", rows, []))
+
+    assert crystal.atoms.symbols.count("O") == 1
+    assert len(crystal.bonds) == 1
+    assert any("O36" in w and "O37" in w for w in crystal.warnings)
+
+
+def test_one_site_overlaps_two_oxygens_on_yttrium(tmp_path):
+    # O420 is 1.015 Å from both O19 and O120. The latter two are 1.229 Å
+    # apart and can coexist. O420 would hide O19 from Y31.
+    rows = [
+        ("O19", "O", (0, 0, 0)),
+        ("O35", "O", (0, 1.423, 0)),
+        ("O120", "O", (-1.065, -0.615, 0)),
+        ("O420", "O", (-0.157, -0.957, 0.299)),
+        ("Y31", "Y", (-0.021, -1.192, 2.355)),
+    ]
+    crystal = read_crystal(write(tmp_path / "a.cif", rows, []))
+
+    assert [entry.label for entry in crystal.set_aside] == ["O420"]
+    pairs = [{crystal.labels[i], crystal.labels[j]} for i, j in crystal.bonds]
+    assert {"O19", "Y31"} in pairs
+    assert {"O19", "O120"} in pairs
+
+
+def test_split_oxygen_prefers_two_ordinary_zinc_bonds(tmp_path):
+    # VOSWIL. O14 is 1.92 and 1.99 Å from the two Zn sites. O15 would
+    # shorten the latter to 1.31 Å.
+    rows = [
+        ("Zn2", "Zn", (-1.241, 0.777, -1.241)),
+        ("Zn3", "Zn", (0.424, 1.002, -1.662)),
+        ("O14", "O", (0, 0, 0)),
+        ("O15", "O", (0.526, 0.762, -0.382)),
+    ]
+    crystal = read_crystal(write(tmp_path / "a.cif", rows, []))
+
+    assert [entry.label for entry in crystal.set_aside] == ["O15"]
+
+
+@pytest.mark.parametrize("length", [1.21, 1.33, 1.48])
+def test_oxygen_bonds_from_dioxygen_to_peroxide(tmp_path, length):
+    rows = [("O1", "O", (0, 0, 0)), ("O2", "O", (length, 0, 0))]
+    if length == 1.48:
+        rows += [("H1", "H", (-0.2, 0.95, 0)), ("H2", "H", (1.68, 0, 0.95))]
+    crystal = read_crystal(write(tmp_path / "a.cif", rows, []))
+
+    assert not crystal.set_aside
+    assert not crystal.warnings
+    assert len(crystal.bonds) == len(rows) - 1
+
+
+def test_unusually_short_dioxygen_is_named_but_kept(tmp_path):
+    rows = [("O49", "O", (0, 0, 0)), ("O70", "O", (1.192, 0, 0))]
+    crystal = read_crystal(write(tmp_path / "a.cif", rows, []))
+
+    assert len(crystal.bonds) == 1
+    assert any(
+        "O49" in w and "O70" in w and "1.19" in w for w in crystal.warnings
+    )
+
+
+def test_short_axial_bonds_in_uranyl(tmp_path):
+    rows = [
+        ("U1", "U", (0, 0, 0)),
+        ("O1", "O", (-1.756, 0, 0)),
+        ("O2", "O", (1.756, 0, 0)),
+    ]
+    crystal = read_crystal(write(tmp_path / "a.cif", rows, []))
+
+    assert len(crystal.bonds) == 2
+
+
+def test_a_split_metal_site_cannot_collide_with_oxygen(tmp_path):
+    # VIGDIY. Mn4 and Mn10 are 1.47 Å apart. Only Mn4 can coexist with O2.
+    rows = [
+        ("Mn4", "Mn", (0, 0, 0)),
+        ("Mn10", "Mn", (0.779, 0.840, -0.922)),
+        ("O2", "O", (0.376, 0.651, -2.113)),
+        ("O23", "O", (0.689, -0.878, -2.327)),
+        ("O17", "O", (1.002, 2.130, 0.399)),
+    ]
+    crystal = read_crystal(write(tmp_path / "a.cif", rows, []))
+
+    assert not {"Mn10", "O2"} <= set(crystal.labels)
+    assert crystal.atoms.symbols.count("Mn") == 1
+    assert any("Mn10" in text and "O2" in text for _, text in crystal.conflicts)
+
+
+def test_water_on_a_metal_cannot_hold_another_oxygen(tmp_path):
+    # GAHSEQ. O37 lies between two water molecules on Pr, 1.30 Å from each.
+    rows = [
+        ("Pr3", "Pr", (0, 0, 0)),
+        ("O9", "O", (1.197, -2.130, -0.508)),
+        ("O18", "O", (-1.197, -2.130, 0.508)),
+        ("O37", "O", (0, -2.121, 0)),
+        ("H30", "H", (1.997, -2.430, -0.097)),
+        ("H31", "H", (0.909, -2.774, -1.142)),
+        ("H61", "H", (-1.997, -2.430, 0.097)),
+        ("H62", "H", (-0.909, -2.774, 1.142)),
+    ]
+    crystal = read_crystal(write(tmp_path / "a.cif", rows, []))
+
+    assert [a.label for a in crystal.set_aside] == ["O37"]
+    pr = crystal.labels.index("Pr3")
+    assert np.count_nonzero(crystal.bonds == pr) == 2
+    assert any("O37" in text for _, text in crystal.conflicts)
+
+
+def test_hydrogen_on_carbon_is_not_an_alternative_to_an_ion(tmp_path):
+    # MOBFIT. Cs1 and Cs2 are alternatives, H8 is 0.97 Å from C10 and
+    # 3.05 Å from Cs2. Cs3 also lies within the search radius of C10.
+    rows = [
+        ("Cs1", "Cs", (-3.600, 1.495, 1.261)),
+        ("Cs2", "Cs", (-2.930, 1.839, 1.671)),
+        ("Cs3", "Cs", (1.093, 3.416, -1.102)),
+        ("C10", "C", (0, 0, 0)),
+        ("C11", "C", (0.747, 0.414, 1.263)),
+        ("C7", "C", (-0.396, -1.495, -0.023)),
+        ("H7", "H", (0.559, 0.188, -0.769)),
+        ("H8", "H", (-0.802, 0.539, -0.080)),
+        ("O1", "O", (-6.900, 1.495, 1.261)),
+        ("O2", "O", (-2.930, 1.839, 5.071)),
+    ]
+    crystal = read_crystal(write(tmp_path / "a.cif", rows, [], size=20))
+
+    assert crystal.atoms.symbols.count("H") == 2
+    assert crystal.atoms.symbols.count("Cs") == 2
+    ((_, text),) = crystal.conflicts
+    assert "Cs1" in text and "Cs2" in text and "H8" not in text
+
+
+def test_hydrogen_of_a_disordered_water_is_not_a_hydride(tmp_path):
+    # ZETMES. H6 is 0.85 Å from O10 and 1.98 Å from Cd.
+    rows = [
+        ("Cd2", "Cd", (1.774, 1.214, -0.806)),
+        ("O9", "O", (0, 0, 0)),
+        ("O10", "O", (0.482, 0.166, 0.877)),
+        ("H3", "H", (0.358, -0.575, 0.514)),
+        ("H4", "H", (-0.617, -0.358, -0.446)),
+        ("H5", "H", (0.150, -0.726, 0.758)),
+        ("H6", "H", (1.309, 0.353, 0.920)),
+    ]
+    crystal = read_crystal(write(tmp_path / "a.cif", rows, []))
+
+    assert crystal.atoms.symbols.formula.count() == {"Cd": 1, "O": 1, "H": 2}
+    assert ("H6" in crystal.labels) == ("O10" in crystal.labels)
+
+
+def test_split_oxygen_preserves_the_carboxylate(tmp_path):
+    # LARPIF. A carbon at C27 would be only 0.94 Å from O3. C1 has
+    # normal bonds to O3 and O4, with O17 an alternative to O3.
+    rows = [
+        ("C1", "C", (0, 0, 0)),
+        ("C27", "C", (-0.072, 0.099, -0.624)),
+        ("C5", "C", (0.872, -0.995, -0.845)),
+        ("O3", "O", (-0.629, 0.850, -0.663)),
+        ("O4", "O", (-0.118, -0.036, 1.256)),
+        ("O17", "O", (-0.628, 0.795, -1.458)),
+        ("O18", "O", (-0.277, 0.211, 0.619)),
+        ("Fe2", "Fe", (-1.659, 1.581, 1.176)),
+        ("Na2", "Na", (-0.620, 3.188, -1.456)),
+    ]
+    crystal = read_crystal(write(tmp_path / "a.cif", rows, []))
+
+    assert {"C1", "O3", "O4"} <= set(crystal.labels)
+    assert "O17" not in crystal.labels
+
+
+def test_disordered_phosphate_has_no_unique_arrangement(tmp_path):
+    # KUTBAE. Each phosphorus position can bond to only one of O1 and O50.
+    rows = [
+        ("P1", "P", (0, 0, 0)),
+        ("P15", "P", (-0.044, -0.044, -0.565)),
+        ("O7", "O", (-0.957, 0.952, 0.220)),
+        ("O56", "O", (-0.996, 0.913, -0.785)),
+        ("O1", "O", (-0.351, 0.292, 1.497)),
+        ("O50", "O", (-0.336, 0.307, -2.062)),
+        ("O5", "O", (1.391, 0.296, -0.265)),
+        ("O54", "O", (-0.340, -1.435, -0.300)),
+    ]
+    crystal = read_crystal(write(tmp_path / "a.cif", rows, []))
+
+    assert crystal.conflicts
+
+
 def test_hydrogen_goes_with_its_carrier(tmp_path):
     rows = [
         ("C1", "C", (0, 0, 0), 1),
