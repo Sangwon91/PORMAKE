@@ -7,6 +7,7 @@ from typing import TYPE_CHECKING
 
 from .arguments import (
     Commands,
+    add_copies,
     amount,
     length,
     position,
@@ -39,6 +40,7 @@ def add_to(commands: Commands) -> None:
         metavar="NET",
         help="name of the net: a layer such as hcb for rods, stack for sheets",
     )
+    add_copies(build)
     build.add_argument(
         "-n",
         "--node",
@@ -236,7 +238,11 @@ def run(args: argparse.Namespace) -> None:
     database = Database()
     try:
         selection = s.Selection(
-            nets.Net(args.topology, nets.parse_supercell(args.supercell)),
+            nets.Net(
+                args.topology,
+                nets.parse_supercell(args.supercell),
+                copies=args.copies,
+            ),
             nodes=split_pairs(args.node, s.parse_node_type),
             edges=split_pairs(args.edge, s.parse_edge_type),
             options=s.Options(

@@ -10,11 +10,15 @@ class UsageError(Exception):
 
 def explain(error: Exception) -> UsageError:
     """Turn a problem with the selection into a message for the terminal."""
-    from ..web.messages import NetUnavailableError
+    from ..web.messages import NetUnavailableError, SelectionError
 
-    if isinstance(error, NetUnavailableError):
-        return UsageError(f"{error} Reason: {error.__cause__}")
-    return UsageError(error)
+    match error:
+        case NetUnavailableError():
+            return UsageError(f"{error} Reason: {error.__cause__}")
+        case SelectionError() if "copies" in error.choices:
+            return UsageError(f"{error} Pass the number with --copies.")
+        case _:
+            return UsageError(error)
 
 
 def show_only_warnings() -> None:
