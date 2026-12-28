@@ -14,6 +14,7 @@ from pathlib import Path
 import build_cases
 import materials
 import record
+from limits import LIMITS
 
 SCRIPT = Path(__file__)
 LIST = SCRIPT.with_suffix(".txt")
@@ -41,7 +42,8 @@ def suite():
             SCRIPT,
             Path(materials.__file__),
             LIST,
-            *sorted(CRYSTALS.glob("*.cif")),
+            # Windows sorts Path objects without regard to case.
+            *sorted(CRYSTALS.glob("*.cif"), key=lambda path: path.name),
         ],
         cases(),
     )
@@ -175,6 +177,30 @@ def write(out, processes, limit):
     (out / "systems.json").write_text(json.dumps(result), "utf-8")
 
 
+def reordered(a, b):
+    """Notice exchanged atoms of one element even with the same neighbors.
+
+    Only infer this when all sites match one to one within 1e-6 Å. Other
+    positional changes alone are reported as displacements.
+    """
+    import numpy as np
+    from scipy.spatial import cKDTree
+
+    points = np.asarray(a["positions"])
+    other = np.asarray(b["positions"])
+    tree = cKDTree((other + 0.5) % 1, boxsize=1)
+    _, order = tree.query((points + 0.5) % 1)
+    if len(set(order)) != len(order) or np.array_equal(
+        order, np.arange(len(order))
+    ):
+        return False
+    delta = points - other[order]
+    return np.array_equal(a["elements"], np.asarray(b["elements"])[order]) and (
+        np.linalg.norm((delta - np.rint(delta)) @ a["lattice"], axis=1).max()
+        <= 1e-6
+    )
+
+
 def differences(a, b):
     """Compare ordered elements and bonds, lengths, and periodic displacement.
 
@@ -202,6 +228,8 @@ def differences(a, b):
                 )
                 for result in (a, b)
             )
+            if distance > 1e-6 and reordered(a, b):
+                changed.append("atom order")
     if a["bonds"] != b["bonds"]:
         changed.append("bonds")
     return changed, length, distance
@@ -239,9 +267,12 @@ def compare(runs, names):
             farthest = max(farthest, (shift, pair))
             if what:
                 different.add(name)
-            if what or length > 0.001:
+            if what or not LIMITS[5][
+                "largest difference of a cell length in Å"
+            ].allows(length):
                 notes.append(
-                    f"{pair} — {', '.join([*what, f'cell {length:.8g} Å'])}"
+                    f"{pair} — {', '.join([*what, f'cell {length:.8g} Å'])}, "
+                    f"positions {shift:.8g} Å"
                 )
     notes += [
         f"Largest cell difference {longest[0]:.8g} Å for {longest[1]}",

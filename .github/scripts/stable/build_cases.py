@@ -12,8 +12,6 @@ from pathlib import Path
 
 import record
 
-HERE = Path(__file__).parent
-
 
 def environment():
     """Identify versions without recording the machine name."""
@@ -26,6 +24,10 @@ def environment():
 
 def fingerprint(files, inputs):
     """Bind work to the package, measurement code and inputs across OSes."""
+    if record.git(
+        "status", "--porcelain", "--", "src/pormake", "pyproject.toml"
+    ):
+        raise RuntimeError("commit the changes of the package first")
     digest = hashlib.sha256(json.dumps(inputs, sort_keys=True).encode())
     digest.update(record.hash_sources().encode())
     for path in [Path(__file__), *files]:

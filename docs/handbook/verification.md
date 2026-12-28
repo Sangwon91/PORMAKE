@@ -486,7 +486,9 @@ the flight, all files that can be saved, light and dark, and a window 390 pixels
   are tested with events that the test makes, and iPhones and iPads were not tried.
   How many pixels the view draws in motion is tested with a clock that the test sets, not on slow
   computers.
-- **Speed.** No test fails when a build becomes slower.
+- **Speed.** The tests do not time builds. Before a release,
+  [limit 8](stable.md#the-limits) compares CPU time and peak memory for
+  the ten materials above with a record on the same processor.
 - **Windows.** Browsers there translate the shaders for Direct3D 11, which can take much
   longer to compile them, and ends work that takes longer than 2 seconds. The code avoids
   what is known to be a problem, but nobody has tried it.
