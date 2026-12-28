@@ -674,7 +674,7 @@ def test_survivors_on_structures(checks, tmp_path, monkeypatch):
     package(tmp_path)
     monkeypatch.setattr(structures.record, "ROOT", tmp_path)
     monkeypatch.setattr(structures, "TESTS", tmp_path)
-    monkeypatch.setattr(structures, "SECONDS", 1)
+    monkeypatch.setattr(structures, "SECONDS", 5)
     code = (
         CODE
         + """

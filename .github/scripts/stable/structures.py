@@ -168,7 +168,8 @@ def trace():
     def line(code, number):
         """Ignore libraries and store paths relative to the checkout."""
         if code.co_filename.startswith(prefix):
-            name = "src/pormake/" + code.co_filename[len(prefix) :]
+            inside = code.co_filename[len(prefix) :].replace(os.sep, "/")
+            name = f"src/pormake/{inside}"
             lines[name].add(number)
             if code.co_name == "<module>":
                 imports[name].add(number)
@@ -365,7 +366,7 @@ def edits(rows):
 
     wanted = {row["file"] for row in rows}
     files = {
-        str(path.relative_to(record.ROOT))
+        path.relative_to(record.ROOT).as_posix()
         for path in (record.ROOT / checks.PACKAGE).rglob("*.py")
         if "tests" not in path.relative_to(record.ROOT).parts
     }

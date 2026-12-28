@@ -684,7 +684,7 @@ def sample(folders, seed, count, reviewed_ids=()):
     """Draw without replacement, capping each kind at a quarter."""
     roots = [PACKAGE / f for f in folders] or [PACKAGE]
     files = sorted(
-        str(p.relative_to(record.ROOT))
+        p.relative_to(record.ROOT).as_posix()
         for root in roots
         for p in (record.ROOT / root).rglob("*.py")
         if "tests" not in p.relative_to(record.ROOT).parts
