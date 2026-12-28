@@ -12,7 +12,11 @@ import numpy as np
 from numpy.typing import NDArray
 
 from ..platform.ase_values import cell_of
-from ..platform.local_structure import LocalStructure, Normalization
+from ..platform.local_structure import (
+    LocalStructure,
+    Normalization,
+    check_normalization,
+)
 from .neighbor_list import Neighbor, NeighborList
 from .net import NetConnectivityError
 
@@ -34,7 +38,7 @@ class NetSlots:
         """Take over the slots and derive everything else."""
         self.atoms = atoms
         self.neighbor_list = neighbor_list
-        self.local_structure_func = local_structure_func
+        self.local_structure_func = check_normalization(local_structure_func)
         self._validate()
         self.calculate_properties()
 

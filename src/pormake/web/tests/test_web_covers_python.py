@@ -340,6 +340,7 @@ NOT_NEEDED = {
     "check_block": _CHECK,
     "check_database": _CHECK,
     "check_framework": _CHECK,
+    "check_normalization": _CHECK,
     "check_topology": _CHECK,
     "BlockFit": "one line of the list of blocks that suit a place",
     "Decomposition.rank_blocks(n_built)": _HOW_MANY_BLOCKS,

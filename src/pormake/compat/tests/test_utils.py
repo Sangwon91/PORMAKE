@@ -57,6 +57,10 @@ def test_bound_values_moves_only_values_on_the_boundary():
     np.testing.assert_allclose(
         utils.bound_values(np.array([0.0, 0.5, 1.0])), [1e-4, 0.5, 1 - 1e-4]
     )
+    # Whole numbers are coordinates as well.
+    np.testing.assert_allclose(
+        utils.bound_values(np.array([0, 1])), [1e-4, 1 - 1e-4]
+    )
 
 
 def test_building_block_reader_keeps_its_old_misspelled_name(tmp_path):

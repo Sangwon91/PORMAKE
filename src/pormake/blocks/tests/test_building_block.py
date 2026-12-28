@@ -381,6 +381,8 @@ def test_a_bond_of_an_atom_that_does_not_exist_is_refused(make_block):
         ("2\n\nC 0 0 0\nX 1 0\n", "line 4 must be the symbol"),
         ("2\n\nC 0 0 0\nX 1 0 0.0.1\n", "line 4 must be the symbol"),
         ("2\n\nC 0 0 0\nX 1 0 0\n0 b S\n", "line 5 must be the indices"),
+        ("2\n\nC 0 0 0\nX 1 0 0\n0 1\n", "line 5 must be the indices"),
+        ("2\n\nC 0 0 0\nX 1 0 0\n0 1 S\n\n0\n", "line 7 must be the indices"),
         ("2\n\nC 0 0 0\nX inf 0 0\n", "atom 1 has no position"),
         ("2\n\nC 0 0 0\nX 1e9 0 0\n", "atom 1 is too far away"),
     ],

@@ -142,15 +142,21 @@ class Builder:
         self, locator: Locator | None = None, scaler: Scaler | None = None
     ) -> None:
         """Store the locator and scaler, creating defaults if needed."""
-        if locator is None:
-            self.locator = Locator()
-        else:
-            self.locator = locator
-
-        if scaler is None:
-            self.scaler = Scaler()
-        else:
-            self.scaler = scaler
+        for name, given, method in [
+            ("locator", locator, "locate"),
+            ("scaler", scaler, "scale"),
+        ]:
+            # Any class with the same methods will do, but no class itself.
+            if given is not None and (
+                isinstance(given, type)
+                or not callable(getattr(given, method, None))
+            ):
+                raise TypeError(
+                    f"{name} must be a {name.title()}, such as "
+                    f"pormake.{name.title()}(), or None, not {given!r}"
+                )
+        self.locator = Locator() if locator is None else locator
+        self.scaler = Scaler() if scaler is None else scaler
 
     def make_bbs_by_type(
         self,

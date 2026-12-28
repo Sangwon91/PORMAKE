@@ -16,9 +16,24 @@ import numpy as np
 from numpy.typing import ArrayLike, NDArray
 
 from .cif import write_molecule_cif
+from .input_checks import check_function
 
 # What makes the directions of a slot or a block out of its positions.
 type Normalization = Callable[[ArrayLike], ArrayLike]
+
+
+def check_normalization(function: Normalization | None) -> Normalization | None:
+    """Return the function that a block or net was given to keep.
+
+    It is not called before a build, so a wrong object would fail far from here.
+    """
+    if function is not None:
+        check_function(
+            function,
+            "a function of the positions around a slot, or None, as "
+            "local_structure_func",
+        )
+    return function
 
 
 class LocalStructure:

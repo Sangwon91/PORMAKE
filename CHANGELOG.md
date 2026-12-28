@@ -128,7 +128,11 @@ the older decomposer. Please check these points:
   `BuildingBlockNotFoundError`. Before, it was a plain `Exception`. If a net is not bundled and
   RCSR cannot be reached, the error is an `RcsrError`. *What to do:* nothing if you catch
   `Exception`.
+- **A bond without its type in the file of a building block is an error**, such as `0 1` instead of
+  `0 1 S`. Before, the line was skipped, and the bond was missing in every structure. *What to
+  do:* add the type, or remove the whole list to have the bonds worked out from the distances.
 - **`write_cif` raises an error when it cannot write.** Before, it logged a message and continued.
+  A charge that is not a number is such a case; it was written as `nan`.
   An existing file is then left unchanged. *What to do:* catch the error if a script must
   continue.
 - **`write_cif` appends `.cif` to a name without it and never replaces a part of the name.**
@@ -384,6 +388,8 @@ the older decomposer. Please check these points:
   when the first choice leaves only molecules. It reports the ambiguity and any difference in
   composition. Of arrangements that agree equally well, it takes one with the highest symmetry:
   ZIF-8 has the space group I23 with one position of each methyl group, not P1.
+  Atoms whose occupancy is above 1 in the file are named and count as 1. An example is the oxygen
+  atom O5 with 1.8 in the crystal of UiO-66 that the tests read.
   `parts.net.blocks_by_type` gives a net and the units for its types, ready for `build_by_type` of
   `Builder`, or of `PeriodicBuilder` for rods and sheets. Tests compare the nets and units of 35
   crystals with the publications. The web page does the same under "Crystal to blocks", where a
@@ -539,6 +545,7 @@ the older decomposer. Please check these points:
   has is refused as well, and so is a block with an atom more than 20 Å away from all others, which
   filled the memory during a build. A bond that is much too long, and a bond type that CIF files do not have, give a
   warning. The web page shows such warnings when you add a file.
+- `utils.bound_values` moved whole numbers on the upper boundary to 0, the opposite side.
 - `decompose` keeps both metal–carbon bonds when a metal binds the face of a ring or the
   side of an alkyne. It distinguishes split oxygen sites from dioxygen and water, rules out
   impossible metal–oxygen contacts while preserving short terminal oxo bonds, and
