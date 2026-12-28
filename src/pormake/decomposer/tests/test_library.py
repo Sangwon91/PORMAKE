@@ -67,6 +67,14 @@ def test_equal_blocks_are_kept_once(library, cifs):
     assert "consists of molecules" in library.summary()
 
 
+def test_bundled_blocks_have_no_file_but_the_folder_exists(library):
+    """A script may open the folder before a crystal had a new block."""
+    folder = library.folder / "blocks"
+    assert not [*folder.iterdir()]
+    assert not pm.Database(bb_dir=folder).bb_list
+    assert library["N16"].is_bundled
+
+
 def test_nothing_is_done_twice(library, cifs):
     before = (library.folder / "index.jsonl").read_text()
     again = Library(library.folder)

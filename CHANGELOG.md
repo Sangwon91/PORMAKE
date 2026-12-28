@@ -604,6 +604,8 @@ the older decomposer. Please check these points:
   to unpack".
 - `utils.covalent_neighbor_list` still returned the bonds of an atom in `neglected_species` or
   `neglected_indices` if it was within the radius of the other atom alone, as connection points are.
+- `Scaler` refuses a `length_weight` below zero, `nan` and infinity. Such a number ended in an error of
+  SciPy, or in a structure without a meaning.
 - The comments of a CIF file show the type of an edge as `(0, 1)` and no longer as
   `(np.int64(0), np.int64(1))`.
 - `write_cif` stopped with an `IndexError` if atoms had been removed from a framework but not their

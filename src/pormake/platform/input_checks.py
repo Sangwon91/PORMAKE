@@ -7,6 +7,7 @@ same holds for the name of a block or net in place of the block or net.
 """
 
 import reprlib
+from collections.abc import Iterable
 
 import ase
 import numpy as np
@@ -146,3 +147,41 @@ def read_bonds(
             f"{advice}".strip()
         )
     return pairs.astype(int)
+
+
+def read_bond_types(
+    bond_types: Iterable[object] | None, n_bonds: int, owner: str
+) -> list[str]:
+    """Return the types of bonds after checking that a file can hold them.
+
+    Which letters there are is not checked. Files of crystals have more than
+    single, double, triple and aromatic ones, and all are kept as they are.
+
+    Parameters
+    ----------
+    bond_types : iterable of str or None
+        One type per bond. All bonds are single by default.
+    n_bonds : int
+        Number of bonds.
+    owner : str
+        What they are the bonds of, for the message.
+
+    Raises
+    ------
+    ValueError
+        If the number is wrong, or a type is no single word.
+    """
+    if bond_types is None:
+        return ["S"] * n_bonds
+    types = list(bond_types)
+    if len(types) != n_bonds:
+        raise ValueError(
+            f"{owner}: {len(types)} bond types were given for {n_bonds} bonds"
+        )
+    for k, name in enumerate(types):
+        if not isinstance(name, str) or len(name.split()) != 1:
+            raise ValueError(
+                f"{owner}: the type of bond {k} must be one word like 'S', "
+                f"'D', 'T' or 'A', not {name!r}"
+            )
+    return [str(name).strip() for name in types]

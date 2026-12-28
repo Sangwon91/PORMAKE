@@ -550,8 +550,14 @@ def relative_images(joints):
 
 
 def check_lengths(atoms, joints, doubts):
-    """A warning about strain alone does not explain an impossible bond."""
+    """A warning about strain alone does not explain an impossible bond.
+
+    One that the cell is too small for its atoms does. It says that the
+    structure is not usable.
+    """
     notes = " ".join(doubts).lower()
+    if "not usable" in notes:
+        return
     for pair in joints:
         distance = length(atoms, pair)
         if MIN_JOINT <= distance <= MAX_JOINT:
