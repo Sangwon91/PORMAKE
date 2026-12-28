@@ -128,7 +128,11 @@ the older decomposer. Please check these points:
   `BuildingBlockNotFoundError`. Before, it was a plain `Exception`. If a net is not bundled and
   RCSR cannot be reached, the error is an `RcsrError`. *What to do:* nothing if you catch
   `Exception`.
+- **A bond without its type in the file of a building block is an error**, such as `0 1` instead of
+  `0 1 S`. Before, the line was skipped, and the bond was missing in every structure. *What to
+  do:* add the type, or remove the whole list to have the bonds worked out from the distances.
 - **`write_cif` raises an error when it cannot write.** Before, it logged a message and continued.
+  A charge that is not a number is such a case; it was written as `nan`.
   An existing file is then left unchanged. *What to do:* catch the error if a script must
   continue.
 - **`write_cif` appends `.cif` to a name without it and never replaces a part of the name.**
@@ -539,6 +543,7 @@ the older decomposer. Please check these points:
   has is refused as well, and so is a block with an atom more than 20 Å away from all others, which
   filled the memory during a build. A bond that is much too long, and a bond type that CIF files do not have, give a
   warning. The web page shows such warnings when you add a file.
+- `utils.bound_values` moved whole numbers on the upper boundary to 0, the opposite side.
 - `decompose` keeps both metal–carbon bonds when a metal binds the face of a ring or the
   side of an alkyne. It distinguishes split oxygen sites from dioxygen and water, rules out
   impossible metal–oxygen contacts while preserving short terminal oxo bonds, and

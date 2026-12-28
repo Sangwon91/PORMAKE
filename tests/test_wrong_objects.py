@@ -166,6 +166,9 @@ def test_values_without_a_meaning_are_refused(parts, tmp_path):
         (ValueError, "orthogonal", lambda: rod.transformed(2 * np.eye(3))),
         (TypeError, "a rod or a sheet", lambda: rod.coincides_with(node)),
         (ValueError, "each of the numbers", lambda: locate(slot, node, 0)),
+        (TypeError, "locator must", lambda: pm.Builder(locator="fast")),
+        (TypeError, "locator must", lambda: pm.Builder(locator=pm.Locator)),
+        (TypeError, "scaler must be a Scaler", lambda: pm.Builder(scaler=42)),
         (
             ValueError,
             "pairs of atom indices",

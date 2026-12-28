@@ -862,6 +862,7 @@ belong to the metal, as in a terminal Zr–H bond of 1.85 Å.
 | `_SAME_COPY`, `_SAME_FULL_COPY` | 0.1, 0.5 | `crystal.py` | Copies of an atom this close are one atom on a symmetry element. The second value holds for atoms with full occupancy |
 | `_MAX_OPERATIONS` | 192 | `cif_file.py` | No space group has more operations in its usual cell. A file with more is damaged and would only fill the memory |
 | `_MAX_POSITIONS` | 200,000 | `cif_file.py` | Atoms times operations. The largest frameworks have some ten thousand atoms per cell. Reading 53,000 atoms takes a second and 0.3 GB |
+| `_MAX_OCCUPANCY` | 1.01 | `cif_file.py` | A higher occupancy is taken as 1, with a note. It is as far above 1 as `FULL` is below |
 | `_SINGLE_METAL_OXYGEN` | 1.9 | `contents.py` | An oxygen atom with a longer bond (angstrom) to its only metal atom can carry hydrogen that the file lacks. Double bonds, as in vanadyl and uranyl, have 1.6 to 1.8 Å, hydroxide and water about 1.9 and more |
 | `MAX_CHELATE_RING` | 7 | `ligands.py` | Atoms in the largest ring that one metal atom closes with a ligand |
 | `MAX_TIE_RING` | 8 | `ligands.py` | Atoms in the largest ring that ties two metal atoms together, that of two carboxylates |

@@ -129,6 +129,7 @@ def test_without_charges_or_bonds_the_file_is_still_readable(tmp_path):
         pytest.param({"bonds": [Bond(-1, 0, 1.0)]}, id="negative-index"),
         pytest.param({"bonds": [Bond(0, 1, 1.0, (5, 0, 0))]}, id="far-image"),
         pytest.param({"charges": [0.0]}, id="charge-count"),
+        pytest.param({"charges": [0.0, float("nan"), 1.0]}, id="no-charge"),
         pytest.param({"symbols": ["C"]}, id="symbol-count"),
     ],
 )

@@ -73,13 +73,9 @@ def read_building_block_xyz(bb_file: str | Path) -> ase.Atoms:
         types = []
 
         for number, line in enumerate(lines[n_atoms + 2 :], n_atoms + 3):
-            tokens = line.split()
-            if len(tokens) < 3:
-                logger.debug("%s: len(line.split()) < 3 %s", bb_file, line)
+            if not (tokens := line.split()):
                 continue
-
-            where = f"{name}: line {number}"
-            pairs.append(_read_bond(tokens, where, n_atoms))
+            pairs.append(_read_bond(tokens, f"{name}: line {number}", n_atoms))
             types.append(tokens[2])
         # Without any, as after an empty last line, they are worked out later.
         bonds = np.array(pairs) if pairs else None
@@ -139,8 +135,9 @@ def _read_atom(line: str, where: str) -> tuple[str, list[float], float]:
 def _read_bond(tokens: list[str], where: str, n_atoms: int) -> tuple[int, int]:
     """Return the indices of two bonded atoms."""
     try:
-        i, j = int(tokens[0]), int(tokens[1])
-    except ValueError:
+        # Without its type, a bond must not be left out: nothing would tell.
+        i, j, _ = int(tokens[0]), int(tokens[1]), tokens[2]
+    except (ValueError, IndexError):
         raise ValueError(
             f"{where} must be the indices of two bonded atoms and a type, "
             f"such as '0 1 S', not {' '.join(tokens)!r}"

@@ -53,6 +53,8 @@ def bound_values(
         Coordinates with values near 0 replaced by ``eps`` and values
         near 1 replaced by ``1 - eps``.
     """
+    # Whole numbers cannot be moved by less than 1.
+    x = np.asarray(x, dtype=float)
     x = np.where(np.abs(x - 0) < eps, np.full_like(x, 0 + eps), x)
     x = np.where(np.abs(x - 1) < eps, np.full_like(x, 1 - eps), x)
 

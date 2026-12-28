@@ -74,6 +74,8 @@ _MAX_OPERATIONS = 192
 # More positions than this in a unit cell are refused. The largest crystals of
 # frameworks have some ten thousand atoms.
 _MAX_POSITIONS = 200_000
+# A place can hold no more than one atom. A little more is an error of refinement.
+_MAX_OCCUPANCY = 1.01
 
 
 # Rotations of shape (n, 3, 3) and translations of shape (n, 3), for fractional
@@ -351,6 +353,8 @@ def _sites(
         values = _column(block, tag)
         return values if len(values) == n else [None] * n
 
+    shares = optional("_atom_site_occupancy")
+    _note_excess(labels, shares, notes)
     sites, skipped, unknown = [], [], []
     for (
         label,
@@ -365,7 +369,7 @@ def _sites(
         labels,
         symbols,
         *xyz,
-        optional("_atom_site_occupancy"),
+        shares,
         optional("_atom_site_calc_flag"),
         optional("_atom_site_disorder_assembly"),
         optional("_atom_site_disorder_group"),
@@ -382,7 +386,8 @@ def _sites(
             skipped.append((label, "marked as a dummy site in the file"))
             continue
         if occupancy is not None and occupancy <= 0:
-            skipped.append((label, "its occupancy is zero"))
+            value = f"{occupancy:g}, below zero" if occupancy else "zero"
+            skipped.append((label, f"its occupancy is {value}"))
             continue
         number = _element(symbol, label, formula)
         if number is None:
@@ -408,6 +413,23 @@ def _sites(
             f"{', '.join(names[:8])}{more}."
         )
     return sites, skipped
+
+
+def _note_excess(
+    labels: Sequence[object], shares: Sequence[object], notes: list[str]
+) -> None:
+    """Say which atoms the file has more than once at the same place."""
+    above = [
+        f"{label} ({value:g})"
+        for label, share in zip(labels, shares, strict=True)
+        if (value := _number(share)) is not None and value > _MAX_OCCUPANCY
+    ]
+    if above:
+        more = f" and {len(above) - 8} more" if len(above) > 8 else ""
+        notes.append(
+            "These atoms have an occupancy above 1 in the file, which was "
+            f"taken as 1: {', '.join(above[:8])}{more}."
+        )
 
 
 def _is_missing(value: object) -> bool:

@@ -8,6 +8,7 @@ The whole document is assembled before the file is opened, so inconsistent
 input leaves an existing file untouched and never leaves a partial one.
 """
 
+import math
 import re
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
@@ -115,8 +116,8 @@ def write_cif(
     Raises
     ------
     ValueError
-        If the atom arrays differ in length, a bond names a missing atom,
-        or a lattice image is too far to be encoded.
+        If the atom arrays differ in length, a charge is no finite number, a
+        bond names a missing atom, or a lattice image is too far to be encoded.
     OSError
         If the file cannot be written.
     """
@@ -157,6 +158,11 @@ def write_cif(
     for label, symbol, (x, y, z), charge in zip(
         labels, symbols, fractional, charges, strict=True
     ):
+        if not math.isfinite(charge):
+            raise ValueError(
+                f"the charge of the atom {label} is {charge}; a CIF file needs "
+                "a number for every atom"
+            )
         lines.append(f"{label} {symbol} {x:.5f} {y:.5f} {z:.5f} {charge:.5f}")
 
     if bonds:
