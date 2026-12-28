@@ -29,7 +29,7 @@ This module says what one joint is worth. :mod:`pormake.assembly.laying_linkers`
 turns all linkers of a structure by it.
 """
 
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass, replace
 from types import EllipsisType
 
@@ -507,10 +507,25 @@ def joint_energy(
     energy = np.abs(products) - np.real(products)
 
     # Pairs of atoms take up the last two axes.
-    depths, radii, bonds, numbers = (
+    limits = _contact_limits(first, second)
+    depths = first.depths[..., np.newaxis] + second.depths[..., np.newaxis, :]
+    across = first.offsets[..., np.newaxis] - second.offsets[..., np.newaxis, :]
+    distances = np.sqrt((depths + gap) ** 2 + across.real**2 + across.imag**2)
+    contacts = np.maximum(limits - distances, 0.0) ** 2
+    costs: NDArray[np.float64] = energy + CONTACT_WEIGHT * np.sum(
+        contacts, axis=(-2, -1)
+    )
+    return costs
+
+
+def _contact_limits(first: Tips, second: Tips) -> NDArray[np.float64]:
+    """Return how close atoms on both sides may be, 0 if any distance is fine.
+
+    Pairs of atoms take up the last two axes. See :func:`joint_energy`.
+    """
+    radii, bonds, numbers = (
         (a[..., np.newaxis], b[..., np.newaxis, :])
         for a, b in (
-            (first.depths, second.depths),
             (VDW_RADII[first.numbers], VDW_RADII[second.numbers]),
             (first.bonds, second.bonds),
             (first.numbers, second.numbers),
@@ -526,16 +541,47 @@ def joint_energy(
         & (bonds[0] + bonds[1] > 2)
         & ~(attract[0] | attract[1])
     )
-    limits = np.where(counted, radii[0] + radii[1], 0.0)
-    across = first.offsets[..., np.newaxis] - second.offsets[..., np.newaxis, :]
-    distances = np.sqrt(
-        (depths[0] + depths[1] + gap) ** 2 + across.real**2 + across.imag**2
-    )
-    contacts = np.maximum(limits - distances, 0.0) ** 2
-    costs: NDArray[np.float64] = energy + CONTACT_WEIGHT * np.sum(
-        contacts, axis=(-2, -1)
-    )
-    return costs
+    return np.where(counted, radii[0] + radii[1], 0.0)
+
+
+def turning_energy(
+    first: Tips, second: Tips, gap: float = 0.0
+) -> Callable[[NDArray[np.float64]], NDArray[np.float64]]:
+    """Return a function from twists to the energy of a joint.
+
+    It gives the same as :func:`joint_energy` with ``second.turned(twists)``, but
+    looks only at the atoms that touch at some twist.
+
+    Parameters
+    ----------
+    first, second : Tips
+        Both sides of one joint, seen along the same axis.
+    gap : float, optional
+        As for :func:`joint_energy`.
+    """
+    plane = np.conj(first.planes) * second.planes
+    limits = _contact_limits(first, second)
+    depths = (first.depths[:, np.newaxis] + second.depths + gap) ** 2
+    here, there = np.abs(first.offsets)[:, np.newaxis], np.abs(second.offsets)
+    close = depths + (here - there) ** 2 < limits**2
+    limits = limits[close]
+    # The squared distances are ``base - 2 * (across * turn).real``.
+    base = (depths + here**2 + there**2)[close]
+    across = (np.conj(first.offsets)[:, np.newaxis] * second.offsets)[close]
+
+    def energy(twists: NDArray[np.float64]) -> NDArray[np.float64]:
+        """Return the energy at each twist."""
+        turns = np.exp(1j * twists)
+        squares = base - 2 * (across * turns[:, np.newaxis]).real
+        contacts = np.maximum(limits - np.sqrt(np.maximum(squares, 0.0)), 0.0)
+        costs: NDArray[np.float64] = (
+            np.abs(plane)
+            - (plane * turns**2).real
+            + CONTACT_WEIGHT * np.sum(contacts**2, axis=-1)
+        )
+        return costs
+
+    return energy
 
 
 def preferred_twist(
@@ -727,7 +773,7 @@ def _compare_with_preferred(
     """
     start = coplanar_twist(first, second)
     twists = np.append((start or 0.0) + TWISTS, 0.0)
-    energies = joint_energy(first, second.turned(twists), gap)
+    energies = turning_energy(first, second, gap)(twists)
     scan, now = energies[:-1], energies[-1]
     # The scan may just miss the lowest energy, and nothing is better than that.
     energy = max(float(now - scan.min()), 0.0)

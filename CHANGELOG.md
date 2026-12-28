@@ -477,17 +477,6 @@ the older decomposer. Please check these points:
 
 ### Changed
 
-- Large nets need less work to scale and settle. The builder checks for strand
-  crossings before the final relaxation, limits the number of starting directions
-  for independently moving linkers and tries fewer alternatives once an
-  arrangement has settled and the next choices show no gain. This includes
-  mirror images that start with more strain and no better contact when
-  all orientations fit poorly. Single-atom hinges keep the original order
-  of elimination.
-- The builder compares hundreds of node orientations in batches. If only a
-  mirrored arrangement can pair all bonds at a joint, the builder keeps it
-  when a later attempt with the original blocks fails.
-
 - `parts.net.blocks_by_type` also works on unnamed nets, with different units on one type of a
   known net, and with finite nodes between parallel rods or sheets. `is_own` tells when it uses
   the crystal's net. Linkers can have negative edge classes or their own two-connected nodes. The
@@ -526,7 +515,8 @@ the older decomposer. Please check these points:
   with overlapping atoms take up to 2.5 s instead of 0.6 s, because more arrangements are
   compared. Settling adds 0.4 s in the median of 110 random structures, less than 3 s for nine out
   of ten of them, and 16 s for the slowest, which has 9240 atoms. Structures on `mtn`, the net of
-  MIL-101, with 4,700 to 12,800 atoms take 10 to 13 s without settling.
+  MIL-101, with 4,700 to 12,800 atoms take 10 to 13 s without settling. The largest nets of
+  the database take minutes: MINUTES for `mtn-e-a` with 4,896 slots.
 - `Database.serialize()` does nothing but show a `DeprecationWarning`.
 - The logger is called `pormake`; it was `unique_logger`.
 - `NeighborList` is created from given connections, not from atoms and a method name. Its methods
