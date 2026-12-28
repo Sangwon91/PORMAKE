@@ -90,6 +90,7 @@ def _attempt(result, stage, operation):
 def _build(result, folder, parts, net=None, stage="build"):
     """Build the whole crystal, or one framework from the types of its net."""
     import crystal_checks as checks
+    from larger_cells import larger_cell
 
     import pormake as pm
     from pormake.rods_sheets.periodic_builder import PeriodicBuildError
@@ -109,6 +110,7 @@ def _build(result, folder, parts, net=None, stage="build"):
     edges = checks.check_output(
         built, folder / "rebuilt.cif", doubts, parts, net
     )
+    larger_cell(built)
     if net is None:
         chosen = [
             i for f in parts.frameworks for i in f.network.part.piece.cells
