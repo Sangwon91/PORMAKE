@@ -463,22 +463,31 @@ def test_rigid_bonds_after_averaging_and_rounding(gate, name, tmp_path):
     assert result.state == "built", result
 
 
-@pytest.mark.parametrize(("length", "is_mean"), [(0.95, True), (1.15, False)])
-def test_methyl_hydrogen_stays_within_its_block(
-    gate, database, length, is_mean
+@pytest.mark.parametrize(
+    ("name", "bond", "length", "others", "is_mean"),
+    [
+        ("N330", (4, 36), 0.95, [], True),
+        ("N330", (4, 36), 1.15, [], False),
+        ("N34", (18, 6), 0.9, ["N330"], True),
+        ("N34", (18, 6), 0.9, [], False),
+    ],
+)
+def test_methyl_hydrogen_stays_within_the_blocks(
+    gate, database, name, bond, length, others, is_mean
 ):
-    """This C-H bond of N330 has 0.83 Å, the others up to 1.08 Å."""
-    block = database.get_bb("N330")
+    """The C-H bonds have 0.81 to 1.08 Å in N330 and 0.96 Å in N34."""
+    block = database.get_bb(name)
+    bounds = gate.averaged([block, *map(database.get_bb, others)])
     real = block.atoms.numbers != 0
     ids = np.cumsum(real) - 1
     images = np.zeros((len(block.bonds), 3), int)
     atoms = block.atoms[real]
-    carbon, hydrogen = ids[[4, 36]]
+    carbon, hydrogen = ids[list(bond)]
     arm = atoms.positions[hydrogen] - atoms.positions[carbon]
     arm *= length / np.linalg.norm(arm)
     atoms.positions[hydrogen] = atoms.positions[carbon] + arm
     if is_mean:
-        gate.check_rigidity(atoms, block, ids, images, real)
+        gate.check_rigidity(atoms, block, ids, images, real, bounds)
     else:
         with pytest.raises(gate.Defect, match="internal bond changed"):
-            gate.check_rigidity(atoms, block, ids, images, real)
+            gate.check_rigidity(atoms, block, ids, images, real, bounds)
