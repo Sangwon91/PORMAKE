@@ -1,8 +1,9 @@
-"""Try the installed distribution away from the checkout, then count all nine jobs."""
+"""Try the package outside the checkout and count all nine jobs."""
 
 import argparse
 import contextlib
 import http.client
+import io
 import json
 import os
 import platform
@@ -15,6 +16,7 @@ import tempfile
 import time
 import tomllib
 from collections.abc import Sequence
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 EXPECTED = {
@@ -35,26 +37,42 @@ def restrict_build(repository: Path, package: Path) -> list[str]:
     """Refuse network access, repository reads and writes into the package."""
     violations = []
 
+    def deny(reason):
+        """Remember failures even if the build catches the exception."""
+        violations.append(reason)
+        raise PermissionError(reason)
+
     def audit(event, args):
-        """Also remember attempts if the package catches the error."""
+        """Check Python file operations as well as socket connections."""
         if event in {"socket.connect", "socket.getaddrinfo", "socket.sendto"}:
-            violations.append(event)
+            deny(event)
         if event == "open" and isinstance(args[0], (str, bytes)):
             path = Path(os.fsdecode(args[0])).resolve()
             if path.is_relative_to(repository):
-                violations.append(f"used {path}")
+                deny(f"used {path}")
             flags = os.O_WRONLY | os.O_RDWR | os.O_CREAT | os.O_TRUNC
             if args[2] & flags and path.is_relative_to(package):
-                violations.append(f"wrote {path}")
-        if violations:
-            raise PermissionError(violations[-1])
+                deny(f"wrote {path}")
+        if event in {
+            "os.mkdir",
+            "os.rename",
+            "os.remove",
+            "os.rmdir",
+            "os.link",
+            "os.symlink",
+        }:
+            for value in args[:2]:
+                if isinstance(value, (str, bytes)) and Path(
+                    os.fsdecode(value)
+                ).resolve().is_relative_to(package):
+                    deny(f"{event} in {package}")
 
     sys.addaudithook(audit)
     return violations
 
 
 def installed_build(repository: Path, version: str) -> None:
-    """Run the existing wheel check and the first example inside the new Python."""
+    """Run the wheel check and first example in the new environment."""
     import importlib.metadata as metadata
     import runpy
 
@@ -71,11 +89,10 @@ def installed_build(repository: Path, version: str) -> None:
     first = readme.split("```python\n", 1)[1]
     code, output = first.split("```", 1)
     expected = output.split("```text\n", 1)[1].split("```", 1)[0]
-    import io
 
     with contextlib.redirect_stdout(io.StringIO()) as printed:
         exec(code, {})
-    if not expected.strip() or printed.getvalue().strip() != expected.strip():
+    if not expected.strip() or printed.getvalue() != expected:
         raise ValueError(f"README printed {printed.getvalue()!r}")
     if violations:
         raise RuntimeError(str(violations))
@@ -128,7 +145,7 @@ def web(command: Path, env: dict, cwd: Path) -> None:
 
 
 def run_install(root: Path, folder: Path, installer: str, args) -> str:
-    """Make one fresh environment and return its installed version after all checks."""
+    """Install in a fresh environment and return the checked version."""
     folder = folder.resolve()
     if folder.is_relative_to(root):
         raise ValueError("the temporary folder is inside the repository")
@@ -143,12 +160,12 @@ def run_install(root: Path, folder: Path, installer: str, args) -> str:
     python = bin_dir / ("python.exe" if os.name == "nt" else "python")
     cli = bin_dir / ("pormake.exe" if os.name == "nt" else "pormake")
 
-    def run(*command, seconds=120):
-        """Report failed commands with their output, including installer errors."""
+    def run(*command, seconds=120, cwd=folder):
+        """Report a failed command with its output."""
         result = subprocess.run(
             command,
             env=env,
-            cwd=folder,
+            cwd=cwd,
             timeout=seconds,
             capture_output=True,
             encoding="utf-8",
@@ -180,21 +197,16 @@ def run_install(root: Path, folder: Path, installer: str, args) -> str:
         shutil.copy(path, folder)
     work = folder / "empty"
     work.mkdir()
-    subprocess.run(
-        [
-            python,
-            "-I",
-            "-B",
-            "-X",
-            "utf8",
-            folder / "installation.py",
-            root,
-            args.version,
-        ],
-        env=env,
+    run(
+        python,
+        "-I",
+        "-B",
+        "-X",
+        "utf8",
+        folder / "installation.py",
+        root,
+        args.version,
         cwd=work,
-        timeout=120,
-        check=True,
     )
     if "build" not in run(cli, "--help"):
         raise ValueError("no build command in --help")
@@ -222,20 +234,29 @@ def attempt(args) -> None:
     }
     args.out.mkdir(parents=True, exist_ok=True)
     path = args.out / f"{system}-{python}.json"
-    for installer in [args.installer] if args.installer else INSTALLERS:
-        try:
-            with tempfile.TemporaryDirectory() as folder:
-                report["installed"][installer] = run_install(
-                    record.ROOT, Path(folder), installer, args
-                )
-        except Exception as error:  # noqa: BLE001 - a failed installation counts
-            report["errors"][installer] = f"{type(error).__name__}: {error}"
-        path.write_text(json.dumps(report, indent=2), "utf-8")
+
+    def try_one(installer):
+        """Never share an environment between installers."""
+        with tempfile.TemporaryDirectory() as folder:
+            return run_install(record.ROOT, Path(folder), installer, args)
+
+    installers = [args.installer] if args.installer else INSTALLERS
+    with ThreadPoolExecutor(max_workers=args.processes) as pool:
+        jobs = {
+            installer: pool.submit(try_one, installer)
+            for installer in installers
+        }
+        for installer, job in jobs.items():
+            try:
+                report["installed"][installer] = job.result()
+            except Exception as error:  # noqa: BLE001 - count every error
+                report["errors"][installer] = f"{type(error).__name__}: {error}"
+            path.write_text(json.dumps(report, indent=2), "utf-8")
     print(path.read_text("utf-8"))
 
 
 def compare(reports: list[dict], version: str, commit: str):
-    """Count each pair once. Both installers must report the requested version."""
+    """Count each pair once. Both installers must get the right version."""
     seen = set()
     failed = set()
     notes = [f"Requested pormake=={version} with pip and uv."]
@@ -269,6 +290,7 @@ def compare(reports: list[dict], version: str, commit: str):
 def collect(args) -> None:
     """Only a two-installer PyPI run can supply release evidence."""
     import record
+    from trial_outcome import write_trial
 
     project = tomllib.loads((record.ROOT / "pyproject.toml").read_text("utf-8"))
     files = [
@@ -276,17 +298,14 @@ def collect(args) -> None:
         for path in args.files
         for file in (sorted(path.glob("*.json")) if path.is_dir() else [path])
     ]
-    reports = [json.loads(file.read_text("utf-8")) for file in files]
+    reports = [
+        json.loads(file.read_text("utf-8")) for file in files if file.is_file()
+    ]
     values, notes = compare(
         reports, project["project"]["version"], record.git("rev-parse", "HEAD")
     )
     if any(report["trial"] for report in reports):
-        with tempfile.TemporaryDirectory() as folder:
-            record.write_outcome(Path(folder), 9, values, notes)
-            args.out.mkdir(parents=True, exist_ok=True)
-            shutil.copy(
-                Path(folder) / "limit-9.json", args.out / "trial-9.json"
-            )
+        write_trial(args.out, 9, values, notes)
     else:
         record.write_outcome(args.out, 9, values, notes)
     print(values, *notes, sep="\n")
@@ -298,6 +317,7 @@ def main(arguments: Sequence[str]) -> None:
     commands = parser.add_subparsers(required=True)
     trial = commands.add_parser("try")
     trial.add_argument("--version", required=True)
+    trial.add_argument("--processes", type=int, default=1)
     trial.add_argument("--with", dest="installer", choices=INSTALLERS)
     source = trial.add_mutually_exclusive_group()
     source.add_argument("--wheel", type=Path)
