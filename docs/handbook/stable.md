@@ -59,6 +59,15 @@ changes that are in no commit.
 - **Errors on purpose (6).** One operator, constant or condition is changed at a random place of
   `src/pormake`, chosen with a fixed seed. One that changes no result does not count; somebody
   who did not write the program confirms this for each.
+- **Old scripts (7).** With the tag `v0.2.3` available, `make stable ARGS="old_code --out FOLDER"`
+  runs the 33 README blocks in order, then counts each script and notebook once. It compares
+  printed numbers, slots, CIF files and the public names and arguments of both versions. Every
+  allowed difference must still occur and have an explanation in the changelog.
+- **Installation (9).** Start the Stable installation workflow on the candidate commit with its
+  version on PyPI. Each system and Python version needs both pip and uv to install the package,
+  reproduce the first example, build from the command line and serve the local page. Both copies
+  of the installed files must match the files of the commit that go into the wheel. A missing
+  report counts as a failure. A trial with a wheel writes `trial-9.json`.
 - **Testers (10).** Two testers start each round without any knowledge but the public documents and
   the installed package, and check every answer without PORMAKE. Of each tester, five tasks count for
   each of the [six questions](purpose.md#why-each-part-exists). No task comes twice. `testers.md`, next
