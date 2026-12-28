@@ -5,7 +5,10 @@ from scipy.spatial.transform import Rotation
 import pormake
 from pormake.assembly.tests.ring_tools import TwoRings, make_block, ring
 from pormake.assembly.twist import (
+    CONTACT_WEIGHT,
+    REFERENCE,
     TWISTS,
+    VDW_RADII,
     Tips,
     axis_frame,
     connection_groups,
@@ -16,6 +19,31 @@ from pormake.assembly.twist import (
     preferred_twist,
     turning_energy,
 )
+
+
+@pytest.mark.parametrize("number", [1, 6, 7, 8, 9, 10, 16, 17])
+@pytest.mark.parametrize("bonds", [1, 2])
+def test_hydrogen_contacts_across_a_joint(number, bonds):
+    """Only H with N, O or F is exempt beyond the third bond."""
+
+    def tip(element, distance):
+        """One atom, half an angstrom behind the cut, with no plane."""
+        return Tips(
+            np.array(0j),
+            np.array([0.5]),
+            np.array([0j]),
+            np.array([distance]),
+            np.array([element]),
+        )
+
+    one, other = tip(1, 1), tip(number, bonds)
+    overlap = VDW_RADII[1] + VDW_RADII[number] - 1
+    cost = (
+        0 if bonds == 1 or number in (7, 8, 9) else CONTACT_WEIGHT * overlap**2
+    )
+    for a, b in ((one, other), (other, one)):
+        assert joint_energy(a, b) == pytest.approx(cost)
+        assert joint_energy(a, b, gap=5) == 0
 
 
 def test_normals_of_an_aromatic_ring_are_perpendicular_to_it(database):
@@ -373,3 +401,17 @@ def test_rounding_does_not_choose_the_side_of_a_normal(database):
             np.testing.assert_allclose(
                 found.normals, expected.normals, atol=1e-6
             )
+
+
+@pytest.mark.parametrize(
+    "axis", [REFERENCE, -REFERENCE, REFERENCE[::-1], [1, 0, 0]]
+)
+def test_a_frame_stays_right_handed_even_along_the_reference(axis):
+    """Each axis, including one parallel to the reference, defines a frame."""
+    frame = axis_frame(axis)
+    np.testing.assert_allclose(frame @ frame.T, np.eye(3), atol=1e-12)
+    assert np.linalg.det(frame) == pytest.approx(1)
+    np.testing.assert_allclose(frame[0], axis / np.linalg.norm(axis))
+    np.testing.assert_allclose(
+        axis_frame(np.multiply(axis, 3)), frame, atol=1e-12
+    )

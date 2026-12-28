@@ -1,9 +1,12 @@
 """Tests for drawing periodic graphs."""
 
+from types import SimpleNamespace
+
 import numpy as np
 import pytest
 from net_tools import disguised, skewed
 
+from pormake.database import graph_placement
 from pormake.database.graph_placement import in_cell, place, standard_cell
 from pormake.nets.periodic_graph import PeriodicGraph, components, walk
 
@@ -90,6 +93,26 @@ def test_rods_repeat_along_c(seed):
     distance, same = shortest_distance(cell, positions)
     assert distance > 0.3
     assert same == graph.n_vertices
+
+
+def test_a_restart_perturbs_the_draw_only_by_the_requested_noise(monkeypatch):
+    """A failed drawing starts again close to the given places."""
+    places = np.zeros((2, 3))
+    starts = []
+
+    def stuck(energy, start, **options):
+        """Leave the two vertices together so every restart is needed."""
+        starts.append(start.copy())
+        return SimpleNamespace(x=places.ravel())
+
+    monkeypatch.setattr(graph_placement, "minimize", stuck)
+    monkeypatch.setattr(graph_placement, "_NOISE", (0, 1e-5, 1e-4))
+    with pytest.raises(ValueError, match="separate vertices"):
+        graph_placement._pushed_apart(DIA, places, np.eye(3))
+    first, *others = starts
+    np.testing.assert_array_equal(first, places.ravel())
+    for start in others:
+        assert 0 < np.linalg.norm(start) < 1e-3
 
 
 def test_colliding_vertices_are_pushed_apart():

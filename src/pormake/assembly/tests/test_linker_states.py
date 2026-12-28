@@ -7,6 +7,13 @@ from pormake.assembly import linker_states
 from pormake.assembly.contacts import total_overlap
 from pormake.assembly.draft import connect
 from pormake.assembly.edge_ends import resolve_edge_ends
+from pormake.assembly.linker_images import (
+    LinkerImages,
+    LinkerSet,
+    LinkerStates,
+    SetImages,
+    Step,
+)
 from pormake.assembly.linker_states import Linkers, Shape, distinct_angles
 from pormake.assembly.twist import axis_frame, groups_by_slot
 
@@ -81,6 +88,28 @@ def cyanide():
 
 
 class TestLinkers:
+    @pytest.mark.parametrize("angle", [0, np.pi / 4, np.pi, 2 * np.pi])
+    def test_a_twist_must_obey_both_reflections(
+        self, mounted, angle, monkeypatch
+    ):
+        """Reflection t -> a - t fixes a/2 and a/2 + pi modulo full turns."""
+        linkers, *_ = mounted
+        images = LinkerImages(
+            linkers, np.arange(linkers.n)[None], np.eye(3)[None]
+        )
+
+        def reflect(g, n, order):
+            """The first mirror is fixed, the other offset by half the angle."""
+            return [Step(order, -1, angle * g)]
+
+        monkeypatch.setattr(images, "step", reflect)
+        both = images._one_set(np.array([0, 1]), np.array([0, 0]), 0, 0)
+        if angle in (0, 2 * np.pi):
+            _, twists = both
+            np.testing.assert_allclose(sorted(twists), [0, np.pi])
+        else:
+            assert both is None
+
     @pytest.fixture(params=[("pcu", "N_octahedral_Fe"), ("pts", None)])
     def mounted(self, request, builder, database):
         """Return crowded linkers, and what is needed to join the blocks."""
@@ -224,3 +253,34 @@ def test_angles_have_an_order_that_does_not_depend_on_rounding(noise):
         distinct_angles([0, np.pi])
     )
     assert np.argmin(np.abs(distinct_angles([-np.pi + noise, noise]))) == 0
+
+
+@pytest.mark.parametrize("turn", [-360, 0, 360])
+def test_close_twists_across_zero_share_one_state(turn):
+    """Within one degree of zero a negative twist starts the list."""
+    angles = np.radians(np.array([-0.9, 3, 120, 240]) + turn)
+    for order in (angles, angles[::-1]):
+        np.testing.assert_allclose(distinct_angles(order), angles[[0, 2, 3]])
+    # A separate orientation just before the wrap comes last.
+    angles = np.radians([-1.1, 10, 120])
+    np.testing.assert_allclose(distinct_angles(angles), angles[[1, 2, 0]])
+
+
+@pytest.mark.parametrize("sense", [1, -1])
+def test_linker_images_depend_on_phase_modulo_a_turn(sense):
+    """The second linker follows the first with a quarter turn of offset."""
+    states = LinkerStates(np.array([0]), np.zeros(1))
+
+    def pair(angle):
+        """Map two linkers to the outer slots of an array."""
+        image = SetImages(
+            np.array([0, 1]), np.array([1, sense]), np.radians([0, angle])
+        )
+        return LinkerSet(np.array([0, 2]), {0: image}, states, False)
+
+    assert pair(90).key == pair(-270).key == pair(450).key
+    assert pair(90).key != pair(-90).key
+    orders, twists = np.full(3, -1), np.zeros(3)
+    pair(90).apply(0, np.radians(30), orders, twists)
+    np.testing.assert_array_equal(orders, [0, -1, 1])
+    np.testing.assert_allclose(np.degrees(twists), [30, 0, 90 + sense * 30])

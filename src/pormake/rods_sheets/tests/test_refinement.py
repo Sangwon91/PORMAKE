@@ -1,6 +1,7 @@
 """The least squares fit of rods, linkers and the cell."""
 
 import itertools
+from types import SimpleNamespace
 
 import numpy as np
 import pytest
@@ -10,8 +11,8 @@ from scipy.spatial.transform import Rotation
 
 from pormake.assembly.contacts import CLASH_FRACTION
 from pormake.blocks.periodic_index import load_periodic_block
-from pormake.rods_sheets import refinement
-from pormake.rods_sheets.combining import search
+from pormake.rods_sheets import overlays, refinement
+from pormake.rods_sheets.combining import _close, search
 from pormake.rods_sheets.parallel_task import make_task
 from pormake.rods_sheets.periodic_builder import PeriodicBuilder
 from pormake.rods_sheets.refinement import (
@@ -172,8 +173,13 @@ def test_the_sums_say_the_same_as_all_connection_points(n_vectors, turns):
     )
 
 
+@pytest.mark.parametrize("weight", [START_WEIGHT, 0.25])
 @pytest.mark.parametrize(("n_vectors", "turns"), CASES)
-def test_the_refinement_knows_its_derivatives(n_vectors, turns):
+def test_the_refinement_knows_its_derivatives(
+    n_vectors, turns, weight, monkeypatch
+):
+    # A weak spring to the start can hide a wrong derivative in rounding.
+    monkeypatch.setattr(refinement, "START_WEIGHT", weight)
     joints = Joints(n_vectors, turns)
     rng = np.random.default_rng(2)
     joints.holds = rng.random((N_STARTS, N_LINKS))
@@ -283,6 +289,32 @@ def test_a_refinement_ends_when_the_time_is_over():
     assert n_steps == 3
 
 
+@pytest.mark.parametrize("reverse", [False, True])
+def test_two_alternating_layers_close_after_one_full_period(reverse):
+    """Two gaps of 3 Å and opposite slips give a vertical period of 6 Å."""
+    task = SimpleNamespace(
+        nodes=[0, 1],
+        lattice=np.array([[4, 0, 0], [0, 4, 0]]),
+        net_axes=[2],
+        block_axes=[0, 1],
+        edges=[],
+    )
+    state = SimpleNamespace(poses={}, joints={}, cost=0)
+    for i, sign in enumerate((1, -1)):
+        nodes = (i, 1 - i)
+        image = np.array([0, 0, i])
+        shift = np.array([sign * 1.5, 0, 3])
+        if reverse:
+            nodes, image, shift = nodes[::-1], -image, -shift
+        task.edges.append(SimpleNamespace(slot=i, nodes=nodes, image=image))
+        state.joints[i] = SimpleNamespace(
+            displacement=shift, links=[], changes=(0, 0)
+        )
+    result = _close(task, state)
+    np.testing.assert_allclose(result.positions[1], [1.5, 0, 3], atol=1e-10)
+    np.testing.assert_allclose(result.cell, np.diag([4, 4, 6]), atol=1e-10)
+
+
 def test_nothing_is_refined_without_a_start():
     assert refinement.refine(None, []) == []
 
@@ -320,3 +352,34 @@ def test_there_is_room_where_a_bent_linker_was_laid(offset):
     built = PeriodicBuilder().build(*offset, max_enlarged_atoms=0)
     assert built.info["min_contact"] > CLASH_FRACTION + 0.05
     assert max(joint.bend for joint in built.info["junctions"]) < 5
+
+
+@pytest.mark.parametrize("phase", [0, 0.37, 5.8])
+def test_a_bend_can_remove_the_second_minimum(phase):
+    """The curvature of b cos(t) - cos(2t) is 4 + b at pi and 4 - b at zero."""
+    axis = np.exp(1j * phase)
+    angles, minima = overlays.best_angles(
+        axis * np.array([3.5, 4.5]), np.full(2, axis**2)
+    )
+    np.testing.assert_array_equal(minima, [[True, True], [True, False]])
+    np.testing.assert_allclose(
+        np.exp(1j * angles[minima]), axis * np.array([-1, 1, -1]), atol=1e-8
+    )
+
+
+def test_only_an_unconstrained_straight_ring_can_turn_freely():
+    """A bent linker or a plane on the neighbor fixes the turn."""
+    links, linkers, edges = {}, {}, []
+    for slot, (straight, planes) in enumerate(
+        itertools.product([True, False], repeat=2)
+    ):
+        edges.append(SimpleNamespace(slot=slot))
+        linkers[slot] = SimpleNamespace(is_straight=straight, has_planes=planes)
+        links[slot] = [
+            SimpleNamespace(
+                targets=SimpleNamespace(normals=np.array([0, k, 0]))
+            )
+            for k in (0, 1)
+        ]
+    task = SimpleNamespace(linkers=linkers, edges=edges)
+    assert refinement._free_turns(task, SimpleNamespace(links=links)) == [0]

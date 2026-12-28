@@ -539,3 +539,25 @@ def test_type_comment_respects_the_graph(database, tmp_path, name, reason):
     message = "different degrees" if reason == "degrees" else "end types"
     with pytest.raises(NetFormatError, match=message):
         Topology(path)
+
+
+@pytest.mark.parametrize("name", ["pcu", "tbo"])
+def test_describe_groups_every_slot_with_its_neighbors(database, name):
+    """The listed nodes have the stated degree and no edge is a node."""
+    net = make_topology(database, name)
+    output = io.StringIO()
+    net.describe(file=output)
+    nodes, edges = [], []
+    for row in output.getvalue().splitlines():
+        if row.startswith("Node type:"):
+            degree = int(row.split("CN:")[1])
+            group = nodes
+        elif row.startswith("Edge type:"):
+            group = edges
+        elif row.startswith("  slot indices:") or row.startswith(" " * 16):
+            slots = [int(k) for k in row[16:].split(",")]
+            if group is nodes:
+                assert all(len(net.neighbor_list[k]) == degree for k in slots)
+            group.extend(slots)
+    assert sorted(nodes) == sorted(net.node_indices)
+    assert sorted(edges) == sorted(net.edge_indices)

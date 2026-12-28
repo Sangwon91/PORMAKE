@@ -327,7 +327,9 @@ def test_names_differ_in_more_than_upper_and_lower_case(tmp_path):
 
     names = [library._keep(block, None)[0] for block in blocks]
 
-    assert len({name.lower() for name in names}) == 2
+    assert [name.lower() for name in names] == ["co-1", "co-2"]
+    for block, name in zip(blocks, names, strict=True):
+        assert Library(tmp_path)._keep(block, None)[0] == name
     for name, block in zip(names, blocks, strict=True):
         kept = Library(tmp_path)[name].block
         assert kept.atoms.get_chemical_formula() == (

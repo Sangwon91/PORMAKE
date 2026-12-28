@@ -241,3 +241,16 @@ def test_work_of_the_search_is_limited(monkeypatch):
     problem.solve()
     # One for every start, and two for every forced move.
     assert n_calls <= 1 + SIZES[0] + 2 * 5
+
+
+@pytest.mark.parametrize("moving", [0, 1])
+@pytest.mark.parametrize("first", [0, 1])
+def test_every_unfixed_node_can_lower_the_energy(moving, first):
+    """Only one end of the joint can gain by turning."""
+    table = np.array([[1.0, 1.0], [0.0, 0.0]])
+    joint = make_joint(0, 1, table if moving == 0 else table.T)
+    problem = Problem([2, 2], [joint], 0.0)
+    target = (1 - moving, moving)
+    for fixed in (None, 0, 1):
+        result = problem._improve((0, 0), fixed=fixed, first=first)
+        assert result == ((0, 0) if fixed == moving else target)

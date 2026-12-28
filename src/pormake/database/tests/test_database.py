@@ -13,7 +13,7 @@ from net_tools import DATA
 
 import pormake
 from pormake.blocks.periodic_index import load_periodic_block
-from pormake.database import BuildingBlockNotFoundError
+from pormake.database import BuildingBlockNotFoundError, net_search
 from pormake.database.net_identity import (
     graph_from_topology,
     identify,
@@ -596,3 +596,20 @@ class TestEndlessBlocks:
             database.get_bb("R55")
         with pytest.raises(BuildingBlockNotFoundError, match="O-O of"):
             database.get_bb("R664")
+
+
+@pytest.mark.parametrize("error", [ValueError("bad vertex"), OSError()])
+def test_a_skipped_file_keeps_the_reason_even_without_a_message(
+    error, monkeypatch, tmp_path
+):
+    """A reader may report only the kind of failure."""
+
+    def fail(path):
+        """Simulate a parser or file error."""
+        raise error
+
+    monkeypatch.setattr(net_search, "read_cgd_nets", fail)
+    reason = net_search._read(tmp_path / "broken.cgd")
+    assert reason == (
+        "bad vertex" if isinstance(error, ValueError) else "OSError"
+    )

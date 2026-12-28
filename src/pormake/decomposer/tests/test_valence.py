@@ -5,7 +5,11 @@ from ase.build import molecule
 from ase.data import atomic_numbers
 
 from pormake.decomposer.crystal import read_crystal
-from pormake.decomposer.valence import find_missing_hydrogen, formal_charge
+from pormake.decomposer.valence import (
+    _rings_of_carbon,
+    find_missing_hydrogen,
+    formal_charge,
+)
 
 
 def graph(text):
@@ -18,6 +22,17 @@ def graph(text):
 
 
 RING = "0-1 1-2 2-3 3-4 4-5 5-0"
+
+
+@pytest.mark.parametrize(
+    ("symbols", "open_bonds", "benzene"),
+    [("C6", [1] * 6, True), ("C6", [0] * 6, False), ("C5N", [1] * 6, False)],
+)
+def test_only_benzene_has_six_unsaturated_carbons(symbols, open_bonds, benzene):
+    """Exclude cyclohexane and pyridine from the benzene rule."""
+    near = [[(i - 1) % 6, (i + 1) % 6] for i in range(6)]
+    rings = _rings_of_carbon(ase.Atoms(symbols).numbers, near, open_bonds)
+    assert rings == ([tuple(range(6))] if benzene else [])
 
 
 def missing_hydrogen(crystal):

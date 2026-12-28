@@ -6,6 +6,7 @@ import pytest
 
 from pormake.decomposer.bonding import find_bonds
 from pormake.decomposer.crystal import read_crystal
+from pormake.decomposer.listed_bonds import _find_full_atoms
 
 CELL = np.eye(3) * 15.0
 
@@ -137,6 +138,36 @@ def test_long_contact_is_reported_but_not_that_of_a_chelate():
     positions = [(0, 0, 0), (1.95, 0, 0), (2.4, 1.2, 0), (1.55, 2.1, 0)]
     _, found = bonded(symbols, positions)
     assert not found.contacts
+
+
+@pytest.mark.parametrize("axis", [0, 1, 2])
+def test_a_stretched_chain_has_one_contact_per_period(axis):
+    """The contacts to the preceding and following cells are the same pair."""
+    cell = CELL.copy()
+    cell[axis, axis] = 1.85
+    _, found = bonded("C", [[0, 0, 0]], cell)
+    (contact,) = found.contacts
+    i, j, image, distance = contact
+    assert i == j == 0
+    np.testing.assert_array_equal(image, np.eye(3, dtype=int)[axis])
+    assert distance == pytest.approx(1.85)
+
+
+def test_the_bonds_of_methane_leave_no_open_sites():
+    """Only the hydrogen whose bond was omitted can still be added."""
+    corners = np.array([[1, 1, 1], [1, -1, -1], [-1, 1, -1], [-1, -1, 1]])
+    atoms = ase.Atoms(
+        "CH4", np.vstack([[0, 0, 0], corners * 1.09 / np.sqrt(3)]), cell=CELL
+    )
+    bonds = [(0, i, (0, 0, 0)) for i in range(1, 5)]
+    assert _find_full_atoms(atoms, bonds).all()
+    assert _find_full_atoms(atoms, bonds[:-1]).tolist() == [
+        False,
+        True,
+        True,
+        True,
+        False,
+    ]
 
 
 def test_stretched_bonds_without_metal_atoms_are_reported_once():

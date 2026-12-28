@@ -608,6 +608,24 @@ def test_topology_lists_the_rods_and_sheets_that_fit(
     )
 
 
+@pytest.mark.parametrize("name, degree", [("hcb", 3), ("sql", 4)])
+def test_rods_with_equal_numbers_of_arms_per_edge_come_first(
+    layers, capsys, name, degree
+):
+    """An extra arm on just one edge destroys the equal sharing."""
+    assert cli.main(["topology", name, "--fits", "10000"]) == 0
+    lines = capsys.readouterr().out.split("Bundled rods")[-1].splitlines()
+    counts = [
+        int(match[1])
+        for line in lines
+        if (match := re.search(r"(\d+) connection points per", line))
+    ]
+    equal = [n % degree == 0 for n in counts]
+    assert all(n >= degree for n in counts)
+    assert set(equal) == {False, True}
+    assert equal == sorted(equal, reverse=True)
+
+
 def test_rods_that_can_be_built_are_listed_first(layers, capsys):
     """The others of crystals with this net may need a second linker."""
     assert cli.main(["topology", "hcb", "--fits", "40"]) == 0

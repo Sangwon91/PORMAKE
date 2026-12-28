@@ -6,10 +6,22 @@ import pormake
 from pormake.decomposer.comparison import (
     Periodic,
     _assign,
+    _nearest_pairs,
+    _short_basis,
     compare,
     composition_difference,
     equals_mirror_image,
 )
+
+
+@pytest.mark.parametrize("rank", [2, 3])
+def test_short_vectors_of_a_sheared_square_or_cube(rank):
+    """Adding whole copies of a shorter axis preserves the unit lattice."""
+    basis = np.eye(rank, 3)
+    basis[-1] += 7 * basis[0]
+    reduced = _short_basis(basis)
+    np.testing.assert_allclose(reduced @ reduced.T, np.eye(rank))
+    np.testing.assert_array_equal(reduced, np.rint(reduced))
 
 
 def build(net, node, linker=None):
@@ -287,3 +299,21 @@ def test_assignment_without_a_solution():
     # Everything has a neighbor, but two compete for one.
     first, second = np.array([0, 1, 2, 2]), np.array([0, 0, 1, 2])
     assert _assign(3, first, second, np.ones(4)) is None
+
+
+@pytest.mark.parametrize("step", [1, -1, 3])
+def test_each_pair_of_like_atoms_keeps_its_closest_image(step):
+    """Several images fit inside the search sphere, even for the same pair."""
+    cell = np.diag([2.0, 8.0, 8.0])
+    numbers = np.array([6, 6, 8])
+    positions = np.array([[0.0, 0, 0], [0.75, 0, 0], [0.0, 1, 0]])
+    crystal = Periodic(numbers, positions, cell)
+    moved = positions + step * cell[0]
+    first, second, distances, images = _nearest_pairs(
+        crystal, numbers, moved, cell, 2.1
+    )
+    np.testing.assert_array_equal(first, [0, 0, 1, 1, 2])
+    np.testing.assert_array_equal(second, [0, 1, 0, 1, 2])
+    np.testing.assert_allclose(distances, [0, 0.75, 0.75, 0, 0], atol=1e-12)
+    np.testing.assert_array_equal(images[:, 0], np.full(5, -step))
+    assert not images[:, 1:].any()

@@ -4,6 +4,12 @@ import numpy as np
 import pytest
 
 from pormake.assembly import joint_net
+from pormake.assembly.block_images import Action
+from pormake.assembly.group_elements import (
+    inverse_of,
+    product_table,
+    subset_elements,
+)
 from pormake.assembly.joint_net import (
     STEPS,
     JointNet,
@@ -11,6 +17,8 @@ from pormake.assembly.joint_net import (
     kinds_of,
     standard_frame,
 )
+from pormake.assembly.joint_symmetry import symmetric_motions
+from pormake.nets.operations import NetGroup, Operations
 
 from .settling_tools import build, joined_blocks
 
@@ -87,6 +95,16 @@ def test_two_blocks_at_one_place_are_not_told_apart(n):
 
 
 class TestStandardFrame:
+    def test_reading_the_joints_backwards_preserves_the_frame(self):
+        """The midpoint of a bond belongs to both ends, also across a face."""
+        blocks, joints, cell = joined_blocks(build(*QUARTZ))
+        backwards = np.array(joints)[:, [2, 3, 0, 1, 4, 5, 6]]
+        backwards[:, 4:] *= -1
+        first = standard_frame(blocks, joints, cell)
+        second = standard_frame(blocks, backwards, cell)
+        np.testing.assert_array_equal(first.basis, second.basis)
+        np.testing.assert_array_equal(first.order, second.order)
+
     def test_blocks_stay_where_they_are(self):
         blocks, joints, cell = joined_blocks(build(*QUARTZ))
         frame = standard_frame(blocks, joints, cell)
@@ -172,3 +190,53 @@ class TestStandardFrame:
             found.append(np.hstack([net.node_types[:, None], places]))
         for other in found[1:]:
             np.testing.assert_allclose(other, found[0], atol=2e-3)
+
+
+@pytest.mark.parametrize("inverted", [True, False])
+def test_equivalent_blocks_move_together(inverted):
+    """Inversion reverses a shift but preserves the sense of a spin."""
+    sign = -1 if inverted else 1
+    operations = np.array([np.eye(3), sign * np.eye(3)])
+    swap = np.array([[0, 1], [1, 0]])
+    action = Action(
+        operations.astype(int),
+        operations,
+        np.array([1, sign]),
+        swap,
+        swap,
+        np.eye(3),
+        None,
+        np.arange(2),
+    )
+    for normals, strains in [(np.empty((0, 3)), 6), (np.eye(3)[2:], 3)]:
+        basis = symmetric_motions(action, normals).toarray()
+        assert basis.shape == (18, 6 + strains)
+        np.testing.assert_allclose(
+            basis.T @ basis, np.eye(6 + strains), atol=1e-12
+        )
+        np.testing.assert_allclose(basis[:3], sign * basis[3:6])
+        np.testing.assert_allclose(basis[6:9], basis[9:12])
+        if len(normals):
+            np.testing.assert_allclose(basis[14], 0, atol=1e-12)
+
+
+@pytest.mark.parametrize("n", [3, 4, 5])
+def test_translations_of_a_repeated_cell(n):
+    """Shifts add modulo the cell, and their mean moves all copies alike."""
+    orders = np.arange(n)
+    translations = np.outer(orders / n, [1, 0, 0])
+    images = (orders[:, None] + orders) % n
+    unit = np.eye(3, dtype=int)[None]
+    ops = Operations(unit, np.zeros((1, 3)), translations)
+    group = NetGroup(ops, None, (orders[None], images))
+    np.testing.assert_array_equal(product_table(group, orders, orders), images)
+    np.testing.assert_array_equal(subset_elements(group, orders), orders)
+    for k in range(n):
+        assert inverse_of(group, k) == -k % n
+    turns = np.repeat(unit, n, axis=0)
+    action = Action(
+        turns, turns, np.ones(n), images, images, np.eye(3), group, orders
+    )
+    shifts = action.mean(translations, images, turns)
+    np.testing.assert_allclose(shifts[:, 0], (n - 1) / (2 * n))
+    np.testing.assert_allclose(shifts[:, 1:], 0)
