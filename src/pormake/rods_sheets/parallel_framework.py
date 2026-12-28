@@ -5,15 +5,16 @@ missing are exchanged for what is left of them.
 """
 
 from collections import defaultdict
-from collections.abc import Mapping
+from collections.abc import Iterator, Mapping
 from dataclasses import replace
 
 import numpy as np
 from numpy.typing import NDArray
 
-from ..assembly.bond_partners import describe_changes
+from ..assembly.bond_partners import End, describe_changes, points_of
 from ..assembly.edge_ends import Image
 from ..assembly.framework import Framework
+from ..blocks.partners import PARTNERS
 from ..blocks.periodic_block import Block
 from ..nets.topology import Topology
 from .block_framework import PeriodicInfo
@@ -22,7 +23,7 @@ from .joint_doubts import describe_doubts
 from .junctions import measure
 from .layouts import Solution
 from .parallel_task import ParallelTask
-from .placed_blocks import locate
+from .placed_blocks import Located, find_ends, locate
 
 
 def make_framework(
@@ -70,16 +71,7 @@ def make_framework(
         "supercell": cells,
     }
     info["doubts"].extend(
-        describe_changes(
-            (
-                pair
-                for edge in whole.edges
-                for k in range(len(whole.steps))
-                if whole.slots[edge.slot, k] not in stand_ins
-                for pair in solution.cuts(whole, edge.slot)
-            ),
-            periodic=True,
-        )
+        describe_changes(_cut_bonds(whole, solution, located), periodic=True)
     )
     return Framework(
         merged.atoms,
@@ -89,6 +81,43 @@ def make_framework(
         wrap=wrap,
         bond_images=merged.bond_images,
     )
+
+
+def _cut_bonds(
+    task: ParallelTask, solution: Solution, located: Located
+) -> Iterator[tuple[End, End]]:
+    """Follow the placed bonds through the layers, leaving out caps."""
+    blocks: list[Block] = list(located.nodes.values())
+    for linkers in located.linkers.values():
+        blocks.extend(linkers)
+    if not any(PARTNERS in b.atoms.arrays for b in blocks):
+        return
+    points = {
+        id(b): points_of(b, slot=i)
+        for i, b in enumerate(blocks)
+        if b.replaces is None and b.caps is None
+    }
+    for edge in task.edges:
+        q = task.linkers[edge.slot].size
+        for k in range(len(task.steps)):
+            placed = located.linkers.get(task.slots[edge.slot, k])
+            for n, (link, *_) in enumerate(solution.links[edge.slot]):
+                ends = find_ends(task, edge, n, k, solution, located)
+                nodes = [
+                    located.nodes[task.slots[edge.nodes[c // q], layer]]
+                    for c, layer in enumerate(ends.layers)
+                ]
+                ports = link.first + link.second
+                for c in np.flatnonzero((ends.own >= 0) & (ends.others >= 0)):
+                    if placed is None:
+                        if c:
+                            continue  # A direct bond appears at both ends.
+                        other, p = nodes[1], ports[1]
+                    else:
+                        other, p = placed[n], link.order[c]
+                    a, b = id(nodes[c]), id(other)
+                    if a in points and b in points:
+                        yield points[a][ports[c]].ends[0], points[b][p].ends[0]
 
 
 def _mirrored(task: ParallelTask, solution: Solution) -> tuple[int, ...]:

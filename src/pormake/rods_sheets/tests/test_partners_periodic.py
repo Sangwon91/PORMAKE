@@ -171,3 +171,39 @@ def test_the_joint_cache_distinguishes_the_cuts():
         ).kind
 
     assert kind(rod) != kind(other)
+
+
+def test_no_bonds_to_a_removed_sheet():
+    from pormake.assembly.capping import remove_nodes
+    from pormake.blocks.partners import remember
+
+    atoms = ase.Atoms(
+        "FeOXX",
+        [[0, 0, z] for z in (-1, 1, -2, 2)],
+        cell=[6, 6, 0],
+        pbc=[True, True, False],
+    )
+    remember(atoms, [(0, "Fe", "N"), (1, "O", "Cu")])
+    sheet = pm.PeriodicBlock.from_atoms(
+        atoms, "sheet", [(0, 1), (0, 2), (1, 3)]
+    )
+    net = pm.stack() * (1, 1, 2)
+    blocks = [
+        sheet if i in net.node_indices else None for i in range(net.n_slots)
+    ]
+    removed = remove_nodes(net, blocks, int(net.node_indices[0]), cap="H")
+    result = pm.PeriodicBuilder().build(net, removed)
+    assert not any("partner" in s for s in pm.find_doubts(result))
+
+
+def test_the_partners_of_all_copies_of_a_rod():
+    from pormake.blocks.partners import PARTNERS, remember
+
+    net, (rod, linker, _) = rod_and_linker()
+    del rod.atoms.arrays[PARTNERS]
+    rod.atoms.numbers[:4] = 26
+    remember(rod.atoms, [(i, "Fe", "N~O") for i in range(4)])
+    result = pm.PeriodicBuilder().build(
+        net, [rod, linker, linker], max_enlarged_atoms=0
+    )
+    assert not any("partner" in s for s in pm.find_doubts(result))
