@@ -228,6 +228,44 @@ along the third lattice vector and `pbc="T T F"` a sheet along the first two. Th
 docstring of `src/pormake/blocks/periodic_block.py` has the details. All bundled ones name
 the published crystal they were cut from in `source=`.
 
+### Bond types
+
+PORMAKE copies the types into the CIF file. They do not affect the geometry,
+but a program that assigns a force field can use them. The bundled files
+give single (`S`), double (`D`), triple (`T`) and aromatic or delocalized
+(`A`) bonds. The reader still gives every bond it guesses type `S`.
+
+`.github/scripts/assign_bond_types.py` works from the listed pairs, including
+their nearest images in a rod or sheet. A ring must close in the same cell.
+The program finds conjugated rings and groups, then assigns the remaining
+double and triple bonds together. It fills as many valences as possible,
+preferring shorter bonds when there is a choice. Review the proposed changes
+and every atom it reports. A crystal can lack hydrogen or have a wrong element.
+
+- Bonds to metals, hydrogen and `X` are single. A cut counts as one bond.
+  On a donor oxygen it can stand for a contact to a metal.
+- Aromatic rings have `A` throughout, including shared edges and the bridges
+  of porphyrins. The external bonds of a methyl group or an ether are single.
+  A carbonyl has `D`, even in a cyclic imide.
+- A carboxylate with equally coordinated oxygen atoms has two `A` bonds,
+  whether it bridges two metals or chelates one. Otherwise the less coordinated
+  oxygen has `D`. The oxygen with hydrogen in an acid has `S`.
+- Nitro groups and nitrates use `A`. For phosphonates and sulfonates, assign
+  one and two double bonds respectively, starting with free oxygen. Use `A`
+  when equivalent oxygen atoms share a double bond. A chelating sulfonate
+  can share it over all three.
+- Alkenes, imines and azo groups have `D`. Both bonds of an azide or
+  thiocyanate have `D`. Cyanides, nitriles and alkynes have `T`.
+
+Before applying these rules to rods and sheets we checked the 903 finite
+blocks. Of 37,071 labels, 36,831 agreed. The other 240 in 40 files were
+corrected. The [changelog](../../CHANGELOG.md#corrected-building-blocks)
+lists the names. In `N28` and `N353` the three long bonds to the central
+carbon fit a triarylmethyl radical. In `R1594` and `S322` the terminal C–O
+bond is single whether the oxygen is phenolate or lacks its hydrogen.
+No charge or missing atom is inferred in the file. The periodic index
+depends on the atoms and pairs but does not use bond types.
+
 ## Rods and sheets from crystals
 
 `R1`, `R2` and so on are rods, `S1`, `S2` and so on sheets. A program cut them from the crystals of
@@ -505,8 +543,9 @@ hydrogen atoms gets no block name, and the unit has the remark `N419 with 4 hydr
 
 ### Blocks that are doubtful
 
-`src/pormake/blocks/tests/test_block_data.py` checks bond lengths and directions of all 903
-blocks and names the exceptions. In the following ones something is wrong or
+`src/pormake/blocks/tests/test_block_data.py` checks bond orders and lengths in
+all blocks and directions in the 903 finite blocks. It names the exceptions.
+In the following ones something is wrong or
 missing, but the file does not tell what the right structure is, so they are left as
 they are. Do not take a composition or a charge from them.
 
@@ -528,6 +567,7 @@ them.
 | Block | What does not fit |
 | --- | --- |
 | `N21` | The Zr6 core is too small: neighboring Zr atoms are 3.1 to 3.3 apart, against 3.5 in `N14`. C–O in the carboxylates is 1.42 |
+| `E114` | C–C from 1.207 to 1.53 in a six-membered aromatic ring. Each carbon has three neighbors. The two ring bonds remain aromatic |
 | `N52` | Disorder: C–O from 0.97, C–C in rings from 1.26 to 1.53 |
 | `N404` | C–C up to 1.67 |
 | `N595` | C–N in one ring from 1.18 to 1.60 |
@@ -618,7 +658,11 @@ work offline or its slot numbers must be fixed.
 1. Put the `.xyz` file in `src/pormake/database/bbs/`, or in `periodic_bbs/` for a rod
    or sheet. Use `N<number>` for nodes and `E<number>` for linkers. For a rod or sheet, run
    `.github/scripts/add_periodic_blocks.py` afterwards, which writes the index.
-2. Write the bond list with the real bond types. Guessed bonds are all single.
+2. Write the bond list with the real [bond types](#bond-types). Guessed bonds
+   are all single. With the pairs and `X` atoms in place, run
+   `make data-bonds ARGS="src/pormake/database/bbs/E14.xyz"` with the path
+   of the new file. Compare the proposals with the crystal. Add `--write`
+   inside the quotes to change only the type column. Check the file again.
 3. Put every `X` where the missing bond goes, see
    [above](#building-block-files). For a rod or sheet, `cut_blocks` in `src/pormake/blocks/periodic_block.py` makes the
    block from a crystal structure. Name the crystal and its licence in `source=`.
