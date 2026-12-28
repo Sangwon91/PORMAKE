@@ -557,6 +557,33 @@ def test_carbon_warning_is_specific(gate, problem):
             checks.by_type(graph([(0, 3), (2, 3), (2, 4), (2, 5)]), net, single)
 
 
+def test_changed_partners_have_to_be_named(gate):
+    """Atoms may only differ by the bonds that the warning is about."""
+    import crystal_checks as checks
+
+    def graph(*bonds):
+        """Two metal atoms and two cyanides."""
+        bonds = [*bonds, (2, 3), (4, 5)]
+        return SimpleNamespace(atoms=Atoms("FeCuCNCN"), bonds=bonds)
+
+    piece = SimpleNamespace(cells=range(6))
+    net = SimpleNamespace(
+        crystal=graph((0, 2), (1, 3)),
+        network=SimpleNamespace(part=SimpleNamespace(piece=piece)),
+    )
+    warning = (
+        "Compared with the source blocks, changes in bond partners affect "
+        "1 C-Cu (formerly Cu-N), 1 Fe-N (formerly C-Fe)."
+    )
+    turned = graph((0, 3), (1, 2))
+    checks.by_type(turned, net, [warning])
+    for warnings in ([], [warning.replace("Fe-N", "Fe-O")]):
+        with pytest.raises(checks.Difference, match="neighbors"):
+            checks.by_type(turned, net, warnings)
+    with pytest.raises(checks.Difference, match="neighbors"):
+        checks.by_type(graph((0, 1), (2, 5)), net, [warning])
+
+
 @pytest.mark.parametrize("refusal", [True, False])
 def test_only_a_documented_builder_error_can_refuse(gate, monkeypatch, refusal):
     """Only the periodic builder gives a documented refusal here."""
