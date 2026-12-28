@@ -20,6 +20,7 @@ class Joint(NamedTuple):
     edge: int
     node: int
     connection_point: int
+    copy: int = 0
 
 
 def block(points, atoms):
@@ -92,6 +93,29 @@ def test_linkers_from_end_to_end_stay_together(cells):
     moved = on_their_edges(net, located, joints)[1]
     for one, place in zip(moved, points, strict=True):
         np.testing.assert_allclose(one.connection_points, place, atol=1e-9)
+
+
+def test_every_copy_of_a_block_has_its_own_linker():
+    """One node can hold several equal blocks, each with the same atom numbers."""
+    net, located, joints = column()
+    node = located[0]
+    away = np.array([0, 4, 0])
+    joints += [joint._replace(copy=1) for joint in joints]
+    points = np.array([(5.6, 0, 3), (5.6, 0, 7)])
+    places = [points, points + away]
+    shifts = CELL * np.array([(0, 1, 0), (-1, 0, 2)])
+    located = [
+        (node, node.transformed(np.eye(3), away)),
+        tuple(
+            block(place + shift, [place.mean(axis=0) + shift])
+            for place, shift in zip(places, shifts, strict=True)
+        ),
+    ]
+    moved = on_their_edges(net, located, joints)
+    for one, place in zip(moved[1], places, strict=True):
+        np.testing.assert_allclose(one.connection_points, place, atol=1e-9)
+    found = cells_of_nodes(net, moved, joints)
+    assert np.array(found).tolist() == [[0, 0, 0], [0, 0, 1]] * 2
 
 
 def test_what_is_left_of_a_linker_moves_with_it():

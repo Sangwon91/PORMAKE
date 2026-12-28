@@ -45,6 +45,11 @@ class Joint(Protocol):
         """int: The index of the connection point in the block on the node."""
         ...
 
+    @property
+    def copy(self) -> int:
+        """int: Which block on the node it is, if the slot holds several."""
+        ...
+
 
 class _Net:
     """The slots of a net and the blocks in them, in fractions of the cell."""
@@ -92,7 +97,7 @@ class _Net:
 
     def place(self, joint: Joint) -> NDArray[np.float64]:
         """Return the place of the connection point of a node."""
-        (block,) = blocks_of(self.located[joint.node])
+        block = blocks_of(self.located[joint.node])[joint.copy]
         place: NDArray[np.float64] = (
             block.atoms.positions[joint.connection_point] @ self.inverse
         )

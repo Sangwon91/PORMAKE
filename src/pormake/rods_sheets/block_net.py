@@ -192,6 +192,9 @@ class Junction:
     twist : float
         Angle in degrees between the planes that meet here, from 0 to 90.
         NaN if one side has no planar group.
+    copy : int
+        Which block at ``node`` it is. Beside a rod, one slot can hold several
+        copies of a block, one above the other.
     """
 
     edge: int
@@ -202,6 +205,7 @@ class Junction:
     gap: float
     bend: float
     twist: float
+    copy: int = 0
 
 
 @dataclass(frozen=True, eq=False)

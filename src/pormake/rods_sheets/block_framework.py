@@ -707,7 +707,9 @@ def _describe(
     is_node = np.zeros(topology.n_slots, dtype=bool)
     is_node[topology.node_indices] = True
     held = defaultdict(list)
+    copies = []
     for piece in pieces:
+        copies.append(len(held[piece.slot]))
         held[piece.slot].append(piece.block)
     located = [
         blocks[0]
@@ -735,6 +737,7 @@ def _describe(
                     gap=float(solution.gaps[number]),
                     bend=float(solution.bends[number]),
                     twist=twist,
+                    copy=copies[k],
                 )
             )
             gaps[edge].append(junctions[-1].gap)

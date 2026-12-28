@@ -140,6 +140,45 @@ def test_linkers_are_next_to_the_nodes_of_the_net(crystal, name, repeats):
     assert all((j.edge, j.node) in pairs for j in large.info["junctions"])
 
 
+@pytest.mark.parametrize("repeats", [1, (3, 1, 1), (1, 3, 2)])
+def test_joints_name_the_right_copy_of_a_block(repeats):
+    """QEKLUP has two equal blocks per period of its rods, both on one node."""
+    net = pm.decompose(DATA / "core_mof_2019" / "QEKLUP.cif").net
+    choice = net.blocks_by_type
+    built = pm.PeriodicBuilder().build_by_type(
+        choice.topology, choice.node_bbs, choice.edge_bbs
+    )
+    assert 2 in [len(blocks_of(entry)) for entry in built.info["located_bbs"]]
+    large = pm.make_supercell(built, repeats)
+
+    located, joints = large.info["located_bbs"], large.info["junctions"]
+    # Without linkers, two blocks meet at every connection point.
+    places = np.array(
+        [
+            blocks_of(located[joint.node])[joint.copy].atoms.positions[
+                joint.connection_point
+            ]
+            for joint in joints
+        ]
+    )
+    moves = np.linalg.solve(large.atoms.cell.array.T, places[::2].T).T
+    moves -= np.linalg.solve(large.atoms.cell.array.T, places[1::2].T).T
+    np.testing.assert_allclose(moves, np.rint(moves), atol=1e-3)
+    ends = {
+        (joint.node, joint.copy, joint.connection_point) for joint in joints
+    }
+    assert len(ends) == len(joints)
+
+    # The nodes are those that the bonds and the net name.
+    bonds = large.atom_slots[large.bonds].tolist()
+    pairs = {tuple(sorted(bond)) for bond in bonds}
+    net = large.info["topology"]
+    for one, other in zip(joints[::2], joints[1::2], strict=True):
+        assert one.edge == other.edge
+        assert tuple(sorted((one.node, other.node))) in pairs
+        assert one.node in {end.index for end in net.neighbor_list[one.edge]}
+
+
 def test_a_node_takes_its_own_linkers_along(crystal):
     """In MOF-5, it has six of them, and 12 others stay without a neighbor."""
     small = crystal("MOF-5")
