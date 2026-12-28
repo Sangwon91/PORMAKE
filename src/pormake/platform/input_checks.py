@@ -49,6 +49,20 @@ def check_type(
         )
 
 
+def check_function(given: object, wanted: str) -> None:
+    """Refuse what cannot be called, when it is given and not when it is used.
+
+    Raises
+    ------
+    TypeError
+        If it is no function, nor anything that can be called like one.
+    """
+    if not callable(given):
+        raise TypeError(
+            f"pass {wanted}, not {type(given).__name__} {reprlib.repr(given)}"
+        )
+
+
 def check_atoms(given: object) -> None:
     """Refuse what is no ``ase.Atoms``, such as the name of a file.
 

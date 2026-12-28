@@ -16,6 +16,7 @@ import numpy as np
 from numpy.typing import ArrayLike, NDArray
 
 from .cif import write_molecule_cif
+from .input_checks import check_function
 
 # What makes the directions of a slot or a block out of its positions.
 type Normalization = Callable[[ArrayLike], ArrayLike]
@@ -26,10 +27,11 @@ def checked(function: Normalization | None) -> Normalization | None:
 
     It is not called before a build, so a wrong object would fail far from here.
     """
-    if function is not None and not callable(function):
-        raise TypeError(
-            "local_structure_func must be a function that takes the positions "
-            f"around a slot and returns directions, or None, not {function!r}"
+    if function is not None:
+        check_function(
+            function,
+            "a function of the positions around a slot, or None, as "
+            "local_structure_func",
         )
     return function
 

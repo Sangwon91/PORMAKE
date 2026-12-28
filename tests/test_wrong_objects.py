@@ -173,12 +173,12 @@ def test_values_without_a_meaning_are_refused(parts, tmp_path):
         (TypeError, "scaler must be a Scaler", lambda: pm.Builder(scaler=42)),
         (
             TypeError,
-            "local_structure_func must be a function",
+            "pass a function of the positions",
             lambda: pm.Topology.from_net(net.net, "unit"),
         ),
         (
             TypeError,
-            "local_structure_func must be a function",
+            "pass a function of the positions",
             lambda: pm.BuildingBlock(bundled / "N16.xyz", "unit"),
         ),
         (
