@@ -354,9 +354,11 @@ class TestSafety:
             framework = build("sxb", "N106")
         assert framework.info["strain"] > 10
         assert framework.info["min_contact"] > CLASH_FRACTION
-        length, message = [r.getMessage() for r in caplog.records]
-        assert "unusual length: C-C measures 1.17 angstrom" in length
-        assert "do not suit sxb" in message
+        messages = [r.getMessage() for r in caplog.records]
+        lengths = [m for m in messages if "unusual length: C-C measures" in m]
+        assert any("C-C measures 1.17 angstrom" in m for m in lengths)
+        assert sum("do not suit sxb" in m for m in messages) == 1
+        assert len(messages) == len(lengths) + 1
 
     def test_a_net_that_folds_up_is_reported(self, build, caplog):
         with caplog.at_level(logging.WARNING, logger="pormake"):
