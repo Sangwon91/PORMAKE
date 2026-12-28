@@ -62,6 +62,7 @@ INTERNAL_MODULES = {
     "graph_walk": "follows the edges of two nets for graph_isomorphism",
     "edge_matching": "checks for net_identity that two nets are the same",
     "graph_placement": "draws nets for net_identity",
+    "edge_cells": "puts linkers next to the nodes of the net",
     "edge_ends": "resolves the ends of edges for the builders",
     "equivalence": "turns linkers alike for Builder",
     "joint_net": "describes the net of the joints for settling",

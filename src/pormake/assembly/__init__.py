@@ -17,6 +17,7 @@ __all__ = [
     "donors",
     "doubts",
     "draws",
+    "edge_cells",
     "edge_ends",
     "fits",
     "framework",

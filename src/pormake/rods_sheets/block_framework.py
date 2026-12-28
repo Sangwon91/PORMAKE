@@ -25,6 +25,7 @@ from ..assembly.bond_partners import (
     recounted,
 )
 from ..assembly.contacts import closest_contact, number_parts
+from ..assembly.edge_cells import on_their_edges
 from ..assembly.edge_ends import Image
 from ..assembly.framework import Framework
 from ..assembly.several_bonds import join
@@ -743,7 +744,7 @@ def _describe(
     misfit = np.sum(solution.gaps**2) + BEND_LENGTH**2 * np.sum(bends**2)
     return {
         "topology": topology,
-        "located_bbs": located,
+        "located_bbs": on_their_edges(topology, located, junctions),
         "junctions": junctions,
         "max_joint_length": max((m.length for m in met), default=0.0),
         "max_gap": max((j.gap for j in junctions), default=0.0),
