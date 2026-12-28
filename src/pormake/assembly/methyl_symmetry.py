@@ -81,6 +81,9 @@ FADING = 0.3
 # fraction and still give one.
 MIN_DIRECTION = 0.05
 
+# Components of a unit vector within this are tied when choosing an axis.
+SAME_COMPONENT = 1e-3
+
 # In radians.
 ODD_ANGLE = 0.271828
 
@@ -477,7 +480,7 @@ def _cartesian(
 def _least_along(axis: NDArray[np.float64]) -> int:
     """Return the first Cartesian axis that is as far from a vector as any."""
     size = np.abs(axis)
-    return int(np.argmax(size <= size.min() + 1e-3))
+    return int(np.argmax(size <= size.min() + SAME_COMPONENT))
 
 
 def _direction(
@@ -544,7 +547,12 @@ def _complete(
                     # The normal of the plane is the one vector that changes
                     # its sign.
                     _, vectors = np.linalg.eigh(operation + operation.T)
-                    start = np.cross(axes[n], vectors[:, 0])
+                    normal = vectors[:, 0]
+                    # Either sign describes the same plane. Make the first
+                    # largest component positive to keep hydrogen numbers.
+                    size = np.abs(normal)
+                    k = np.argmax(size >= size.max() - SAME_COMPONENT)
+                    start = np.cross(axes[n], normal * np.sign(normal[k]))
                     break
         start = start - (start @ axes[n]) * axes[n]
         starts[n] = start / np.linalg.norm(start)
