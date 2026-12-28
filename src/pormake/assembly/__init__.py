@@ -7,6 +7,7 @@ The modules are the stages of one calculation. See the handbook for their order.
 __all__ = [
     "atom_symmetry",
     "block_periods",
+    "bond_partners",
     "builder",
     "capping",
     "chirality",

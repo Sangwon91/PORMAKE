@@ -114,6 +114,7 @@ def good_fits(
     permutation: NDArray[np.int64] | None = None,
     *,
     widths: NDArray[np.int64] | None = None,
+    changes: NDArray[np.float64] | None = None,
 ) -> list[Fit]:
     """Find every way to fit connection points that is as good as the best.
 
@@ -133,8 +134,11 @@ def good_fits(
     permutation : numpy.ndarray of int, optional
         The only order of the points to consider.
     widths : numpy.ndarray of int, optional
-        Bond counts of the points. Keep good fits for each way of
-        distributing these counts among the neighbours.
+        Bond counts or kinds of points. Keep good fits for each way of
+        distributing them among the neighbors.
+    changes : numpy.ndarray of shape (n, n), optional
+        Least cost in changed bonds for each direction and point. When
+        only some orders are tried, try those that keep the bonds too.
 
     Returns
     -------
@@ -150,7 +154,7 @@ def good_fits(
         elif len(points) <= MAX_POINTS_FOR_ALL_ORDERS:
             matches = np.array([*permutations(range(len(points)))])
         else:
-            matches = _match_by_pairs(unit(target), unit(hand))
+            matches = _match_by_pairs(unit(target), unit(hand), changes)
         _, rmsds = superimpose(target, hand[matches])
         hands[mirrored] = [
             Fit(match, mirrored, float(rmsd))
@@ -162,13 +166,11 @@ def good_fits(
         del hands[other >= own - gain]
     fits = [fit for hand in hands.values() for fit in hand]
 
-    return _good_orders(fits, widths)
+    return good_orders(fits, widths)
 
 
-def _good_orders(
-    fits: list[Fit], widths: NDArray[np.int64] | None
-) -> list[Fit]:
-    """A good geometric fit may put two bonds where only one can go."""
+def good_orders(fits: list[Fit], widths: NDArray[np.int64] | None) -> list[Fit]:
+    """Keep near ties by fit for each assignment of point kinds."""
     groups: dict[tuple[int, ...], list[Fit]] = {}
     for fit in fits:
         order = (
@@ -277,7 +279,9 @@ def _shortest_turn(
 
 
 def _match_by_pairs(
-    slot: NDArray[np.float64], directions: NDArray[np.float64]
+    slot: NDArray[np.float64],
+    directions: NDArray[np.float64],
+    changes: NDArray[np.float64] | None = None,
 ) -> NDArray[np.int64]:
     """Return the permutations that superimposing pairs of directions gives.
 
@@ -303,7 +307,11 @@ def _match_by_pairs(
     for i, j in pairs:
         frame = _pair_frames(directions[i], directions[j])
         turned = directions @ frame.T @ slot_frames
-        found.append(_match(-slot @ np.swapaxes(turned, 1, 2)))
+        costs = -slot @ np.swapaxes(turned, 1, 2)
+        found.append(_match(costs))
+        if changes is not None:
+            # The sum of n cosines can differ by at most 2n.
+            found.append(_match(costs + (2 * len(slot) + 1) * changes))
     return np.unique(np.concatenate(found), axis=0)
 
 

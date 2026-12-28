@@ -13,15 +13,17 @@ from numpy.typing import NDArray
 from ..blocks.building_block import BuildingBlock
 from ..nets.topology import Topology
 from ..platform.log import logger
+from .bond_partners import End, describe_changes, on_bonds, points_of
 from .cells import Structure
 from .donors import describe_carbon_on_metals
 from .doubts import NO_ROOM
 from .draft import Draft
-from .edge_ends import Blocks, Image, filled
+from .edge_ends import Blocks, Image, filled, list_joints
 from .fits import GOOD_FIT, is_achiral
 from .framework import MAX_BOND_LENGTH
 from .locator import Locator
 from .scaler import LooseCell
+from .several_bonds import join
 from .twist import BEND_WEIGHT
 
 # Blocks do not suit a net if the bonds between them stay more strained than
@@ -109,12 +111,15 @@ def describe_doubts(
         :func:`~pormake.assembly.build_input.check_permutations`.
     """
     topology, options = structure.task.topology, structure.task.options
+    changes = _changes(structure, draft) if structure.task.points else []
     if not draft.has_room:
         return [
+            *changes,
             _describe_missing_room(options.locator, topology, draft),
             *_describe_loose_cell(topology, structure.before, draft),
         ]
     return [
+        *changes,
         *_describe_poor_fits(topology, draft, suited),
         *_describe_long_joints(topology, draft.joint_lengths),
         *_describe_lonely_atoms(topology, draft),
@@ -126,6 +131,34 @@ def describe_doubts(
         ),
         *_describe_loose_cell(topology, structure.before, draft),
     ]
+
+
+def _changes(structure: Structure, draft: Draft) -> list[str]:
+    """Compare both ends of the bonds actually made, after exchanges."""
+    blocks = draft.located_bbs
+    points = {i: points_of(b) for i, b in enumerate(blocks) if b is not None}
+    bonds: list[tuple[End, End]] = []
+    for i, p, j, q, image in list_joints(
+        structure.task.edges, blocks, draft.permutations
+    ):
+        a, b = points[i][p].ends, points[j][q].ends
+        if not a or not b:
+            continue
+        if len(a) == len(b) == 1:
+            bonds.append((a[0], b[0]))
+            continue
+        one, other = filled(blocks, i), filled(blocks, j)
+        left, right = list(one.holders[p]), list(other.holders[q])
+        pairs = join(one, p, other, q, image @ draft.atoms.cell.array)
+        xs, ys = map(list, zip(*pairs, strict=True))
+        ends = on_bonds(
+            points[i][p], left, xs, [other.atoms[y].symbol for y in ys]
+        )
+        partners = on_bonds(
+            points[j][q], right, ys, [one.atoms[x].symbol for x in xs]
+        )
+        bonds.extend(zip(ends, partners, strict=True))
+    return describe_changes(bonds)
 
 
 def describe(

@@ -19,11 +19,12 @@ from ..platform.log import logger
 from .alike import typed_net
 from .assembling import assemble
 from .draft import SAME_STRAIN, Draft, find_best
-from .edge_ends import Blocks, filled, list_joints
+from .edge_ends import filled, list_joints
 from .fits import Fit, good_fits
 from .laying_linkers import stand_up
 from .open_ends import turn_to_open_ends
 from .orientation import NodeChoice, NodeOrientations
+from .partner_orders import choose_orders, labels, local_changes
 from .several_bonds import IncompatibleJoint
 from .task import Task
 
@@ -79,16 +80,21 @@ def arrange_nodes(
         }
     task = replace(task, bbs=_stand_linkers_up(task))
     topology = typed_net(task.topology, task.bbs, task.given)
-    fits = _list_fits(task.topology, task.bbs, task.given, gains)
+    changes = local_changes(task)
+    fits = _list_fits(task, gains, changes=changes)
+    if changes:
+        fits, fixed = choose_orders(task, topology, fits, changes)
+        orders = task.permutations.copy()
+        for slot, order in fixed.items():
+            orders[slot] = order
+        task = replace(task, permutations=orders)
     orientations = NodeOrientations(
         topology, task.edges, task.bbs, task.permutations, fits
     )
     try:
         best = _Trials(task, built).search(orientations, net)
     except IncompatibleJoint:
-        fits = _list_fits(
-            task.topology, task.bbs, task.given, gains, split=True
-        )
+        fits = _list_fits(task, gains, split=True)
         paired = _pair_bonds(task, fits)
         if paired is None:
             raise
@@ -131,7 +137,12 @@ def list_arrangements(
     built : dict
         See :func:`arrange_nodes`.
     """
-    trials = _Trials(replace(task, bbs=_stand_linkers_up(task)), built)
+    trials = _Trials(
+        replace(
+            task, bbs=_stand_linkers_up(task), permutations=orientations.orders
+        ),
+        built,
+    )
     for choice in orientations.list_choices(MAX_LISTED):
         trials.build(choice)
     allowed = {
@@ -171,36 +182,45 @@ def _stand_linkers_up(task: Task) -> list[BuildingBlock | None]:
 
 
 def _list_fits(
-    topology: Topology,
-    bbs: Blocks,
-    given: Mapping[int, NDArray[np.int64]],
+    task: Task,
     gains: Mapping[int, float],
     *,
     split: bool = False,
+    changes: Mapping[int, NDArray[np.float64]] | None = None,
 ) -> dict[int, list[Fit]]:
     """Return the good fits of every node slot. Equal slots share a list."""
+    topology, bbs, given = task.topology, task.bbs, task.given
     known = {}
     fits = {}
     for i in map(int, topology.node_indices):
         bb = filled(bbs, i)
         target = topology.local_structure(i).positions
         order = given.get(i)
+        costs = changes.get(i) if changes else None
         key = (
             id(bb),
+            None if costs is None else costs.tobytes(),
             target.round(5).tobytes(),
             None if order is None else tuple(order),
         )
         if key not in known:
             points = bb.local_structure().positions
             widths = None
-            if bb.has_several_bonds:
+            if costs is not None:
+                widths = labels(task.points[i])
+            elif bb.has_several_bonds:
                 widths = (
                     _signed_counts(bb)
                     if split
                     else np.array(list(map(len, bb.holders)))
                 )
             known[key] = good_fits(
-                target, points, gains[id(bb)], order, widths=widths
+                target,
+                points,
+                gains[id(bb)],
+                order,
+                widths=widths,
+                changes=costs,
             )
         fits[i] = known[key]
     return fits

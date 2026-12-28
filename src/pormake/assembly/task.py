@@ -1,12 +1,15 @@
 """What a build on one net is given, and what stays the same while it runs."""
 
 from dataclasses import dataclass
+from functools import cached_property
 
 import numpy as np
 from numpy.typing import NDArray
 
 from ..blocks.building_block import BuildingBlock
+from ..blocks.partners import PARTNERS
 from ..nets.topology import Topology
+from .bond_partners import Point, points_of
 from .edge_ends import Blocks, EdgeEnds, resolve_edge_ends
 from .locator import Locator
 from .scaler import Scaler
@@ -76,6 +79,17 @@ class Task:
     given: dict[int, NDArray[np.int64]]
     gains: dict[int, float]
     options: Options
+
+    @cached_property
+    def points(self) -> dict[int, list[Point]]:
+        """The ends of bonds in slot order if any block records its cuts."""
+        blocks = {id(b): b for b in self.bbs if b is not None}
+        if not any(PARTNERS in b.atoms.arrays for b in blocks.values()):
+            return {}
+        points = {key: points_of(b) for key, b in blocks.items()}
+        return {
+            i: points[id(b)] for i, b in enumerate(self.bbs) if b is not None
+        }
 
 
 def make_task(

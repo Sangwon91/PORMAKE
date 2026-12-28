@@ -280,6 +280,12 @@ class Builder:
         substituents). Where nodes fit equally well in several orientations,
         orientations that strain the net least are preferred.
 
+        For blocks cut from crystals, the orientation search first tries
+        to keep the partner element at each connection point, then the
+        neighbors of that atom within its block. Either side of a bond can
+        supply this information. The log and :func:`~pormake.find_doubts`
+        report changes of partner element, even for given permutations.
+
         Some arrangements need more than one cell: in MOF-5 neighboring clusters
         are mirror images, which a ``pcu`` cell with its single node cannot
         hold, and bent linkers often need neighboring nodes oriented
