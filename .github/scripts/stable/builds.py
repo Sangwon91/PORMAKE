@@ -901,6 +901,23 @@ def covered_blocks(results):
     return covered
 
 
+def run_twice(cases, processes):
+    """Yield completed attempts, and those that took too long once more, alone.
+
+    Others that run at the same time make a build slower than it is for a user.
+    """
+    late = []
+    for result in run(cases, processes):
+        if result.state == "stopped" and result.reason == "time":
+            late.append(result.case)
+        yield result
+    if processes > 1:
+        for result in run(late, 1):
+            if result.state == "stopped":
+                result.reason += ", also alone"
+            yield result
+
+
 def measure(out, limit, processes):
     """Try remaining blocks only after all net choices are known."""
     first, blocks = plan(limit)
@@ -918,10 +935,10 @@ def measure(out, limit, processes):
             todo = [
                 c
                 for c in group
-                if c not in done
+                if (c not in done or done[c].reason == "time")
                 and not (c.kind == "building blocks" and c.name in covered)
             ]
-            for result in run(todo, processes):
+            for result in run_twice(todo, processes):
                 done[result.case] = result
                 stream.write((json.dumps(asdict(result)) + "\n").encode())
                 stream.flush()
