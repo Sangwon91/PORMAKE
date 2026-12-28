@@ -6,6 +6,7 @@ the code altered a result, wanted or not. ``make data-results`` writes it again.
 """
 
 import json
+import os
 import re
 import sys
 import zlib
@@ -13,6 +14,7 @@ from collections import Counter
 from collections.abc import Callable
 from concurrent.futures import ProcessPoolExecutor
 from functools import partial
+from tempfile import TemporaryDirectory
 
 import numpy as np
 from net_tools import DATA
@@ -31,9 +33,10 @@ RECORD = DATA / "results.json"
 #: What one structure or one search is described by.
 type Result = dict[str, object]
 
-# A number of a structure may differ by this much between computers. An atom that
-# moves by 0.01 angstrom changes the waves more.
-TOLERANCE = 2e-3
+# A number of a structure may differ by this much. Five computers with three
+# operating systems placed the atoms within 0.00002 angstrom of each other, and an
+# atom that moves by 0.01 angstrom changes the waves more.
+TOLERANCE = 1e-4
 
 # The numbers of ``info`` that describe how well the blocks fit.
 MEASURES = (
@@ -96,8 +99,11 @@ def describe(framework: pm.Framework) -> Result:
 def _crystal(name: str) -> Result:
     """Take a crystal apart and build it again."""
     parts = pm.decompose(systems.CRYSTALS / name, ambiguous="accept")
+    lines = _ROUNDED.sub("#", parts.summary()).splitlines()
+    # This line names a folder of the computer.
+    lines = [line for line in lines if "RCSR was not searched" not in line]
     return {
-        "summary": _ROUNDED.sub("#", parts.summary()),
+        "summary": lines,
         **describe(parts.build()),
     }
 
@@ -256,7 +262,7 @@ def as_written(value: object) -> object:
         case np.bool_() | np.integer():
             return value.item()
         case float() | np.floating():
-            return None if np.isnan(value) else round(float(value), 4)
+            return None if np.isnan(value) else round(float(value), 5)
         case _:
             return value
 
@@ -277,7 +283,7 @@ def find_change(old: object, new: object, where: str = "") -> str:
 
 def is_close(old: ArrayLike, new: ArrayLike) -> bool:
     """Tell whether two numbers differ by no more than on another computer."""
-    return bool(np.isclose(old, new, rtol=TOLERANCE, atol=TOLERANCE))
+    return bool(np.isclose(old, new, rtol=0, atol=TOLERANCE))
 
 
 def find_result(name: str) -> object:
@@ -290,7 +296,10 @@ def main() -> None:
     """Write the record again, and tell which entries are different."""
     old = json.loads(RECORD.read_text("utf-8")) if RECORD.exists() else {}
     lines = []
-    with ProcessPoolExecutor(4) as pool:
+    # As in the tests, only the bundled nets are known.
+    os.environ["PORMAKE_OFFLINE"] = "1"
+    with TemporaryDirectory() as folder, ProcessPoolExecutor(4) as pool:
+        os.environ["PORMAKE_CACHE_DIR"] = folder
         for name, new in zip(CASES, pool.map(find_result, CASES), strict=True):
             lines.append(f"{json.dumps(name)}: {json.dumps(new)}")
             if name not in old:
