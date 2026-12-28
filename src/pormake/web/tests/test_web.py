@@ -1508,9 +1508,8 @@ def test_nets_cannot_be_ranked_for_everything(client, body, message):
 @pytest.fixture(scope="module")
 def layer_client(layer_cache):
     """Share an application that finds hcb, sql and a net of two types."""
-    with pytest.MonkeyPatch.context() as patch:
-        patch.setenv("PORMAKE_CACHE_DIR", str(layer_cache))
-        yield Client(Application())
+    database = pormake.Database(rcsr_files=layer_cache / "2dall.txt")
+    return Client(Application(database))
 
 
 def test_only_a_rod_needs_rcsr_to_rank_nets(few_nets):
