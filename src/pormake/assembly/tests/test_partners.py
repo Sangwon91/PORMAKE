@@ -32,6 +32,19 @@ def bonds(result):
     )
 
 
+def square_net():
+    return pm.Topology.from_net(
+        NetDescription(
+            "square",
+            "P4/mmm",
+            (1, 1, 10, 90, 90, 90),
+            (NetNode("V", 4, (0, 0, 0)),),
+            (),
+            periodicity=2,
+        )
+    )
+
+
 def reversed_block(bb):
     """Renumber atoms, including the connection points."""
     return pm.BuildingBlock.from_atoms(
@@ -103,16 +116,6 @@ def test_node_points_with_different_donors():
         np.vstack(([0, 0, 0], 2 * AXES, 3.4 * AXES)),
     )
     node, *_ = pm.cut_blocks(atoms, [(i, i + 4) for i in range(1, 5)])
-    net = pm.Topology.from_net(
-        NetDescription(
-            "square",
-            "P4/mmm",
-            (1, 1, 10, 90, 90, 90),
-            (NetNode("V", 4, (0, 0, 0)),),
-            (),
-            periodicity=2,
-        )
-    )
     for symbols in ("BC", "CB"):
         linkers = [
             pm.BuildingBlock.from_atoms(
@@ -124,7 +127,9 @@ def test_node_points_with_different_donors():
             )
             for s in symbols
         ]
-        result = pm.Builder().build(net, [node, *linkers], settle=False)
+        result = pm.Builder().build(
+            square_net(), [node, *linkers], settle=False
+        )
         assert bonds(result)["C", "N"] == bonds(result)["B", "O"] == 2
 
 
@@ -415,3 +420,32 @@ def test_bonds_to_two_kinds_of_nitrogen(tmp_path):
     )
     [point] = points_of(pm.BuildingBlock(path))
     assert tuple(e.partner for e in point.ends) == ("Fe", "Cu")
+
+
+@pytest.mark.parametrize("metals", [1, 2])
+def test_another_number_of_bonds_is_reported(metals, tmp_path):
+    """An oxygen cut from one iron atom meets two. Both are iron."""
+    height = 1.2 * (metals - 1)
+    rows = [f"Fe 0 0 {z}" for z in (height, -height)[:metals]]
+    rows += [f"X {x} {y} 0" for x, y, _ in AXES]
+    rows += [
+        f"{i} {j} S"
+        for i in range(metals)
+        for j in range(metals, metals + len(AXES))
+    ]
+    texts = {
+        "iron": f"{metals + 4}\npormake=joint-bonds\n" + "\n".join(rows),
+        "peroxide": "4\npormake_partners=O.O-Fe/O.O-Fe\nO -0.7 0 0\nO 0.7 0 0\n"
+        "X -1.7 0 0\nX 1.7 0 0\n0 1 S\n0 2 S\n1 3 S\n",
+    }
+    blocks = []
+    for name, text in texts.items():
+        (tmp_path / f"{name}.xyz").write_text(text)
+        blocks.append(pm.BuildingBlock(tmp_path / f"{name}.xyz"))
+    result = pm.Builder().build_by_type(
+        square_net(), {0: blocks[0]}, {(0, 0): blocks[1]}
+    )
+    assert bonds(result)["Fe", "O"] == 4 * metals
+    named = [d for d in pm.find_doubts(result) if "number of bonds" in d]
+    assert len(named) == metals - 1
+    assert all("4 Fe-O" in d for d in named)

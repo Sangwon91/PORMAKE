@@ -696,17 +696,19 @@ def _periodicity(chosen, edges, connected=True):
     return np.linalg.matrix_rank(cycles) if cycles else 0
 
 
-def _warned_change(before, after, metals, named):
-    """Allow a donor for carbon at a named metal, and bonds named in pairs."""
+def _warned_change(before, after, metals, named, counted):
+    """Allow a donor for carbon at a named metal, and bonds named in pairs.
+
+    Only pairs in ``counted`` may give an atom more or fewer neighbors.
+    """
     atom, old = before
     symbol, new = after
     if atom != symbol:
         return False
     lost = Counter(old) - Counter(new)
     gained = Counter(new) - Counter(old)
-    if len(old) == len(new) and all(
-        frozenset((atom, other)) in named for other in (*lost, *gained)
-    ):
+    pairs = {frozenset((atom, other)) for other in (*lost, *gained)}
+    if pairs <= named | counted and (len(old) == len(new) or pairs & counted):
         return True
     if atom in metals:
         return len(old) == len(new) and set(gained) <= {"C"}
@@ -715,7 +717,7 @@ def _warned_change(before, after, metals, named):
     return not gained and set(lost) <= metals
 
 
-def _neighbors_match(before, after, metals, named):
+def _neighbors_match(before, after, *allowed):
     """Pair all changed neighborhoods with allowed replacements.
 
     Several different donor environments may become the same environment.
@@ -723,14 +725,14 @@ def _neighbors_match(before, after, metals, named):
     """
     if before == after:
         return True
-    if not metals and not named:
+    if not any(allowed):
         return False
     graph = nx.DiGraph()
     old, new = before - after, after - before
     for a, count in old.items():
         graph.add_edge("start", (0, a), capacity=count)
         for b in new:
-            if _warned_change(a, b, metals, named):
+            if _warned_change(a, b, *allowed):
                 graph.add_edge((0, a), (1, b), capacity=count)
     for b, count in new.items():
         graph.add_edge((1, b), "end", capacity=count)
@@ -762,21 +764,25 @@ def by_type(built, net, warnings, edges=None):
         if symbol in before and _is_metal(symbol)
     }
     # "8 Ag-N (formerly Ag-C)" tells which bonds to look at, in both directions.
-    named = {
-        frozenset(pair.split("-"))
-        for text in warnings
-        if "changes in bond partners" in text
-        for pair in re.findall(r"\b[A-Z][a-z]?-[A-Z][a-z]?\b", text)
-    }
+    named, counted = (
+        {
+            frozenset(pair.split("-"))
+            for text in warnings
+            if words in text
+            for pair in re.findall(r"\b[A-Z][a-z]?-[A-Z][a-z]?\b", text)
+        }
+        for words in ("changes in bond partners", "number of bonds changes")
+    )
     changes = [f"{a}-{b}" for a, b in sorted(new - old)]
     missing = [f"{a}-{b}" for a, b in sorted(old - new)]
     require(
-        old.total() == new.total()
+        (counted or old.total() == new.total())
         and _neighbors_match(
             Counter({k: n * len(built.atoms) for k, n in expected.items()}),
             Counter({k: n * len(chosen) for k, n in actual.items()}),
             metals if old != new else set(),
             named,
+            counted,
         ),
         f"different bonded neighbors, surplus bonds {changes}, fewer {missing}",
     )

@@ -274,20 +274,20 @@ def length(atoms, pair):
     return np.linalg.norm(vector)
 
 
-def averaged(block):
-    """Bound the bonds of atoms that hold three terminal hydrogen atoms.
+def threes(block):
+    """Find atoms with three terminal hydrogen atoms, and their shape.
 
-    `Builder` gives equal groups the mean height of these atoms along the
-    axis and their mean distance from it. So both lie between the smallest
-    and the largest value of the block. In N330 the C-H bonds have 0.81 to
-    1.08 Å.
+    Return for each element the pairs of atoms, and how far the hydrogen
+    atom is along the axis of its group and from it.
     """
+    found = defaultdict(list)
+    if block.periodicity:
+        return found
     numbers, xyz = block.atoms.numbers, block.atoms.positions
     near = defaultdict(set)
     for i, j in block.bonds.tolist():
         near[i].add(j)
         near[j].add(i)
-    groups = defaultdict(list)
     for atom, others in near.items():
         light = [k for k in others if numbers[k] == 1 and len(near[k]) == 1]
         if len(others) != 4 or len(light) != 3:
@@ -298,19 +298,34 @@ def averaged(block):
         arms = xyz[light] - xyz[atom]
         along = arms @ axis
         across = np.linalg.norm(arms - np.outer(along, axis), axis=1)
-        for k, *parts in zip(light, along, across, strict=True):
-            groups[numbers[atom]].append((atom, k, parts))
-    bounds = {}
-    for group in groups.values():
-        parts = np.array([p for *_, p in group])
-        ends = np.linalg.norm([parts.min(axis=0), parts.max(axis=0)], axis=1)
-        for atom, k, _ in group:
-            bounds[min(atom, k), max(atom, k)] = tuple(ends)
-    return bounds
+        for k, *shape in zip(light, along, across, strict=True):
+            pair = min(atom, k), max(atom, k)
+            found[numbers[atom]].append((pair, shape))
+    return found
 
 
-def check_rigidity(atoms, block, ids, images, real):
-    """Compare actual distances with the input block before placement."""
+def averaged(blocks):
+    """Bound the lengths of these bonds in a structure from the blocks.
+
+    `Builder` gives equal groups the mean shape that they have in all
+    blocks together. So it lies between the smallest and the largest
+    values. In N330 the C-H bonds have 0.81 to 1.08 Å.
+    """
+    shapes = defaultdict(list)
+    for block in blocks:
+        for element, group in threes(block).items():
+            shapes[element] += [shape for _, shape in group]
+    return {
+        element: tuple(np.linalg.norm([np.min(x, 0), np.max(x, 0)], axis=1))
+        for element, x in shapes.items()
+    }
+
+
+def check_rigidity(atoms, block, ids, images, real, bounds):
+    """Compare actual distances with the input block before placement.
+
+    Only the bonds of :func:`averaged` may have another length.
+    """
     xyz = atoms.positions[ids[real]]
     if cKDTree(xyz).query_pairs(1e-5):
         raise Defect(f"coincident atoms in {block.name}")
@@ -322,11 +337,15 @@ def check_rigidity(atoms, block, ids, images, real):
     actual += images[keep] @ atoms.cell.array
     lengths = np.linalg.norm(actual, axis=1)
     usual = np.linalg.norm(source[keep], axis=1)
-    bounds = {} if block.periodicity else averaged(block)
+    limits = {
+        pair: bounds[element]
+        for element, group in threes(block).items()
+        for pair, _ in group
+    }
     low, high = (
         np.array(
             [
-                bounds.get(tuple(sorted(pair)), (length, length))
+                limits.get(tuple(sorted(pair)), (length, length))
                 for pair, length in zip(
                     block.bonds[keep].tolist(), usual, strict=True
                 )
@@ -349,7 +368,7 @@ def check_rigidity(atoms, block, ids, images, real):
         )
 
 
-def internal(block, placed, atoms, start, periodic):
+def internal(block, placed, atoms, start, periodic, bounds):
     """Translate input atom indices and internal bond images into the cell."""
     real = block.atoms.numbers != 0
     indices = start + np.cumsum(real) - 1
@@ -363,7 +382,7 @@ def internal(block, placed, atoms, start, periodic):
         images = np.rint(
             steps @ placed.lattice @ np.linalg.inv(atoms.cell.array)
         ).astype(int)
-    check_rigidity(atoms, block, indices, images, real)
+    check_rigidity(atoms, block, indices, images, real, bounds)
     bonds = {}
     for (i, j), image, kind in zip(
         block.bonds, images, block.bond_types, strict=True
@@ -568,6 +587,7 @@ def check_bonds(net, nodes, linker, framework, periodic):
         remaining[bond(a, b, shift), kind] += 1
     blocks, indices, owners, parts, axes = {}, {}, [], [], []
     expected, anchors = Counter(), Counter()
+    bounds = averaged(b for b in (*nodes.values(), linker) if b is not None)
     for number, (slot, block, placed) in enumerate(
         pieces(net, nodes, linker, framework, periodic)
     ):
@@ -578,7 +598,7 @@ def check_bonds(net, nodes, linker, framework, periodic):
             atoms.numbers[start:end], block.atoms.numbers[real]
         ):
             raise Defect(f"wrong atoms in slot {slot}")
-        ids, inside = internal(block, placed, atoms, start, periodic)
+        ids, inside = internal(block, placed, atoms, start, periodic, bounds)
         for key, types in inside.items():
             for kind in types:
                 remaining[key, kind] -= 1

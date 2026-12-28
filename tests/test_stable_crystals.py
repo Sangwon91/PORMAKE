@@ -600,6 +600,15 @@ def test_changed_partners_have_to_be_named(gate):
             checks.by_type(turned, net, warnings)
     with pytest.raises(checks.Difference, match="neighbors"):
         checks.by_type(graph((0, 1), (2, 5)), net, [warning])
+    more = graph((0, 2), (0, 4), (1, 3), (1, 5))
+    counted = (
+        "Compared with the source blocks, the number of bonds changes at some "
+        "joints (1 C-Fe, 1 Cu-N)."
+    )
+    checks.by_type(more, net, [counted])
+    for warnings in ([], [warning], [counted.replace("Cu-N", "Cu-O")]):
+        with pytest.raises(checks.Difference, match="neighbors"):
+            checks.by_type(more, net, warnings)
 
 
 @pytest.mark.parametrize("refusal", [True, False])

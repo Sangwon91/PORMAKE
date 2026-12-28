@@ -343,6 +343,12 @@ bonded to each atom. A metal with two N and two O neighbors has the same
 counts whether the N atoms are cis or trans, so an exchange of these
 positions can go unreported.
 
+The number of bonds at a joint can change too. An oxygen that was bonded to
+one metal atom at a connection point can meet a node with two metal atoms
+there and bond to both. Each metal atom then has one neighbor more than in
+the crystal, even if all are the same element. A separate message names the
+bonds of such joints. Caps and blocks without records are not compared.
+
 The representative copy guides the choice of orientation. Other copies of
 the same unit can have different partners. Where the same metal had two C
 neighbors in half the copies and two N neighbors in the rest, the builder
