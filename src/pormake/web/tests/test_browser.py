@@ -6,6 +6,8 @@ import urllib.request
 from pathlib import Path
 from types import SimpleNamespace
 
+import pytest
+
 from . import browser
 
 
@@ -26,7 +28,8 @@ def run_with(monkeypatch, tmp_path, code, visit):
 def test_browser_that_ends_at_once_is_told_from_a_slow_page(
     monkeypatch, tmp_path
 ):
-    names, results = run_with(monkeypatch, tmp_path, 21, lambda url: None)
+    with pytest.warns(UserWarning, match="asked for nothing"):
+        names, results = run_with(monkeypatch, tmp_path, 21, lambda url: None)
     assert set(results) == set(names)
     [reason] = set(results.values())
     assert "has ended with code 21" in reason
@@ -68,3 +71,34 @@ def test_check_that_failed_tells_which_files_are_lost(monkeypatch, tmp_path):
     _, results = run_with(monkeypatch, tmp_path, None, visit)
     assert results[first] == f"no app\n{urls[0]}app.js: ERR_FAILED"
     assert results[second] == "ok"
+
+
+def test_browser_that_lost_the_page_at_the_start_is_opened_again(
+    monkeypatch, tmp_path
+):
+    """Only a browser that has not asked for anything gets a second chance."""
+
+    def visit(url):
+        visits.append(url)
+        if len(visits) == 2:
+            for name in names:
+                body = json.dumps([name, "ok"]).encode()
+                urllib.request.urlopen(f"{url}results", data=body).close()
+
+    visits = []
+    names = browser.CheckedPage("page_checks.js").names
+    with pytest.warns(UserWarning, match="asked for nothing"):
+        _, results = run_with(monkeypatch, tmp_path, None, visit)
+    assert results == dict.fromkeys(names, "ok")
+    assert len(visits) == 2
+
+
+def test_browser_that_stopped_later_is_not_opened_again(monkeypatch, tmp_path):
+    def visit(url):
+        visits.append(url)
+        urllib.request.urlopen(f"{url}checks.js").close()
+
+    visits = []
+    _, results = run_with(monkeypatch, tmp_path, None, visit)
+    assert "ok" not in results.values()
+    assert len(visits) == 1

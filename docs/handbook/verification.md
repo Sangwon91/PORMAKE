@@ -440,6 +440,10 @@ no test needs Playwright itself. Do this after a change of the view or of the sc
 page. Both browsers draw with the graphics processor, so all checks take less than two
 minutes in each.
 
+If a browser asks for nothing at all, no check has begun. The network service of Chrome
+sometimes crashes like that at the start on Windows. `browser.py` then opens the browser
+once more, and the tests end with a warning. A browser that stops later is not opened again.
+
 ```bash
 make browsers   # downloads both and says where it puts them
 make test-page BROWSER=~/Library/Caches/ms-playwright/webkit-2405/pw_run.sh

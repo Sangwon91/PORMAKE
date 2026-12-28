@@ -13,6 +13,7 @@ import re
 import shutil
 import subprocess
 import threading
+import warnings
 from pathlib import Path
 
 import pytest
@@ -88,11 +89,13 @@ class CheckedPage:
         self.page = page
         self.results = queue.Queue()
         self.asked = []
+        self.reached = threading.Event()
 
     def __call__(self, environ, start_response):
         """Answer a request."""
         path = environ["PATH_INFO"]
         self.asked.append(path)
+        self.reached.set()
         if path == "/results":
             size = int(environ["CONTENT_LENGTH"])
             self.results.put(json.loads(environ["wsgi.input"].read(size)))
@@ -126,30 +129,55 @@ class CheckedPage:
         """
         self.app = Application()
         self.asked.clear()
-        results = {}
+        self.reached.clear()
         with server.make_server("127.0.0.1", 0) as httpd:
             httpd.set_app(self)
             thread = threading.Thread(target=httpd.serve_forever)
             thread.start()
             url = f"http://127.0.0.1:{httpd.server_port}{address}"
             try:
-                with _open(url, folder, flags) as browser:
-                    try:
-                        while len(results) < len(self.names):
-                            name, result = self.results.get(
-                                timeout=2 * PATIENCE
-                            )
-                            if result != "ok":
-                                result += _lost_files(folder)
-                            results[name] = result
-                    except queue.Empty:
-                        left = [n for n in self.names if n not in results]
-                        silence = self._describe_silence(browser, left[0])
-                        results |= dict.fromkeys(left, silence)
-                        results[left[0]] += _last_words(folder)
+                with self._open_page(url, folder, flags) as (browser, folder):
+                    return self._collect(browser, folder)
             finally:
                 httpd.shutdown()
                 thread.join()
+
+    @contextlib.contextmanager
+    def _open_page(self, url, folder, flags):
+        """Yield a browser and its folder; open it again if it asks for nothing.
+
+        The network service of Chrome can crash at the start on Windows, and
+        the page never comes. No check has begun then, so none that failed is
+        repeated. The warning tells how often this happens.
+        """
+        with _open(url, folder, flags) as browser:
+            if self.reached.wait(PATIENCE):
+                yield browser, folder
+                return
+        warnings.warn(
+            "The browser asked for nothing and is opened again."
+            + _last_words(folder),
+            stacklevel=2,
+        )
+        again = Path(folder, "again")
+        again.mkdir()
+        with _open(url, again, flags) as browser:
+            yield browser, again
+
+    def _collect(self, browser, folder):
+        """Return the result of each check in a browser."""
+        results = {}
+        try:
+            while len(results) < len(self.names):
+                name, result = self.results.get(timeout=2 * PATIENCE)
+                if result != "ok":
+                    result += _lost_files(folder)
+                results[name] = result
+        except queue.Empty:
+            left = [n for n in self.names if n not in results]
+            silence = self._describe_silence(browser, left[0])
+            results |= dict.fromkeys(left, silence)
+            results[left[0]] += _last_words(folder)
         return results
 
     def _describe_silence(self, browser, check):
