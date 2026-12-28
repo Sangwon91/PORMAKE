@@ -349,12 +349,13 @@ class TestSafety:
         assert_identical(settled, draft)
 
     def test_blocks_that_stay_strained_are_reported(self, build, caplog):
-        """No atoms overlap and no joint is long, but nothing fits."""
+        """No atoms overlap, but nothing fits, and a joint is too short."""
         with caplog.at_level(logging.WARNING, logger="pormake"):
             framework = build("sxb", "N106")
         assert framework.info["strain"] > 10
         assert framework.info["min_contact"] > CLASH_FRACTION
-        (message,) = [r.getMessage() for r in caplog.records]
+        length, message = [r.getMessage() for r in caplog.records]
+        assert "unusual length: C-C measures 1.17 angstrom" in length
         assert "do not suit sxb" in message
 
     def test_a_net_that_folds_up_is_reported(self, build, caplog):

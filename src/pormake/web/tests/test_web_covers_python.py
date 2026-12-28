@@ -33,6 +33,7 @@ FOLDERS = (
 #: Modules that nobody has to import to build a structure.
 INTERNAL_MODULES = {
     "partners": "keeps the cut bonds on blocks from a crystal",
+    "bond_lengths": "says which bonds between blocks need a warning",
     "bond_partners": "compares bonds with the cuts in the source blocks",
     "partner_orders": "orients blocks using cut bonds for Builder",
     "__main__": "starts the command line",

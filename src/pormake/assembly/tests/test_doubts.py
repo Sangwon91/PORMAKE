@@ -58,7 +58,7 @@ def test_a_bond_that_is_too_long_is_named(builder, database):
         {(0, 0): pm.BuildingBlock.from_atoms(atoms, "long", linker.bonds)},
     )
     longest = framework.info["max_joint_length"]
-    assert 2.4 < longest < 2.6
+    assert 1.9 < longest < 2.1
     [doubt] = pm.find_doubts(framework)
     assert f"unusual length: C-C measures {longest:.2f} angstrom" in doubt
 
