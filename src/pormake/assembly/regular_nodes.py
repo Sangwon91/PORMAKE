@@ -227,13 +227,28 @@ class NodeSymmetry:
         positions, labels, tree = self._atoms[id(bb)]
         # Few different ones occur. The offset keeps regular numbers away from
         # where rounding could go either way.
-        keys = np.floor(turns.reshape(-1, 9) * 50 + 0.2371).astype(np.int8)
+        scaled = turns.reshape(-1, 9) * 50
+        scaled += 0.2371
+        keys = np.floor(scaled, out=scaled).astype(np.int8)
+        del scaled
         keys = np.ascontiguousarray(keys).view("V9").ravel()
         _, firsts, numbers = np.unique(
             keys, return_index=True, return_inverse=True
         )
-        result = np.empty(len(firsts))
-        for k, first in enumerate(firsts):
+        result = np.full(len(firsts), np.inf)
+        possible = np.arange(len(firsts))
+        if len(firsts) > len(positions):
+            # A single unmatched atom rules out a turn. Test the one
+            # farthest from the center on all turns in one tree query.
+            far = np.argmax(np.linalg.norm(positions, axis=1))
+            probes = (positions[far] @ turns)[firsts]
+            distances, _ = tree.query(
+                np.column_stack([probes, np.full(len(firsts), labels[far])]),
+                distance_upper_bound=SAME_ATOM,
+            )
+            possible = np.flatnonzero(np.isfinite(distances))
+        for k in possible:
+            first = firsts[k]
             distances, _ = tree.query(
                 np.column_stack([positions @ turns[first], labels]),
                 distance_upper_bound=SAME_ATOM,
@@ -266,15 +281,20 @@ def _cheapest(
         costs = problem.costs(states)
         lowest = float(costs.min())
         return states[costs <= nearly(lowest)][:MAX_EQUAL], lowest
-    rows = [0] * len(sets)
+    states = combine([[0] * len(sets)])
     lowest = np.inf
     for _ in range(MAX_SWEEPS):
         before = lowest
-        for k, size in enumerate(sizes):
-            tried = [[*rows[:k], row, *rows[k + 1 :]] for row in range(size)]
-            costs = problem.costs(combine(tried))
+        for nodes, choices in sets:
+            if len(choices) == 1:
+                continue
+            # Only one set changes. Keep the other nodes as they are.
+            tried = np.repeat(states, len(choices), axis=0)
+            tried[:, nodes] = choices
+            costs = problem.costs(tried)
             best = first_lowest(costs)
-            rows, lowest = tried[best], float(costs[best])
+            states[0, nodes] = choices[best]
+            lowest = float(costs[best])
         if lowest >= before - SAME_COST:
             break
-    return combine([rows]), lowest
+    return states, lowest

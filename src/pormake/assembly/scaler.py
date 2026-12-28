@@ -446,13 +446,21 @@ def _misfit(
 ) -> tuple[float, NDArray[np.float64]]:
     """Return the misfit and its derivative with respect to the spokes."""
     a, b = pairs
-    errors = np.sum(vectors[a] * vectors[b], axis=-1) - targets
+    others = vectors.take(b, axis=0)
+    # Sum in coordinate order. On long searches reducing thousands of
+    # three-element rows costs more than adding their columns.
+    x, y, z = (vectors.take(a, axis=0) * others).T
+    errors = x + y + z - targets
     value = np.mean(weights * errors**2)
 
     # Both orders of a pair are present, hence 4 instead of 2.
     slopes = 4.0 * weights * errors / len(errors)
-    d_vectors = np.zeros_like(vectors)
-    np.add.at(d_vectors, a, slopes[:, np.newaxis] * vectors[b])
+    d_vectors = np.column_stack(
+        [
+            np.bincount(a, slopes * axis, minlength=len(vectors))
+            for axis in others.T
+        ]
+    )
     return value, d_vectors
 
 
@@ -474,7 +482,8 @@ def _objective(
     vectors = fractional @ cell
     value, d_vectors = _misfit(vectors, *goal)
     deviations = vectors - regular
-    value += SHAPE_WEIGHT * np.mean(np.sum(deviations**2, axis=1))
+    dx, dy, dz = (deviations**2).T
+    value += SHAPE_WEIGHT * np.mean(dx + dy + dz)
     d_vectors += 2 * SHAPE_WEIGHT / len(deviations) * deviations
     gradient = _chain(x, spokes, fractional, d_vectors)
 
@@ -495,9 +504,16 @@ def _chain(
 ) -> NDArray[np.float64]:
     """Turn the derivative by the spokes into the one by the variables."""
     d_fractional = d_vectors @ x[-9:].reshape(3, 3).T
-    d_s = np.zeros((len(x) // 3 - 3, 3))
-    np.add.at(d_s, spokes.stop, d_fractional)
-    np.subtract.at(d_s, spokes.start, d_fractional)
+    # Accumulate in spoke order, all arrivals before departures. Summing
+    # those separately would change the last digits of a long search.
+    slots = np.concatenate((spokes.stop, spokes.start))
+    shifts = np.concatenate((d_fractional, -d_fractional))
+    d_s = np.column_stack(
+        [
+            np.bincount(slots, axis, minlength=len(x) // 3 - 3)
+            for axis in shifts.T
+        ]
+    )
     d_cell = fractional.T @ d_vectors
     return np.concatenate([d_s.reshape(-1), d_cell.reshape(-1)])
 

@@ -377,17 +377,26 @@ class PeriodicBlock:
         kinds, counts = np.unique(numbers, return_counts=True)
         rare = np.flatnonzero(numbers == kinds[np.argmin(counts)])
         inverse = np.linalg.pinv(self.lattice)
-        differs = numbers[:, np.newaxis] != numbers
+        # A shift must match every element separately. Most turns of a
+        # long rod already disagree on its few least common atoms.
+        groups = [
+            np.flatnonzero(numbers == kinds[i]) for i in np.argsort(counts)
+        ]
         for k in rare:
             shift = other.atoms.positions[rare[0]] - self.atoms.positions[k]
-            offsets = (
-                self.atoms.positions[:, np.newaxis]
-                + shift
-                - other.atoms.positions
-            )
-            offsets -= np.rint(offsets @ inverse) @ self.lattice
-            distances = np.linalg.norm(offsets, axis=-1) + 1e3 * differs
-            if distances.min(axis=1).max() < SAME_PLACE:
+            for group in groups:
+                offsets = (
+                    self.atoms.positions[group, np.newaxis]
+                    + shift
+                    - other.atoms.positions[group]
+                )
+                offsets -= np.rint(offsets @ inverse) @ self.lattice
+                if (
+                    np.linalg.norm(offsets, axis=-1).min(axis=1).max()
+                    >= SAME_PLACE
+                ):
+                    break
+            else:
                 return True
         return False
 

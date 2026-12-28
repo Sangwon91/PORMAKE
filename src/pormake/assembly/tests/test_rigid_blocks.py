@@ -237,6 +237,40 @@ def test_how_motions_are_stored_does_not_matter(monkeypatch):
     np.testing.assert_allclose(sparse.strains, full.strains, rtol=1e-6)
 
 
+def test_hinges_keep_the_order_of_individual_motions(monkeypatch):
+    model = model_of(SODALITE)
+    start = disturbed(model, 0.1)
+    monkeypatch.setattr(relaxation, "MAX_DENSE", 0)
+    expected = model.descend(start, None, 5)
+    monkeypatch.setattr(relaxation, "MIN_BLOCKS_FOR_ORDER", 0)
+    actual = model.descend(start, None, 5)
+    np.testing.assert_array_equal(actual.strains, expected.strains)
+    np.testing.assert_array_equal(
+        actual.arrangement.centers, expected.arrangement.centers
+    )
+
+
+def test_block_order_solves_the_same_damped_equations(monkeypatch):
+    """Every step, including a shorter retry, balances the forces."""
+    model = model_of(ZIF8)
+    start = disturbed(model, 0.1)
+    model.find_pairs(start)
+    residuals, jacobian = model.residuals(start)
+    normal = jacobian.T @ jacobian
+    gradient = jacobian.T @ residuals
+    monkeypatch.setattr(relaxation, "MAX_DENSE", 0)
+    monkeypatch.setattr(relaxation, "MIN_BLOCKS_FOR_ORDER", 0)
+    order = relaxation._BlockOrder(model.n_motions)
+    diagonal = scipy.sparse.identity(model.n_motions, format="csc")
+    for matrix in (normal, 2 * normal, diagonal, normal):
+        solve = relaxation._damped_solver(matrix, gradient, order)
+        for damping in (0.01, 0.06):
+            step = solve(damping)
+            np.testing.assert_allclose(
+                matrix @ step + damping * step, gradient, rtol=1e-9, atol=1e-9
+            )
+
+
 def test_a_cell_is_held_at_its_smallest_volume():
     model = model_of(MOF5)
     volume = abs(np.linalg.det(model.placed.cell))

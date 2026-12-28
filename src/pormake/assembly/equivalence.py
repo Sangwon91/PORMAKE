@@ -728,6 +728,7 @@ def _keep_nodes(
             kind
             for kind, other in enumerate(bodies)
             if body.shape == other.shape
+            and (not len(body) or abs(body[0, 0] - other[0, 0]) <= 1e-4)
             and np.allclose(body, other, rtol=0, atol=1e-4)
         )
         kinds.append(next(same, len(bodies)))
@@ -747,17 +748,23 @@ def _keep_nodes(
         kind_of[images[:, nodes]],
     )
     cases = np.ravel_multi_index((first, turn, second), (n, n_turns, n))
-    squares = np.zeros(n * n_turns * n)
-    for case in np.unique(cases):
+    # Most pairs of nodes are never images of one another. Store just
+    # the comparisons the operations actually ask for.
+    unique, indices = np.unique(cases, return_inverse=True)
+    squares = np.zeros(len(unique))
+    for i, case in enumerate(unique):
         one, turned, other = np.unravel_index(case, (n, n_turns, n))
         body = bodies[one].copy()
         body[:, :3] = body[:, :3] @ turns[turned * n_translations]
         if len(body) != len(bodies[other]):
-            squares[case] = np.inf
+            squares[i] = np.inf
         elif len(body):
             distances, _ = trees[other].query(
                 body, distance_upper_bound=SAME_ATOM
             )
-            squares[case] = np.sum(distances**2)
+            squares[i] = np.sum(distances**2)
     n_atoms = sum(len(bodies[kind]) for kind in kinds)
-    return squares[cases].sum(axis=1) < SAME_SHAPE**2 * n_atoms
+    return (
+        squares[indices.reshape(cases.shape)].sum(axis=1)
+        < SAME_SHAPE**2 * n_atoms
+    )

@@ -5,12 +5,15 @@ of the nodes of ``uov`` well, and the mirror image of the block fits the others.
 """
 
 import logging
+from types import SimpleNamespace
 
 import numpy as np
 import pytest
 
 import pormake
+from pormake.assembly import cells, mirroring
 from pormake.assembly.fits import superimpose
+from pormake.assembly.several_bonds import IncompatibleJoint
 
 
 @pytest.fixture(params=[True, False], ids=["optimized", "first fit"])
@@ -87,6 +90,25 @@ def test_mirror_image_replaces_a_block_that_fits_clearly_worse(
         "the mirror image of N346" in message
         for message in messages(caplog, logging.INFO)
     )
+
+
+def test_an_impossible_retry_does_not_lose_the_mirrored_build(
+    builder, database, conformer, monkeypatch
+):
+    """The first arrangement can join every bond even if a retry cannot."""
+    arrange = mirroring.arrange_nodes
+    tried = []
+
+    def with_restriction(task, gains, built, net):
+        if all(np.isinf(gain) for gain in gains.values()):
+            tried.append(True)
+            raise IncompatibleJoint("unequal bond counts")
+        return arrange(task, gains, built, net)
+
+    monkeypatch.setattr(mirroring, "arrange_nodes", with_restriction)
+    framework = builder.build_by_type(database.get_topo("uov"), {0: conformer})
+    assert tried
+    assert len(mirrored_nodes(framework, conformer)) == 4
 
 
 def test_hand_is_kept_if_there_is_little_to_gain(builder, database):
@@ -233,6 +255,106 @@ def test_no_arrangement_is_built_twice(database):
     )
     assert info["mirrored"]
     assert len(seen) == len(set(seen))
+
+
+def test_a_shared_draft_settles_only_once(builder, database, monkeypatch):
+    """Allowing mirror images can offer an arrangement already tried."""
+    tried = []
+    settled = []
+    settle = cells._settle
+
+    def same_choices(task, found):
+        tried.append(found.draft)
+        return found
+
+    def record(task, draft):
+        settled.append(draft)
+        return settle(task, draft)
+
+    monkeypatch.setattr(cells, "use_both_hands", same_choices)
+    monkeypatch.setattr(cells, "_settle", record)
+    monkeypatch.setattr(cells, "MIN_GAIN", 0.0)
+    builder.build_by_type(
+        database.get_topo("pcu"),
+        {0: database.get_bb("N16")},
+        {(0, 0): database.get_bb("E14")},
+        max_enlarged_atoms=0,
+    )
+    assert tried
+    assert len(settled) == len(set(map(id, settled)))
+
+
+@pytest.mark.parametrize("first, expected", [(2.17, 2.04), (2.60, 2.43)])
+def test_a_promising_alternative_keeps_the_search_open(
+    monkeypatch, first, expected
+):
+    task = SimpleNamespace(
+        options=SimpleNamespace(may_settle=True),
+        topology=SimpleNamespace(n_slots=540),
+    )
+
+    def draft(before, after):
+        return SimpleNamespace(
+            strain=before,
+            rmsds=np.zeros(1),
+            contact=1.0,
+            located_bbs=[],
+            joint_lengths=[1.0],
+            outcome=SimpleNamespace(strain=after, changed=True),
+        )
+
+    def settle(candidate):
+        return cells.Structure(task, candidate, candidate)
+
+    given = draft(10, 2.43)
+    others = [draft(11, first), draft(12, 2.04), draft(13, 2.06)]
+    monkeypatch.setattr(cells, "list_arrangements", lambda *_: others)
+    found = cells.Found(given, object(), {})
+    result = cells._try_others(settle(given), found, settle)
+    assert result.strain == expected
+
+
+@pytest.mark.parametrize(
+    "changed, error, strain, contact, retry",
+    [
+        (True, 0.4, 105, 0.60, False),
+        (True, 0.4, 101, 0.60, True),
+        (True, 0.4, 105, 0.73, True),
+        (True, 0.2, 105, 0.60, True),
+        (False, 0.4, 105, 0.60, True),
+    ],
+)
+def test_mirror_search_after_a_poor_fit(
+    monkeypatch, changed, error, strain, contact, retry
+):
+    """A poor fit still deserves another try if the new draft helps."""
+    task = SimpleNamespace(
+        topology=SimpleNamespace(n_slots=1500),
+        points={},
+        options=SimpleNamespace(may_settle=True),
+    )
+    given = SimpleNamespace(rmsds=np.array([0.4]), strain=100, contact=0.66)
+    other = SimpleNamespace(
+        rmsds=np.array([error]), strain=strain, contact=contact
+    )
+    first = SimpleNamespace(
+        task=task,
+        draft=SimpleNamespace(outcome=SimpleNamespace(changed=changed)),
+    )
+    found = cells.Found(given, object(), {})
+    both = cells.Found(other, object(), {})
+    monkeypatch.setattr(cells, "use_both_hands", lambda *_: both)
+    monkeypatch.setattr(cells, "list_arrangements", lambda *_: [other])
+    tried = []
+
+    def settle(draft):
+        tried.append(draft)
+        return SimpleNamespace(is_better_than=lambda _: True)
+
+    monkeypatch.setattr(cells, "_try_others", lambda result, *_: result)
+    monkeypatch.setattr(cells, "_suggest_supercell", lambda *_: None)
+    cells._try_both_hands(first, found, settle)
+    assert tried == ([other] if retry else [])
 
 
 def test_mirrored_nodes_that_equal_the_block_are_not_listed(builder, database):

@@ -14,6 +14,7 @@ from pormake.assembly.twist import (
     joint_energy,
     measure_joints,
     preferred_twist,
+    turning_energy,
 )
 
 
@@ -168,6 +169,31 @@ def test_energy_does_not_depend_on_which_block_comes_first(tmp_path, database):
     there, back, _ = facing(second, first)
     assert joint_energy(here, aligned) == pytest.approx(
         joint_energy(there, back), abs=1e-6
+    )
+
+
+def random_tips(rng):
+    """Return a side of a joint with atoms up to 4 angstrom from its axis."""
+    n = rng.integers(1, 9)
+    return Tips(
+        planes=rng.uniform(0, 1) * np.exp(1j * rng.uniform(0, 2 * np.pi)),
+        depths=rng.uniform(-0.5, 2, n),
+        offsets=rng.uniform(0, 4, n) * np.exp(1j * rng.uniform(0, 7, n)),
+        bonds=rng.integers(0, 3, n),
+        numbers=rng.choice([1, 6, 7, 8, 17], n),
+    )
+
+
+@pytest.mark.parametrize("seed", range(20))
+def test_a_turning_group_has_the_energy_of_each_position(seed):
+    """Atoms that never touch are left out, and nothing else is."""
+    rng = np.random.default_rng(seed)
+    here, there = random_tips(rng), random_tips(rng)
+    gap = rng.choice([0.0, 1.0])
+    np.testing.assert_allclose(
+        turning_energy(here, there, gap)(TWISTS),
+        joint_energy(here, there.turned(TWISTS), gap),
+        atol=1e-9,
     )
 
 

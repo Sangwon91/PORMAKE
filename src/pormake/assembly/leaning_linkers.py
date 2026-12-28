@@ -2,7 +2,7 @@
 
 The bend of a linker lies on one side of the line between its neighbors, and
 the search for the least strain would not find its way to another side. So it
-starts once with every combination of sides that some group of operations allows.
+tries several combinations of sides allowed by each group of operations.
 """
 
 import itertools
@@ -338,7 +338,8 @@ class _Bends:
         found: list[Candidate] = []
         ways: list[_Way] = []
         least, n_relaxed = np.inf, 0
-        for sides in _combinations(choices):
+        free = self.model.n if len(members) == 1 else 0
+        for sides in _combinations(choices, free):
             start = self._laid(
                 action, element, placed, dict(zip(bodies, sides, strict=True))
             )
@@ -603,7 +604,7 @@ def _is_falling(path: Path, same: float) -> bool:
 
 
 def _combinations(
-    choices: list[list[NDArray[np.float64]]],
+    choices: list[list[NDArray[np.float64]]], free: int
 ) -> list[tuple[NDArray[np.float64], ...]]:
     """Return which sides are tried together, one for each linker.
 
@@ -611,6 +612,8 @@ def _combinations(
     ----------
     choices : list of list of numpy.ndarray
         The sides of each linker, best guess first.
+    free : int
+        Number of blocks in an unrestricted relaxation, zero for a symmetry.
 
     Returns
     -------
@@ -620,9 +623,14 @@ def _combinations(
     """
     if math.prod(map(len, choices)) <= MAX_COMBINATIONS:
         return [*itertools.product(*choices)]
+    count = max(map(len, choices))
+    if free:
+        # With no symmetry every block moves independently. Charge each
+        # start to the budget, keeping at least the two opposite bends.
+        count = min(count, max(2, MAX_RELAXED_BLOCKS // free))
     return [
         tuple(directions[k % len(directions)] for directions in choices)
-        for k in range(max(map(len, choices)))
+        for k in range(count)
     ]
 
 

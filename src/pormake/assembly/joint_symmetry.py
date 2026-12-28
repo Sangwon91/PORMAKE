@@ -520,7 +520,11 @@ def symmetric_motions(
 
 
 def breaking_motions(
-    action: Action, subgroup: Action, layers: NDArray[np.float64]
+    action: Action,
+    subgroup: Action,
+    layers: NDArray[np.float64],
+    *,
+    max_motions: int | None = None,
 ) -> scipy.sparse.csr_matrix:
     """Return the motions that keep a subgroup but not the whole group.
 
@@ -532,6 +536,8 @@ def breaking_motions(
         Some of these operations.
     layers : numpy.ndarray of shape (d, 3)
         Reciprocal directions along which the cell must not be strained.
+    max_motions : int, optional
+        Return no columns if more motions than this would be needed.
 
     Returns
     -------
@@ -539,7 +545,16 @@ def breaking_motions(
         Orthonormal motions as columns.
     """
     motions = symmetric_motions(subgroup, layers)
-    shared = (symmetric_motions(action, layers).T @ motions).toarray()
+    whole = symmetric_motions(action, layers)
+    # Every motion of the whole group also keeps the subgroup. The
+    # difference in dimensions is the number of directions left over.
+    # Count them before forming a square matrix.
+    if (
+        max_motions is not None
+        and motions.shape[1] - whole.shape[1] > max_motions
+    ):
+        return scipy.sparse.csr_matrix((motions.shape[0], 0))
+    shared = (whole.T @ motions).toarray()
     others = np.eye(motions.shape[1]) - shared.T @ shared
     return scipy.sparse.csr_matrix(motions @ basis_of(others).T)
 

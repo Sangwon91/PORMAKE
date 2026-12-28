@@ -212,11 +212,17 @@ class AtomPairs:
             positions, cell, self._radii + skin / 2, once=True
         )
         bodies = self.atoms.bodies
-        keep = (bodies[first] != bodies[second]) | images.any(axis=1)
-        codes = self._pair_codes(first, second, images)
+        # Most neighbors in a large molecule belong to the same rigid
+        # block. Do not look them up among the bonds between blocks.
+        x, y, z = images.T
+        keep = (bodies[first] != bodies[second]) | ((x | y | z) != 0)
+        between = np.flatnonzero(keep)
+        codes = self._pair_codes(
+            first[between], second[between], images[between]
+        )
         # Looking them up in a sorted list is faster than numpy.isin.
         places = np.searchsorted(self._near, codes)
-        keep &= self._near[places] != codes
+        keep[between] = self._near[places] != codes
         if self._endless:
             # A rod does not overlap with itself further on.
             same = np.flatnonzero(keep & (bodies[first] == bodies[second]))

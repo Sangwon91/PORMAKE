@@ -502,7 +502,7 @@ the older decomposer. Please check these points:
   files. This includes Python in a web browser (Pyodide), where the default integers of NumPy have
   32 bits. Of 420 nets, ten differed between the oldest and the newest supported packages. Rounding
   chose there between equally short cell vectors, equal sides of a linker or equally good motions.
-  A fixed order does that now, and one very strained net is left.
+  A fixed order does that now. Two are left on which the blocks do not fit at all.
 - Differences of 1e-5 Å in the scaled net, as they occur between computers, no longer decide which
   arrangement of linkers is chosen in crowded structures. Of 90 random structures, 5 changed with
   them before, and none does now. One very crowded structure is known that still does.
@@ -515,7 +515,8 @@ the older decomposer. Please check these points:
   with overlapping atoms take up to 2.5 s instead of 0.6 s, because more arrangements are
   compared. Settling adds 0.4 s in the median of 110 random structures, less than 3 s for nine out
   of ten of them, and 16 s for the slowest, which has 9240 atoms. Structures on `mtn`, the net of
-  MIL-101, with 4,700 to 12,800 atoms take 10 to 13 s without settling.
+  MIL-101, with 4,700 to 12,800 atoms take 10 to 13 s without settling. The largest nets of
+  the database take minutes, `mtn-e-a` with its 4,896 slots about six.
 - `Database.serialize()` does nothing but show a `DeprecationWarning`.
 - The logger is called `pormake`; it was `unique_logger`.
 - `NeighborList` is created from given connections, not from atoms and a method name. Its methods
