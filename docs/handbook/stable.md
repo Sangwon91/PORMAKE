@@ -49,9 +49,16 @@ changes that are in no commit.
 
 - **Crystals (1 and 2).** The names of two samples, `third` and `fourth`, are in
   [`tests/data/samples`](../../tests/data/samples/README.md) since before the first run. Composition, bonds and connections are compared by code that uses pymatgen,
-  spglib and networkx, and nothing of PORMAKE but its answers. Accuracy is compared among
-  crystals of the same kind, finite blocks or rods and sheets, and the shares of refusals and of both
-  kinds are reported.
+  spglib and networkx, and nothing of PORMAKE but its answers. A crystal counts as
+  accurate if one of the three builds in [the comparison](verification.md#how-many-crystals-come-out-right)
+  puts every atom except hydrogen within 0.5 Å in all its frameworks. If the file leaves
+  the choice of atoms open, a second attempt accepts the most likely arrangement.
+  Every crystal stays in the denominator, including refusals. For each kind of MOF
+  (finite blocks only, or rods or sheets), subtract the share of accurate builds
+  among the unknown MOFs from that in the development sample. Average the differences
+  in proportion to the numbers of unknown MOFs of each kind. A refusal before the
+  kind is known counts as a miss against the higher development share. In the
+  development sample, divide these misses between the kinds in proportion to their counts.
 - **Everything in the package (4).** Every net gets, on each type of node, the block with the right
   number of connection points that fits best among a few. Every block gets a net. Rods and sheets
   get the nets and linkers of [their index](data-sources.md#what-can-be-built). The bonds of the structure are

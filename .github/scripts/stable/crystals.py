@@ -1,0 +1,571 @@
+"""Measure errors and accuracy on crystals (limits 1 and 2).
+
+Only DecompositionError (unreadable, ambiguous or unsuitable crystal or
+net) and PeriodicBuildError (incompatible periodic blocks) with a reason
+are refusals. An ordinary ValueError in a call made from PORMAKE's own
+answers, an exception in a comparison, and a dead worker all count.
+"""
+
+import argparse
+import ctypes
+import datetime
+import hashlib
+import json
+import math
+import os
+import platform
+import subprocess
+import sys
+import time
+from collections.abc import Sequence
+from concurrent.futures import ThreadPoolExecutor, as_completed
+from dataclasses import asdict, dataclass, field
+from fractions import Fraction
+from itertools import islice
+from pathlib import Path
+from tempfile import TemporaryDirectory
+
+import record
+
+SAMPLES = record.ROOT / "tests/data/samples"
+FINITE = "finite"
+PERIODIC = "rods or sheets"
+DEVELOPMENT = "development"
+MOF = "unknown MOFs"
+COF = "COFs"
+
+
+@dataclass
+class Result:
+    """One crystal, including the first refusal even if a retry worked."""
+
+    kind: str = ""
+    accurate: bool = False
+    refused: list[str] = field(default_factory=list)
+    defects: list[str] = field(default_factory=list)
+    warnings: list[str] = field(default_factory=list)
+    distances: list = field(default_factory=list)
+    seconds: float = 0.0
+
+
+def _refusal(result, stage, error):
+    """An empty message cannot explain a refusal."""
+    text = f"{stage} {type(error).__name__}: {error}"
+    if str(error).strip():
+        result.refused.append(text)
+    else:
+        result.defects.append(text + "no reason given")
+
+
+def _decompose(path, result):
+    """Try the recommended ambiguity option once and no other change."""
+    import pormake as pm
+
+    try:
+        return pm.decompose(path)
+    except pm.DecompositionError as error:
+        _refusal(result, "default", error)
+        if error.options != {"ambiguous": "accept"}:
+            return None
+    try:
+        return pm.decompose(path, ambiguous="accept")
+    except pm.DecompositionError as error:
+        _refusal(result, "retry", error)
+        return None
+
+
+def _attempt(result, stage, operation):
+    """Run an independent check and retain failures from the other stages."""
+    import pormake as pm
+    from pormake.rods_sheets.periodic_builder import PeriodicBuildError
+
+    try:
+        operation()
+    except (pm.DecompositionError, PeriodicBuildError) as error:
+        _refusal(result, stage, error)
+    except Exception as error:  # noqa: BLE001 - every exception is a defect
+        result.defects.append(f"{stage} {type(error).__name__}: {error}")
+
+
+def _build(result, folder, parts, net=None):
+    """Build the whole crystal, or one framework from the types of its net."""
+    import crystal_checks as checks
+
+    import pormake as pm
+
+    if net is None:
+        built = parts.build()
+    else:
+        b = net.blocks_by_type
+        builder = pm.PeriodicBuilder() if net.has_rods else pm.Builder()
+        built = builder.build_by_type(b.topology, b.node_bbs, b.edge_bbs)
+    doubts = pm.find_doubts(built)
+    result.warnings.extend(doubts)
+    edges = checks.check_output(built, folder / "rebuilt.cif", doubts)
+    if net is None:
+        chosen = [
+            i for f in parts.frameworks for i in f.network.part.piece.cells
+        ]
+        checks.same_crystal(
+            built,
+            list(range(len(built.atoms))),
+            parts.net.crystal,
+            chosen,
+            0.001,
+        )
+    else:
+        checks.by_type(built, net, doubts, edges)
+
+
+def measure(path, folder):
+    """Measure one file without importing any PORMAKE code in the parent."""
+    import crystal_checks as checks
+    from crystal_accuracy import accuracy
+
+    import pormake as pm
+
+    pm.log.disable_print()
+    result = Result()
+    parts = _decompose(path, result)
+    if parts is None:
+        if not result.refused and not result.defects:
+            result.defects.append("decompose returned no answer")
+        return result
+    result.kind = (
+        PERIODIC if any(f.has_rods for f in parts.frameworks) else FINITE
+    )
+    result.warnings.extend(parts.warnings)
+    _attempt(
+        result,
+        "CIF",
+        lambda: checks.distances(checks.source(path, parts), parts.crystal),
+    )
+    _attempt(result, "units and net", lambda: checks.decomposition(parts))
+    _attempt(result, "build", lambda: _build(result, folder, parts))
+    for i, net in enumerate(parts.frameworks):
+        _attempt(
+            result,
+            f"by type {i + 1}",
+            lambda net=net: _build(result, folder, parts, net),
+        )
+    _attempt(result, "verify", lambda: accuracy(parts, result))
+    return result
+
+
+def _memory(pid):
+    """Return physical footprint on macOS, resident plus swap on Linux."""
+    if sys.platform == "darwin":
+        # rusage_info_v0 begins with a UUID and ten uint64 fields.
+        usage = (ctypes.c_uint64 * 12)()
+        library = ctypes.CDLL("/usr/lib/libproc.dylib")
+        if library.proc_pid_rusage(pid, 0, ctypes.byref(usage)) == 0:
+            return usage[9]
+        return 0
+    try:
+        status = Path(f"/proc/{pid}/status").read_text()
+    except ProcessLookupError:
+        return 0
+    except FileNotFoundError:
+        if not Path("/proc/self/status").exists():
+            raise RuntimeError(
+                "memory monitoring requires macOS or Linux"
+            ) from None
+        return 0
+    return sum(
+        int(line.split()[1]) * 1024
+        for line in status.splitlines()
+        if line.startswith(("VmRSS:", "VmSwap:"))
+    )
+
+
+def supervise(command, folder, seconds=600, memory=4 * 1024**3):
+    """Give one child a wall time and memory budget, and always reap it."""
+    start = time.monotonic()
+    env = dict(os.environ, OPENBLAS_NUM_THREADS="1", PORMAKE_OFFLINE="1")
+    with (
+        (folder / "log").open("w") as log,
+        subprocess.Popen(
+            command,
+            cwd=Path(__file__).parent,
+            env=env,
+            stdin=subprocess.DEVNULL,
+            stdout=log,
+            stderr=log,
+        ) as process,
+    ):
+        try:
+            while process.poll() is None:
+                if time.monotonic() - start > seconds:
+                    return Result(defects=[f"time limit {seconds:g} s"])
+                if _memory(process.pid) > memory:
+                    return Result(
+                        defects=[f"memory limit {memory / 1024**3:g} GB"]
+                    )
+                time.sleep(0.05)
+        finally:
+            if process.poll() is None:
+                process.kill()
+                process.wait()
+    output = folder / "result.json"
+    if process.returncode or not output.exists():
+        lines = (folder / "log").read_text(errors="replace").splitlines()
+        message = lines[-1][:400] if lines else "no result"
+        return Result(
+            defects=[f"worker exited {process.returncode}, {message}"]
+        )
+    return Result(**json.loads(output.read_text()))
+
+
+def run(path):
+    """Return the measured outcome including startup and teardown time."""
+    start = time.monotonic()
+    with TemporaryDirectory() as directory:
+        result = supervise(
+            [sys.executable, __file__, str(path.resolve()), directory],
+            Path(directory),
+        )
+    result.seconds = round(time.monotonic() - start, 3)
+    return result
+
+
+def _files(data, name, group):
+    """Resolve just the listed names, without scanning either collection."""
+    lines = (SAMPLES / f"{name}.txt").read_text().splitlines()
+    if not lines or len(set(lines)) != len(lines):
+        raise ValueError(f"empty or repeated sample in {name}")
+    core = data / "core-mof-2019-asr"
+    for line in lines:
+        if Path(line).name != line or not line.lower().endswith(".cif"):
+            raise ValueError(f"invalid file name in {name}")
+        folders = (
+            [data / "curated-cofs"]
+            if group == COF
+            else [core / "structure_11660", core / "disorder_360"]
+        )
+        matches = [p / line for p in folders if (p / line).is_file()]
+        if len(matches) != 1:
+            raise ValueError(f"expected one copy of {line}")
+        yield group, matches[0]
+
+
+def cases(options):
+    """Keep the sealed lists closed for every trial."""
+    if options.sample == "tests":
+        return [
+            ("tests", p)
+            for p in sorted((SAMPLES.parent / "crystals").glob("*.cif"))
+        ]
+    files = _files(options.data, "mofs-development", DEVELOPMENT)
+    if options.sample == DEVELOPMENT:
+        return list(islice(files, options.limit))
+    if not options.final:
+        raise ValueError("the sealed samples require --final")
+    development = list(files)
+    unknown = list(_files(options.data, f"mofs-{options.sample}", MOF))
+    cofs = list(_files(options.data, f"cofs-{options.sample}", COF))
+    if {p for _, p in unknown} & {p for _, p in development}:
+        raise ValueError("development and unknown MOFs overlap")
+    return unknown + cofs + development
+
+
+def signature(sample):
+    """Bind checkpoints to this commit, package, program and sample."""
+    if record.git(
+        "status", "--porcelain", "--", "src/pormake", "pyproject.toml"
+    ):
+        raise RuntimeError("commit the changes of the package first")
+    digest = hashlib.sha256()
+    for name in (
+        sample,
+        record.git("rev-parse", "HEAD"),
+        record.hash_sources(),
+        sys.version,
+        platform.platform(),
+    ):
+        digest.update(name.encode())
+    for path in sorted(Path(__file__).parent.glob("*.py")):
+        digest.update(path.read_bytes())
+    return digest.hexdigest()
+
+
+def _resume(path):
+    """Recover complete entries, repairing a last line cut by interruption."""
+    if not path.exists():
+        return {}
+    done = {}
+    with path.open("rb+") as stream:
+        while line := stream.readline():
+            if not line.endswith(b"\n"):
+                stream.truncate(stream.tell() - len(line))
+                break
+            row = json.loads(line)
+            done[row["key"]] = Result(**row["result"])
+    return done
+
+
+def collect(jobs, out, sample, processes):
+    """Run the missing cases and append each result as soon as it arrives."""
+    if not jobs:
+        raise ValueError("empty sample")
+    out.mkdir(parents=True, exist_ok=True)
+    path = out / "crystals.jsonl"
+    program = signature(sample)
+    done = _resume(path)
+    rows = {}
+    with (
+        path.open("a", encoding="utf-8") as stream,
+        ThreadPoolExecutor(processes) as pool,
+    ):
+        pending = {}
+        for group, file in jobs:
+            key = hashlib.sha256(
+                f"{program}:{group}:{file.name}".encode() + file.read_bytes()
+            ).hexdigest()
+            if key in done:
+                rows[group, file.name] = done[key]
+            else:
+                pending[pool.submit(run, file)] = (group, file.name, key)
+        for future in as_completed(pending):
+            group, name, key = pending[future]
+            result = future.result()
+            rows[group, name] = result
+            row = {
+                "group": group,
+                "name": name,
+                "key": key,
+                "result": asdict(result),
+            }
+            stream.write(json.dumps(row, allow_nan=False) + "\n")
+            stream.flush()
+    if signature(sample) != program:
+        raise RuntimeError("the package or measurement changed during the run")
+    return {job: rows[job] for job in sorted(rows)}
+
+
+def _score(hits, total):
+    """Return the two distances from a share to its Wilson 95% limits."""
+    z = 1.959964
+    p = hits / total
+    center = (hits + z * z / 2) / (total + z * z)
+    half = z * math.sqrt(hits * (1 - p) + z * z / 4) / (total + z * z)
+    return p - max(0, center - half), min(1, center + half) - p
+
+
+def _interval(hits, total):
+    """Return a share and its 95% interval with the underlying counts."""
+    if not total:
+        return "0/0, no observations"
+    p = hits / total
+    below, above = _score(hits, total)
+    return (
+        f"{hits}/{total} ({p:.2%}, 95% interval "
+        f"{p - below:.2%} to {p + above:.2%})"
+    )
+
+
+def _notes(group, rows):
+    """Report all refusals, group sizes, accuracies and individual defects."""
+    results = list(rows.values())
+    size = len(results)
+    notes = []
+    for label, count in (
+        (
+            "default refused",
+            sum(
+                any(s.startswith("default ") for s in r.refused)
+                for r in results
+            ),
+        ),
+        ("still refused", sum(bool(r.refused) and not r.kind for r in results)),
+        (
+            "build refused",
+            sum(
+                any(s.startswith("build ") for s in r.refused) for r in results
+            ),
+        ),
+        (
+            "by type refused",
+            sum(
+                any(s.startswith("by type ") for s in r.refused)
+                for r in results
+            ),
+        ),
+        ("within 0.5 Å", sum(r.accurate for r in results)),
+        ("serious defects", sum(bool(r.defects) for r in results)),
+    ):
+        notes.append(f"{group}, {label} {_interval(count, size)}")
+    for kind in (FINITE, PERIODIC):
+        subset = [r for r in results if r.kind == kind]
+        good = sum(r.accurate for r in subset)
+        notes.append(
+            f"{group}, {kind} {_interval(len(subset), size)}. "
+            f"Within 0.5 Å {_interval(good, len(subset))}"
+        )
+    for name, r in rows.items():
+        retry = (
+            " (ambiguous='accept')"
+            if r.kind and any(s.startswith("default ") for s in r.refused)
+            else ""
+        )
+        notes.extend(
+            f"{group}, {name}{retry}, {' '.join(error.split())}"
+            for error in r.defects
+        )
+    return notes
+
+
+def gap(unknown, development, notes=None):
+    """Standardize to the unknown mix. Every trial is in the denominator.
+
+    A refusal before decomposition has no kind. Count it as a miss on
+    the higher reference share for unknowns. Allocate development misses
+    proportionally. Use exact fractions up to the final conversion, since
+    5 points is itself an allowed result.
+
+    For a descriptive 95% interval conditional on the group sizes, combine
+    the Wilson distances in quadrature (Newcombe's method), reversing the
+    two sides for a quantity that enters with a minus sign.
+    """
+    if not unknown or not development:
+        raise ValueError("empty comparison sample")
+    scale = Fraction(sum(bool(r.kind) for r in development), len(development))
+    reference = {}
+    for kind in (FINITE, PERIODIC):
+        group = [r for r in development if r.kind == kind]
+        if not group:
+            raise ValueError(f"no development measurements for {kind}")
+        reference[kind] = sum(r.accurate for r in group), len(group)
+    higher = max(reference, key=lambda k: Fraction(*reference[k]))
+    difference = Fraction()
+    lower, upper = [], []
+    for kind, (hits, total) in reference.items():
+        subset = [r for r in unknown if (r.kind or higher) == kind]
+        if not subset:
+            continue
+        good = sum(r.accurate for r in subset)
+        weight = Fraction(100 * len(subset), len(unknown))
+        difference += weight * (
+            scale * Fraction(hits, total) - Fraction(good, len(subset))
+        )
+        left, right = _score(hits, total)
+        low, high = _score(good, len(subset))
+        lower.extend([weight * scale * left, weight * high])
+        upper.extend([weight * scale * right, weight * low])
+    value = float(difference)
+    if notes is not None:
+        notes.append(
+            f"Difference {value:.2f} points, approximate 95% interval "
+            f"{value - math.hypot(*lower):.2f} to "
+            f"{value + math.hypot(*upper):.2f} at the observed mix."
+        )
+    return value
+
+
+def summarize(rows, final):
+    """Return the two sets of values and notes without deciding the verdict."""
+    if not rows:
+        raise ValueError("empty sample")
+    groups = {
+        k: {n: r for (g, n), r in rows.items() if g == k}
+        for k in (MOF, COF, DEVELOPMENT, "tests")
+    }
+    unknown = list(groups[MOF].values())
+    cofs = list(groups[COF].values())
+    development = list(groups[DEVELOPMENT].values())
+    if final and not cofs:
+        raise ValueError("empty COF sample")
+    first, second = [], []
+    for group, subset in groups.items():
+        if subset:
+            notes = second if group == DEVELOPMENT else first
+            notes.extend(_notes(group, subset))
+    examined = unknown + cofs if final else list(rows.values())
+    errors = sum(bool(r.defects) for r in examined)
+    if not final:
+        first = [
+            "Trial only. The comparison needs both MOF samples.",
+            *first,
+            *second,
+        ]
+    return [
+        (
+            1,
+            {
+                "MOFs": len(unknown) if final else len(development),
+                "COFs": len(cofs),
+                "serious defects": errors,
+            },
+            first,
+        ),
+        (
+            2,
+            {
+                "unknown MOFs": len(unknown),
+                "MOFs of the development": len(development),
+                "points below the development": gap(
+                    unknown, development, second
+                )
+                if final
+                else None,
+            },
+            second,
+        ),
+    ]
+
+
+def main(arguments: Sequence[str]) -> None:
+    """Measure development or test crystals, or open one sealed sample."""
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--out", type=Path, required=True)
+    parser.add_argument("--data", type=Path)
+    parser.add_argument(
+        "--sample",
+        choices=[DEVELOPMENT, "tests", "third", "fourth"],
+        default=DEVELOPMENT,
+    )
+    parser.add_argument("--final", action="store_true")
+    parser.add_argument("--limit", type=int)
+    parser.add_argument("--processes", type=int, default=2)
+    options = parser.parse_args(arguments)
+    if options.final != (options.sample in ("third", "fourth")):
+        parser.error("--sample third or fourth requires --final and vice versa")
+    if options.final and options.limit is not None:
+        parser.error("a final measurement cannot use --limit")
+    if options.sample != "tests" and not options.data:
+        parser.error("--data is required for the MOF and COF collections")
+    if options.processes < 1 or (
+        options.limit is not None and options.limit < 1
+    ):
+        parser.error("--limit and --processes must be positive")
+    if options.sample == DEVELOPMENT and options.limit is None:
+        options.limit = 60
+    jobs = cases(options)
+    out = options.out
+    rows = collect(
+        jobs[: options.limit], out, options.sample, options.processes
+    )
+    for number, values, notes in summarize(rows, options.final):
+        if options.final:
+            record.write_outcome(out, number, values, notes)
+        else:
+            outcome = record.Outcome(
+                number,
+                values,
+                record.git("rev-parse", "HEAD"),
+                record.hash_sources(),
+                f'make stable ARGS="crystals {" ".join(arguments)}"',
+                platform.python_version(),
+                platform.platform(),
+                datetime.datetime.now(datetime.UTC).date().isoformat(),
+                notes,
+            )
+            text = json.dumps(asdict(outcome), ensure_ascii=False, indent=2)
+            (out / f"trial-{number}.json").write_text(
+                text + "\n", encoding="utf-8"
+            )
+
+
+if __name__ == "__main__":
+    folder = Path(sys.argv[2])
+    answer = measure(Path(sys.argv[1]), folder)
+    (folder / "result.json").write_text(json.dumps(asdict(answer)))
