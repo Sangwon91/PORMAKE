@@ -22,7 +22,7 @@ from .input_checks import check_function
 type Normalization = Callable[[ArrayLike], ArrayLike]
 
 
-def checked(function: Normalization | None) -> Normalization | None:
+def check_normalization(function: Normalization | None) -> Normalization | None:
     """Return the function that a block or net was given to keep.
 
     It is not called before a build, so a wrong object would fail far from here.
