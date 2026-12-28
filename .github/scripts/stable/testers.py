@@ -527,11 +527,13 @@ def count_rounds(rounds: Sequence[Round]) -> dict[str, float]:
 def choose_crystals(crystals: Path, seed: str) -> list[Path]:
     """Return some crystals for a tester, the same ones for the same ``seed``.
 
-    Raises ``ValueError`` if there are none, or if one is in a sample, which nobody may open.
+    Raises ``ValueError`` if there are none, or if one is in a sample of unknown
+    crystals, which nobody may open.
     """
     kept = {
         line.strip()
         for sample in SAMPLES.glob("*.txt")
+        if not sample.stem.endswith("-development")
         for line in sample.read_text("utf-8").splitlines()
     }
     files = sorted(crystals.glob("*.cif"))

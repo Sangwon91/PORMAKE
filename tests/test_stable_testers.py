@@ -490,10 +490,13 @@ def test_a_script_gets_what_its_tester_got(program, tmp_path, monkeypatch):
 
 def test_no_tester_gets_a_crystal_of_a_sample(program, tmp_path):
     """Their names are all that anybody may know of them before the measurement."""
-    names = (ROOT / "tests/data/samples/mofs-fourth.txt").read_text("utf-8")
+    names, known = (
+        (ROOT / f"tests/data/samples/mofs-{name}.txt").read_text("utf-8")
+        for name in ("fourth", "development")
+    )
     with pytest.raises(ValueError, match=r"no \.cif files"):
         program.choose_crystals(tmp_path, "round-1 tester-1")
-    for name in ("one.cif", "two.cif"):
+    for name in ("one.cif", known.splitlines()[0]):
         (tmp_path / name).touch()
     assert len(program.choose_crystals(tmp_path, "round-1 tester-1")) == 2
     (tmp_path / names.splitlines()[0]).touch()

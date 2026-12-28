@@ -700,16 +700,18 @@ class Worker:
                 reason="time" if elapsed > seconds else "memory",
             )
             self.close()
-        elif self.pipe.poll():
+        else:
+            # Windows reports a dead worker when it looks into the pipe,
+            # the others when they read from it.
             try:
+                if not self.pipe.poll():
+                    return None
                 result = self.pipe.recv()
             except (EOFError, ConnectionError):
                 result = Result(
                     self.case, reason=f"worker exited ({self.process.exitcode})"
                 )
                 self.close()
-        else:
-            return None
         self.case = None
         result.seconds, result.gb = elapsed, self.peak
         return result

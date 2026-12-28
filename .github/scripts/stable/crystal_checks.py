@@ -1,0 +1,907 @@
+"""Independent checks of the CIF, decomposition and two kinds of rebuild.
+
+Only the objects returned to a user enter here. In particular no routine for
+symmetry, bonding, matching or graph traversal comes from PORMAKE.
+"""
+
+import re
+from collections import Counter, defaultdict
+from fractions import Fraction
+from itertools import pairwise
+from pathlib import Path
+
+import networkx as nx
+import numpy as np
+from pymatgen.analysis.molecule_structure_comparator import CovalentRadius
+from pymatgen.core import Composition, Element, Lattice, Structure
+from pymatgen.io.cif import CifBlock, CifParser, str2float
+from scipy.spatial import cKDTree
+
+
+class Difference(Exception):
+    """An answer disagrees with the file or with another answer."""
+
+
+def require(ok, reason):
+    """Keep checking even when Python assertions are switched off."""
+    if not ok:
+        raise Difference(reason)
+
+
+def _orbit(positions, cell, tolerance):
+    """Count symmetry copies of one site once, averaging roundoff at a face."""
+    graph = nx.Graph()
+    graph.add_nodes_from(range(len(positions)))
+    delta = positions[:, None] - positions
+    delta -= np.rint(delta)
+    near = np.linalg.norm(delta @ cell, axis=2) < tolerance
+    graph.add_edges_from(zip(*np.where(np.triu(near, 1)), strict=True))
+    for group in nx.connected_components(graph):
+        i = next(iter(group))
+        yield positions[i] - delta[i, list(group)].mean(axis=0)
+
+
+def read_sites(path: Path):
+    """Use pymatgen's CIF reader before it combines disordered sites.
+
+    Count rows separately even if two alternative elements share a position.
+    Keep fractional coordinates as written, without snapping to thirds.
+    """
+    parser = CifParser(path, frac_tolerance=0)
+    name, data = next(
+        (k, v) for k, v in parser.as_dict().items() if "_atom_site_fract_x" in v
+    )
+    block = CifBlock(data, [], name)
+    lattice = parser.get_lattice(block)
+    operations = parser.get_symops(block)
+    columns = [data[f"_atom_site_fract_{a}"] for a in "xyz"]
+    symbols = data.get("_atom_site_type_symbol") or data["_atom_site_label"]
+    labels = data.get("_atom_site_label") or [
+        f"{symbol}{n + 1}" for n, symbol in enumerate(symbols)
+    ]
+    occupancy = data.get("_atom_site_occupancy", ["1"] * len(labels))
+    flags = data.get("_atom_site_calc_flag", [""] * len(labels))
+    sites, skipped = [], Counter()
+    for label, symbol, share, flag, *xyz in zip(
+        labels, symbols, occupancy, flags, *columns, strict=True
+    ):
+        fraction = 1 if share in ("?", ".") else str2float(share)
+        if fraction <= 0 or flag.lower() == "dum" or set(xyz) & {"?", "."}:
+            skipped[label, ""] += 1
+            continue
+        element = Element(symbol[:2] if symbol[1:2].islower() else symbol[0])
+        coords = list(map(str2float, xyz))
+        positions = np.array([op.operate(coords) for op in operations])
+        if len(positions) > 1:
+            positions = _orbit(positions, lattice.matrix, 0.1)
+        sites.extend((label, element.symbol, x) for x in positions)
+    return lattice, sites, skipped, data
+
+
+def _match(expected, actual, cell, tolerance):
+    """Match each atom to a periodic position, preserving multiplicity."""
+    names, points = zip(*expected, strict=True)
+    identifiers = {key: i for i, key in enumerate(dict.fromkeys(names))}
+    labels, places = zip(*actual, strict=True)
+    require(set(labels) <= identifiers.keys(), "wrong element or label")
+    tree = cKDTree(
+        np.c_[
+            np.mod(points, 1).clip(max=1 - 1e-15),
+            [identifiers[k] for k in names],
+        ],
+        boxsize=[1, 1, 1, 0],
+    )
+    _, indices = tree.query(
+        np.c_[np.mod(places, 1), [identifiers[k] for k in labels]]
+    )
+    require(len(set(indices)) == len(indices), "atom used twice")
+    require(
+        all(names[i] == key for i, key in zip(indices, labels, strict=True)),
+        "wrong element or label at site",
+    )
+    delta = np.array(places) - np.array(points)[indices]
+    errors = np.linalg.norm((delta - np.rint(delta)) @ cell, axis=1)
+    worst = np.argmax(errors)
+    require(
+        errors[worst] <= tolerance,
+        f"moved atom {labels[worst]} by {errors[worst]:.5g} Å",
+    )
+    return indices
+
+
+def _crowded(near, symbols, radii):
+    """Return the neighbors of every C or F that has too many of them.
+
+    The hydrogens of two alternative groups can share one carbon. It then
+    has a fifth neighbor: S at 1.98 Å in 19170N2, Cl at 2.01 Å in 20441N3.
+    A fluorine has a second one beside phosphorus, another F at 1.30 Å in
+    GIWCOF. So allow 0.3 Å more than the radii, except for metals.
+    """
+    most = {"C": 4, "F": 1}
+    around = defaultdict(set)
+    for i, j, _, length in near:
+        margin = 0 if Element(symbols[j]).is_metal else 0.3
+        if symbols[i] in most and length < radii[i] + radii[j] + margin:
+            around[i].add(j)
+    crowded = [
+        i for i, found in around.items() if len(found) > most[symbols[i]]
+    ]
+    return {j for i in crowded for j in (i, *around[i])}
+
+
+def _closest(one, other, total):
+    """Return the length below which two atoms cannot both be there.
+
+    Multiple bonds between C, N and O are as short as 80% of the radii.
+    Two atoms of any other element have no such bond. In DACSEI two
+    positions of Se are 1.95 Å apart, while a Se-Se bond has 2.3 Å.
+    """
+    if one != other:
+        return 0.8 * total
+    return {"H": 1.2, "C": 0.8 * total, "N": 0.8 * total, "O": 0.8 * total}.get(
+        one, 0.9 * total
+    )
+
+
+def _alternatives(structure, symbols, missing):
+    """Find clashes and competing partners of H, even when H was kept.
+
+    Two hydrogens on alternative groups can be just 1.17 Å apart
+    (ASANAL). In AQEGUY a hydrogen is 0.84 Å from O and 0.97 Å from C.
+    A hydrogen belongs to the nearest other atom even if that is 1.25 Å
+    away (21192N2).
+    """
+    graph = nx.Graph()
+    graph.add_nodes_from(missing)
+    owners = defaultdict(list)
+    nearest = {}
+    radii = np.array([CovalentRadius.radius[s] for s in symbols])
+    lists = structure.get_neighbor_list(2 * max(radii) + 0.3)
+    near = [pair for pair in zip(*lists, strict=True) if pair[0] != pair[1]]
+    evidence = _crowded(near, symbols, radii)
+    for i, j, _, length in near:
+        total = radii[i] + radii[j]
+        if length < _closest(symbols[i], symbols[j], total):
+            evidence.add(i)
+        if length < total + 0.12 and i in missing and j in missing:
+            graph.add_edge(i, j)
+        if symbols[i] == "H" != symbols[j]:
+            nearest[i] = min(nearest.get(i, (1.4, i)), (length, j))
+            if length < total + 0.12:
+                owners[i].append(j)
+    for h, (_, owner) in nearest.items():
+        if h in missing and owner in missing:
+            graph.add_edge(h, owner)
+    for h, neighbors in owners.items():
+        if len(neighbors) > 1:
+            evidence.update([h, *neighbors])
+    return graph, evidence
+
+
+def _omissions(lattice, sites, data, kept):
+    """Look for evidence of disorder in each omitted group in the file.
+
+    A carbon and its hydrogens can be omitted together. Join just the
+    omitted sites along possible bonds. At least one must be partial,
+    too close to another site, or involved in a clash over a hydrogen.
+    At 80% of the sum of the radii we include the O-O alternatives at
+    1.05 Å in AQEGUY but keep the N-O bonds in a nitrate.
+    """
+    missing = set(range(len(sites))) - set(kept)
+    if not missing:
+        return
+    labels, symbols, positions = zip(*sites, strict=True)
+    partial = {
+        label
+        for label, share in zip(
+            data.get("_atom_site_label", []),
+            data.get("_atom_site_occupancy", []),
+            strict=False,
+        )
+        if share not in ("?", ".") and str2float(share) < 1
+    }
+    structure = Structure(lattice, symbols, positions)
+    graph, evidence = _alternatives(structure, symbols, missing)
+    evidence.update(i for i in missing if labels[i] in partial)
+    for group in nx.connected_components(graph):
+        require(
+            group & evidence, f"unsupported omission of {labels[min(group)]}"
+        )
+
+
+def _molecule(crystal, item):
+    """Every connected copy of a guest or counterion must be finite."""
+    chosen = set(item.atoms)
+    edges = []
+    for (i, j), step in pairs(crystal):
+        if i in chosen or j in chosen:
+            require(i in chosen and j in chosen, "bond leaves a molecule")
+            edges.append(bond(i, j, step))
+    require(
+        _periodicity(chosen, edges, connected=False) == 0,
+        f"periodic {item.kind} reported as a molecule",
+    )
+
+
+def source(path, parts):
+    """Account for each input atom, including ions, guests and omitted sites."""
+    lattice, sites, left, data = read_sites(path)
+    c = parts.crystal
+    require(
+        np.allclose(
+            lattice.parameters, c.atoms.cell.cellpar(), atol=1e-6, rtol=0
+        ),
+        "different input cell",
+    )
+    names = list(zip(c.labels, c.atoms.symbols, strict=True))
+    index = _match(
+        [((label, element), pos) for label, element, pos in sites],
+        list(zip(names, c.atoms.get_scaled_positions(wrap=False), strict=True)),
+        lattice.matrix,
+        1e-4,
+    )
+    left.update((label, symbol) for label, symbol, _ in sites)
+    left.subtract(names)
+    omitted = Counter()
+    for entry in parts.set_aside:
+        require(
+            entry.reason.strip() and entry.count > 0, "unexplained omission"
+        )
+        omitted[entry.label, entry.symbol] += entry.count
+    require(
+        left == omitted,
+        f"unaccounted sites {list((left - omitted).items())[:3]}",
+    )
+    _omissions(lattice, sites, data, index)
+    counted = []
+    for item in parts.contents:
+        if item.kind != "left out":
+            formula = Composition(item.formula) * item.count
+            elements = Counter(names[i][1] for i in item.atoms)
+            require(formula.as_dict() == elements, f"wrong {item.kind} formula")
+        if item.kind in ("framework", "guest", "ion"):
+            counted.extend(item.atoms)
+        if item.kind in ("guest", "ion"):
+            _molecule(c, item)
+    require(sorted(counted) == list(range(len(names))), "inventory differs")
+    positions = np.array([sites[i][2] for i in index])
+    # Keep the cell images to which the reported bonds refer.
+    raw = c.atoms.get_scaled_positions(wrap=False)
+    positions += np.rint(raw - positions)
+    return Structure(lattice, list(c.atoms.symbols), positions)
+
+
+def bond(i, j, image):
+    """Represent either direction of a bond by the same endpoints and image."""
+    return min((i, j, *image), (j, i, *(-int(x) for x in image)))
+
+
+def pairs(answer):
+    """Yield atom indices and lattice translations in the reported order."""
+    return zip(answer.bonds.tolist(), answer.bond_images.tolist(), strict=True)
+
+
+def _donors(actual, symbols):
+    """Index bonded donors by their atom and exact lattice image."""
+    adjacent = defaultdict(set)
+    for i, j, *image in actual:
+        if symbols[j] in ("N", "O", "F", "S", "Cl", "Br", "I", "Se"):
+            adjacent[i].add((j, *image))
+        if symbols[i] in ("N", "O", "F", "S", "Cl", "Br", "I", "Se"):
+            adjacent[j].add((i, *np.negative(image)))
+    return adjacent
+
+
+def _chelated(adjacent, i, j, step):
+    """Two common donors screen, for example, P from Pr in GAJZAU."""
+    other = {(k, *(image + step)) for k, *image in adjacent[j]}
+    return len(adjacent[i] & other) >= 2
+
+
+def distances(structure, crystal):
+    """Check unequivocal bonds, leaving the middle range undecided.
+
+    Distances minus the Cordero radii in pymatgen, in Å, for the first 60
+    development MOFs: 99% of 13,573 nonmetal bonds were below +0.11,
+    with a maximum of +0.31. For 2,995 metal to nonmetal bonds these
+    numbers were +0.52 and +0.58 (Ag-O in BEKYUM). Allow up to +0.45
+    and +0.85 respectively before calling a bond impossible. Require a
+    bond below +0.12 for nonmetals and +0.08 for metal donors. Distances
+    alone cannot distinguish metal-metal bonds, carbon behind a chelating
+    group (Gd-C at +0.13 in ADEGIA), hydrides or H-H contacts. Hydrogen
+    in a disordered group can be close to two carbons (BEGDEY). Require
+    a bond to one of the close partners in such a case.
+    """
+    symbols = [s.specie.symbol for s in structure]
+    radii = np.array([CovalentRadius.radius[s] for s in symbols])
+    metals = np.array([Element(s).is_metal for s in symbols])
+    actual = Counter(bond(*ij, step) for ij, step in pairs(crystal))
+    require(all(n == 1 for n in actual.values()), "duplicate bond")
+    donors = _donors(actual, symbols)
+    for i, j, *step in actual:
+        distance = structure.get_distance(i, j, jimage=step)
+        limit = radii[i] + radii[j] + (0.85 if metals[i] or metals[j] else 0.45)
+        require(
+            0 < distance <= limit,
+            f"surplus bond {symbols[i]}{i}-{symbols[j]}{j}, {distance:.3f} Å",
+        )
+    first, second, images, lengths = structure.get_neighbor_list(
+        2 * radii.max() + 0.12
+    )
+    close = lengths < radii[first] + radii[second] + np.where(
+        metals[first] | metals[second], 0.08, 0.12
+    )
+    hydrogen = defaultdict(set)
+    for k in np.flatnonzero(close):
+        i, j = int(first[k]), int(second[k])
+        if metals[i] and metals[j]:
+            continue
+        elements = {symbols[i], symbols[j]}
+        if (metals[i] or metals[j]) and (
+            "H" in elements or _chelated(donors, i, j, images[k])
+        ):
+            continue
+        key = bond(i, j, images[k].astype(int))
+        if "H" in elements:
+            if symbols[i] == "H" and symbols[j] != "H":
+                hydrogen[i].add(key)
+        else:
+            require(
+                key in actual,
+                f"missing bond {symbols[i]}{i}-{symbols[j]}{j} "
+                f"at {lengths[k]:.3f} Å",
+            )
+    for h, options in hydrogen.items():
+        require(any(key in actual for key in options), f"missing bond at H{h}")
+
+
+def framework_atoms(parts):
+    """Return the indices of the frameworks in the cell of the file."""
+    return [i for c in parts.contents if c.kind == "framework" for i in c.atoms]
+
+
+def same_crystal(whole, chosen, reference, indices, tolerance):
+    """Fold a cell onto another and compare all atoms and bonds with images.
+
+    Rods can have shorter periods than the input cell. Each image of a
+    primitive atom and of each of its bonds must occur equally often.
+    """
+    cell = reference.atoms.cell.array
+    transform = whole.atoms.cell.array @ np.linalg.inv(cell)
+    basis = np.rint(transform).astype(int)
+    copies = abs(round(np.linalg.det(basis)))
+    require(
+        copies > 0 and np.allclose(transform, basis, atol=1e-6),
+        "cells are not commensurate",
+    )
+    scaled = reference.atoms.positions[indices] @ np.linalg.inv(cell)
+    xyz = whole.atoms.positions[chosen] @ np.linalg.inv(cell)
+    tree = cKDTree((scaled % 1).clip(max=1 - 1e-15), boxsize=1)
+    _, mapping = tree.query(xyz)
+    require(
+        Counter(mapping) == dict.fromkeys(range(len(indices)), copies),
+        "missing or repeated framework atom",
+    )
+    moved = xyz - scaled[mapping]
+    steps = np.rint(moved).astype(int)
+    require(
+        np.linalg.norm((moved - steps) @ cell, axis=1).max() < tolerance,
+        "moved framework atom",
+    )
+    target = np.array(indices)[mapping]
+    require(
+        np.array_equal(
+            whole.atoms.numbers[chosen], reference.atoms.numbers[target]
+        ),
+        "wrong element",
+    )
+    place = dict(zip(chosen, target.tolist(), strict=True))
+    shifts = dict(zip(chosen, steps, strict=True))
+    found = Counter()
+    for (i, j), image in pairs(whole):
+        if i in place or j in place:
+            delta = shifts[j] - shifts[i] + image @ basis
+            found[bond(place[i], place[j], delta)] += 1
+    wanted = Counter()
+    selected = set(indices)
+    for (i, j), image in pairs(reference):
+        if i in selected or j in selected:
+            wanted[bond(i, j, image)] += copies
+    require(found == wanted, "different framework bonds or images")
+
+
+def _periodic(delta, periods):
+    """Is delta an integer combination of the periods of two units?"""
+    if not np.any(delta):
+        return True
+    if not periods:
+        return False
+    # Lattice membership by the gcd of the maximal minors, also for
+    # intersecting rods with a redundant period.
+    from itertools import combinations
+
+    rank = np.linalg.matrix_rank(periods)
+
+    def index(rows):
+        """Return the gcd of minors of the given rank."""
+        minors = [
+            abs(round(np.linalg.det(np.array(group)[:, cols])))
+            for group in combinations(rows, rank)
+            for cols in combinations(range(3), rank)
+        ]
+        return np.gcd.reduce(minors)
+
+    more = [*periods, delta]
+    return np.linalg.matrix_rank(more) == rank and index(more) == index(periods)
+
+
+def _joint(c, fragments, start, end, pair):
+    """Trace a step of a net through its cut ends to one crystal bond."""
+    f, a = start
+    g, b = end
+    left, right = fragments[f], fragments[g]
+    p, q = left.ends[pair[0]], right.ends[pair[1]]
+    require(p.bond == q.bond and p.side != q.side, "wrong connection in net")
+    i, j = c.bonds[p.bond]
+    step = c.bond_images[p.bond]
+    if p.side:
+        i, j, step = j, i, -step
+    diff = np.array(a) + left.cell_of[i] + step - b - right.cell_of[j]
+    require(
+        _periodic(diff, left.lattice + right.lattice),
+        f"wrong connection in net at bond {p.bond}, offset {diff}",
+    )
+    return p.bond
+
+
+def _edges(c, network):
+    """Compare every edge, through each intermediate linker, with the cuts."""
+    fragments = network.part.fragments
+    visited = list(network.vertices)
+    used = Counter()
+    for edge in network.edges:
+        i, j = (network.vertices[n] for n in edge.ends)
+        path = [
+            (i, (0, 0, 0)),
+            *((s.fragment, s.cell) for s in edge.steps),
+            (j, edge.cell),
+        ]
+        visited.extend(s.fragment for s in edge.steps)
+        for (start, end), group in zip(pairwise(path), edge.bonds, strict=True):
+            require(group, "empty connection in net")
+            for pair in group:
+                used[_joint(c, fragments, start, end, pair)] += 1
+    require(
+        sorted(visited) == list(range(len(fragments))),
+        "net omits or repeats units",
+    )
+    ends = Counter((e.bond, e.side) for f in fragments for e in f.ends)
+    require(
+        ends == Counter((b, s) for b in used for s in (0, 1))
+        and all(n == 1 for n in used.values()),
+        "missing or repeated net connection",
+    )
+    cells = np.array([edge.cell for edge in network.edges]).reshape(-1, 3)
+    require(
+        np.array_equal(network.images @ network.basis, cells),
+        "wrong connection in net coordinates",
+    )
+    return set(used)
+
+
+def _positions(c, fragment, member):
+    """Locate the block's atoms and the midpoint of each cut in this copy."""
+    cell = c.atoms.cell.array
+    positions = c.atoms.positions
+    actual = (
+        positions[member.atoms]
+        + np.array([fragment.cell_of[i] for i in member.atoms]) @ cell
+    )
+    groups = defaultdict(list)
+    for point, end in zip(fragment.point_of, fragment.ends, strict=True):
+        i, j = c.bonds[end.bond]
+        mid = (positions[i] + positions[j] + c.bond_images[end.bond] @ cell) / 2
+        offset = (
+            fragment.cell_of[i]
+            if not end.side
+            else (fragment.cell_of[j] - c.bond_images[end.bond])
+        )
+        groups[point].append(mid + offset @ cell)
+    require(sorted(member.points) == sorted(groups), "wrong connection points")
+    targets = np.vstack(
+        [actual, *(np.mean(groups[p], axis=0) for p in member.points)]
+    )
+    lattice = np.array(fragment.lattice).reshape(-1, 3) @ cell
+    return targets, lattice
+
+
+def _turn(parts, unit):
+    """Fit the representative block and its periods to the crystal."""
+    first = unit.members[0]
+    net = parts.frameworks[first.part]
+    fragment = net.network.part.fragments[first.fragment]
+    target, lattice = _positions(net.crystal, fragment, first)
+    atoms = unit.block.atoms
+    before = np.vstack(
+        (
+            atoms.positions - atoms.positions.mean(axis=0),
+            atoms.cell.array[atoms.pbc],
+        )
+    )
+    after = np.vstack((target - target.mean(axis=0), lattice))
+    # Force a proper rotation. For a planar block the last axis is free.
+    u, _, vt = np.linalg.svd(before.T @ after)
+    u[:, -1] *= np.sign(np.linalg.det(u @ vt))
+    turn = u @ vt
+    require(
+        np.allclose(before @ turn, after, atol=1e-5, rtol=0),
+        f"moved atom or point in {unit.name}",
+    )
+    return turn
+
+
+def _block(c, fragment, unit, member, turn):
+    """Match elements, internal bonds and anchors of a representative copy."""
+    block = unit.block
+    real = np.flatnonzero(block.atoms.numbers)
+    points = np.flatnonzero(block.atoms.numbers == 0)
+    require(
+        sorted(member.atoms) == sorted(fragment.atoms)
+        and np.array_equal(
+            c.atoms.numbers[member.atoms], block.atoms.numbers[real]
+        ),
+        f"wrong atoms in {unit.name}",
+    )
+    atoms = dict(zip(real, member.atoms, strict=True))
+    ends = dict(zip(points, member.points, strict=True))
+    target, lattice = _positions(c, fragment, member)
+    rotation = turn @ member.matrix
+    delta = block.atoms.positions @ rotation - target
+    if len(lattice):
+        delta -= np.rint((delta - delta[0]) @ np.linalg.pinv(lattice)) @ lattice
+    gap = np.linalg.norm(delta - delta.mean(axis=0), axis=1)
+    require(
+        np.all(gap <= np.where(block.atoms.numbers == 1, 1.0, 0.5) + 1e-6),
+        f"moved {unit.name} atom or point by {max(gap):.4g} Å",
+    )
+    expected = Counter(
+        (c.bonds[e.bond, e.side], p)
+        for e, p in zip(fragment.ends, fragment.point_of, strict=True)
+    )
+    inner, cut = Counter(), Counter()
+    inverse = np.linalg.inv(c.atoms.cell.array)
+    for k, (a, b) in enumerate(block.bonds):
+        if a in ends:
+            a, b = b, a
+        if b in ends:
+            cut[atoms[a], ends[b]] += 1
+        else:
+            i, j = atoms[a], atoms[b]
+            if len(lattice):
+                vector = block.bond_vectors[k] @ rotation
+                shift = vector + c.atoms.positions[i] - c.atoms.positions[j]
+                image = np.rint(shift @ inverse).astype(int)
+            else:
+                image = np.subtract(fragment.cell_of[j], fragment.cell_of[i])
+            inner[bond(i, j, image)] += 1
+    require(expected == cut, f"wrong anchor bonds in {unit.name}")
+    return inner
+
+
+def decomposition(parts):
+    """Check that the units and their net partition the framework exactly."""
+    c = parts.net.crystal
+    chosen = []
+    turns = {unit: _turn(parts, unit) for unit in parts.units}
+    members = []
+    for net in parts.frameworks:
+        network = net.network
+        fragments = network.part.fragments
+        indices = list(network.part.piece.cells)
+        require(
+            sorted(i for f in fragments for i in f.atoms) == sorted(indices),
+            "missing or repeated atom in units",
+        )
+        chosen.extend(indices)
+        cut = _edges(c, network)
+        internal = Counter()
+        for fragment, (unit, member) in zip(fragments, net.units, strict=True):
+            members.append(member)
+            internal.update(_block(c, fragment, unit, member, turns[unit]))
+        selected = set(indices)
+        expected = Counter(
+            bond(i, j, c.bond_images[b])
+            for b, (i, j) in enumerate(c.bonds)
+            if i in selected and b not in cut
+        )
+        require(internal == expected, "different internal bonds")
+    same_crystal(parts.crystal, framework_atoms(parts), c, chosen, 0.051)
+    copies = len(framework_atoms(parts)) // len(chosen)
+    require(
+        Counter(members) == Counter(m for u in parts.units for m in u.members)
+        and all(u.count == copies * len(u.members) for u in parts.units),
+        "wrong number of copies",
+    )
+    return chosen
+
+
+def _neighborhoods(answer, chosen):
+    """Count elements and the elements bonded to each atom in one cell."""
+    elements = list(answer.atoms.symbols)
+    graph = nx.MultiGraph()
+    graph.add_nodes_from(chosen)
+    for i, j in answer.bonds:
+        if i in graph or j in graph:
+            require(i in graph and j in graph, "bond leaves the framework")
+            graph.add_edge(i, j)
+    return Counter(
+        (
+            elements[i],
+            tuple(
+                sorted(
+                    elements[j]
+                    for j in graph[i]
+                    for _ in range(len(graph[i][j]) * (1 + (i == j)))
+                )
+            ),
+        )
+        for i in graph
+    )
+
+
+def _totals(neighbors, scale):
+    """Count atoms and directed bonds per common number of atoms."""
+    elements, edges = Counter(), Counter()
+    for (symbol, around), count in neighbors.items():
+        elements[symbol] += scale * count
+        for partner in around:
+            edges[tuple(sorted((symbol, partner)))] += scale * count
+    return elements, edges
+
+
+def _periodicity(chosen, edges, connected=True):
+    """Find the dimension of the lattice generated by walks between copies."""
+    graph = nx.Graph()
+    graph.add_nodes_from(chosen)
+    for i, j, *image in edges:
+        graph.add_edge(i, j, start=i, image=np.array(image))
+    offset = {}
+    for group in nx.connected_components(graph):
+        require(not connected or not offset, "disconnected framework")
+        root = next(iter(group))
+        offset[root] = np.zeros(3, dtype=int)
+        for i, j in nx.bfs_edges(graph, root):
+            edge = graph[i][j]
+            sign = 1 if edge["start"] == i else -1
+            offset[j] = offset[i] + sign * edge["image"]
+    cycles = [offset[i] + image - offset[j] for i, j, *image in edges]
+    return np.linalg.matrix_rank(cycles) if cycles else 0
+
+
+def _warned_change(before, after, metals):
+    """Allow only exchanges of a donor for carbon at a named metal."""
+    atom, old = before
+    symbol, new = after
+    if atom != symbol:
+        return False
+    lost = Counter(old) - Counter(new)
+    gained = Counter(new) - Counter(old)
+    if atom in metals:
+        return len(old) == len(new) and set(gained) <= {"C"}
+    if atom == "C":
+        return not lost and set(gained) <= metals
+    return not gained and set(lost) <= metals
+
+
+def _neighbors_match(before, after, metals):
+    """Pair all changed neighborhoods with allowed replacements.
+
+    Several different donor environments may become the same environment.
+    Match the counts in a common number of formula units by a flow.
+    """
+    if before == after:
+        return True
+    if not metals:
+        return False
+    graph = nx.DiGraph()
+    old, new = before - after, after - before
+    for a, count in old.items():
+        graph.add_edge("start", (0, a), capacity=count)
+        for b in new:
+            if _warned_change(a, b, metals):
+                graph.add_edge((0, a), (1, b), capacity=count)
+    for b, count in new.items():
+        graph.add_edge((1, b), "end", capacity=count)
+    return nx.maximum_flow_value(graph, "start", "end") == old.total()
+
+
+def by_type(built, net, warnings, edges=None):
+    """Compare a single net per chemical formula, allowing a new cell.
+
+    The by-type builder can turn asymmetric blocks or exchange arms, so
+    the atom numbers and the order of the neighbors need not agree.
+    """
+    chosen = net.network.part.piece.cells
+    expected = _neighborhoods(net.crystal, chosen)
+    actual = _neighborhoods(built, range(len(built.atoms)))
+    before, old = _totals(expected, len(built.atoms))
+    after, new = _totals(actual, len(chosen))
+    require(len(built.atoms) and before == after, "different composition")
+    if edges is not None:
+        require(
+            _periodicity(range(len(built.atoms)), edges) == net.network.rank,
+            "by-type bonds have a different periodicity",
+        )
+    metals = {
+        symbol
+        for text in warnings
+        for names in re.findall(r"\bjoin ([A-Za-z, ]+) to carbon atoms", text)
+        for symbol in names.split(", ")
+        if symbol in before and Element(symbol).is_metal
+    }
+    changes = [f"{a}-{b}" for a, b in sorted(new - old)]
+    missing = [f"{a}-{b}" for a, b in sorted(old - new)]
+    require(
+        old.total() == new.total()
+        and _neighbors_match(
+            Counter({k: n * len(built.atoms) for k, n in expected.items()}),
+            Counter({k: n * len(chosen) for k, n in actual.items()}),
+            metals if old != new else set(),
+        ),
+        f"different bonded neighbors, surplus bonds {changes}, fewer {missing}",
+    )
+
+
+def _written_bonds(data, sites, mapping, fractional):
+    """Decode the P1 bond loop, even when the build leaves images implicit."""
+    index = {sites[k][0]: i for i, k in enumerate(mapping)}
+    require(len(index) == len(mapping), "repeated label in written CIF")
+    shifts = np.rint([sites[k][2] for k in mapping] - fractional).astype(int)
+    fields = ("atom_site_label_1", "atom_site_label_2", "site_symmetry_2")
+    columns = [data["_geom_bond_" + name] for name in fields]
+    edges = []
+    for first, second, symmetry in zip(*columns, strict=True):
+        i, j = index[first], index[second]
+        code = "555" if symmetry == "." else symmetry.removeprefix("1_")
+        image = np.array(list(code), dtype=int) - 5
+        edges.append(bond(i, j, image + shifts[j] - shifts[i]))
+    require(len(edges) == len(set(edges)), "repeated bond in written CIF")
+    return edges
+
+
+def _clashes(atoms):
+    """Collect even bonded contacts and contacts with periodic images."""
+    symbols = list(atoms.symbols)
+    structure = Structure(
+        atoms.cell.array, symbols, atoms.get_scaled_positions(wrap=False)
+    )
+    close = defaultdict(list)
+    for i, j, image, d in zip(
+        *structure.get_neighbor_list(0.6, exclude_self=False), strict=True
+    ):
+        if i != j or np.any(image):
+            close[tuple(sorted((symbols[i], symbols[j])))].append(d)
+    return close
+
+
+def _overlaps(atoms, warnings, parts, net):
+    """Inherit only contacts already as close in a disordered crystal."""
+    if any(
+        word in text.lower()
+        for text in warnings
+        for word in ("overlap", "too close", "on top of each other")
+    ):
+        return
+    clashes = _clashes(atoms)
+    if not clashes:
+        return
+    known = {}
+    copies = 1
+    if parts and any("disorder" in text.lower() for text in parts.warnings):
+        if net is None:
+            original = parts.crystal.atoms[framework_atoms(parts)]
+        else:
+            original = net.crystal.atoms[list(net.network.part.piece.cells)]
+        known = _clashes(original)
+        copies = Fraction(len(atoms), len(original))
+    for pair, distances in clashes.items():
+        old = sorted(known.get(pair, []) * copies.numerator)
+        new = sorted(distances * copies.denominator)
+        require(
+            len(new) <= len(old)
+            and np.all(np.array(old[: len(new)]) <= np.array(new) + 1e-4),
+            f"{'-'.join(pair)} atoms overlap at {new[0]:.4f} Å",
+        )
+
+
+def _length_warning(pair, distance, short, warnings):
+    """A warning must cover this element pair or this range of long bonds."""
+    for text in warnings:
+        match = re.search(r"unusual length: (\w+-\w+) measures ([\d.]+)", text)
+        if match and sorted(match[1].split("-")) == pair:
+            limit = float(match[2])
+            if (
+                distance >= limit - 0.006
+                if short
+                else distance <= limit + 0.006
+            ):
+                return True
+        match = re.search(
+            r"bonds between building blocks .* longer than ([\d.]+) "
+            r"angstrom; the longest is ([\d.]+)",
+            text,
+        )
+        if (
+            match
+            and not short
+            and float(match[1]) < distance <= float(match[2]) + 0.006
+        ):
+            return True
+    return False
+
+
+def _lengths(atoms, edges, warnings):
+    """Check every bond in the image actually written, including internal ones.
+
+    Use the long limits from the file check. Even a short metal oxo
+    bond can be 0.67 times the radius sum, so allow down to 0.60.
+    """
+    positions, cell = atoms.positions, atoms.cell.array
+    symbols = list(atoms.symbols)
+    for i, j, *image in edges:
+        distance = np.linalg.norm(positions[j] + image @ cell - positions[i])
+        pair = sorted((symbols[i], symbols[j]))
+        radius = sum(CovalentRadius.radius[s] for s in pair)
+        margin = 0.85 if any(Element(s).is_metal for s in pair) else 0.45
+        short = distance < 0.60 * radius
+        require(
+            (not short and distance <= radius + margin)
+            or _length_warning(pair, distance, short, warnings),
+            f"impossible bond length {symbols[i]}{i}-{symbols[j]}{j} "
+            f"at {list(map(int, image))}, {distance:.3f} Å",
+        )
+
+
+def check_output(built, path, warnings, parts=None, net=None):
+    """Check the geometry and CIF at its precision and return imaged bonds."""
+    atoms = built.atoms
+    cell = atoms.cell.array
+    require(
+        np.isfinite(cell).all()
+        and np.linalg.det(cell) > 0
+        and np.isfinite(atoms.positions).all()
+        and np.isfinite(atoms.get_initial_charges()).all(),
+        "invalid cell, coordinates or charges",
+    )
+    fractional = atoms.positions @ np.linalg.inv(cell)
+    _overlaps(atoms, warnings, parts, net)
+    built.write_cif(path)
+    lattice, sites, skipped, data = read_sites(path)
+    require(
+        np.allclose(
+            lattice.parameters, Lattice(cell).parameters, rtol=0, atol=0.000501
+        ),
+        "written CIF cell differs",
+    )
+    require(
+        not skipped and len(sites) == len(atoms),
+        "written CIF atom count differs",
+    )
+    mapping = _match(
+        [(symbol, pos) for _, symbol, pos in sites],
+        list(zip(atoms.symbols, fractional, strict=True)),
+        np.eye(3),
+        9e-6,
+    )
+    written = _written_bonds(data, sites, mapping, fractional)
+    if built.bond_images is not None:
+        expected = Counter(bond(*ij, img) for ij, img in pairs(built))
+        require(Counter(written) == expected, "written CIF has different bonds")
+    else:
+        require(
+            Counter((i, j) for i, j, *_ in written)
+            == Counter(tuple(sorted(ij)) for ij in built.bonds),
+            "written CIF has different endpoints",
+        )
+    _lengths(atoms, written, warnings)
+    return written
