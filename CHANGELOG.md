@@ -598,6 +598,8 @@ the older decomposer. Please check these points:
 - An argument of the wrong kind stopped with an `AttributeError` from inside the package, for example
   the name of a building block or net in place of the object, as in `{0: "N16"}`. The error now says
   what is needed and how to get it.
+- `Topology.write_cif` wrote a useless file for a `scale` of zero, below zero or `nan`. It refuses
+  such a value now.
 - `write_cif` stopped with an `IndexError` if atoms had been removed from a framework but not their
   bonds, and wrote files that no program can read if an atom had no position or the cell no volume.
   It now raises a `ValueError` that names the bond or atom and says what to do. A negative number

@@ -13,8 +13,18 @@ The folder of the round holds `tester-1/` and `tester-2/`, where the testers wor
 - the public documents, and whatever the scripts left behind.
 
 `given/tester-1/` and `given/tester-2/` are what each of them had at the start, and `env/bin/python` has
-PORMAKE installed. Change nothing in all of these. To run a script, copy `given/tester-1/` to another place
-and put the script there, so that no file of the tester is in the way.
+PORMAKE installed. Change nothing in all of these. To run a script, copy what its tester was given to
+another place, so that nothing they left behind is in the way, and link the environment:
+
+```bash
+cp -R given/tester-2 COPY && ln -s "$PWD/env" COPY/env
+cp tester-2/tasks/07.py COPY/ && cd COPY && env/bin/python 07.py
+```
+
+A program repeats all scripts in this way. Run those where reading leaves a doubt. Some need the network.
+
+Judge PORMAKE by what users see. Look into its code only to find out whether two findings have the
+same cause.
 
 ## The tasks
 
@@ -22,21 +32,33 @@ Read every script. Turn a task down if
 
 - its checks would also hold for a wrong answer, or only compare PORMAKE with itself,
 - the check in the script is not the one that the report describes,
-- it is the same call as in another task with another number or name,
+- it is the same call as in another task of either tester with another number or name. Turn down the one
+  that checks less. A script that does this call among other things is another task,
 - no user would want it.
 
+A path that exists only on the computer of the tester is no reason. The program notices what
+cannot be repeated.
+
 Five tasks of each tester count for each question, and more do not hurt. Among them, at least one follows a
-passage of the documents, one combines functions, and one gives something unusual or wrong. If a kind is
-missing, turn down so many of the others that fewer than five are left.
+passage of the documents, which include the README, the skill and `help()`, one combines functions, and one
+gives something unusual or wrong. One task can be two of these. If a kind is missing, the question does not
+count: turn down all its tasks, and give the missing kind as the reason.
 
 ## The findings
 
-Read "A serious defect" in `docs/handbook/stable.md`, then repeat every finding yourself. It is serious
-if it is one of the four, whatever `kind` the tester chose. It is not serious if
+Read "A serious defect" in `docs/handbook/stable.md` of `given/tester-1/`, then repeat every finding
+yourself. It is serious if it is one of the four, whatever `kind` the tester chose. It is not serious if
 
+- it is none of the four, such as a warning of a library beside a right answer,
 - PORMAKE refused and said why,
 - the Handbook lists it among the known limits,
 - the tester was wrong. Say then what is right, and how you know it.
+
+Two cases that are easy to misjudge:
+
+- Input that makes no sense, such as an infinite length or a bond of an atom to itself, needs a refusal.
+  If PORMAKE returns a structure or writes a file from it without a warning, that is defect 1.
+- The documentation of defect 3 is everything that users read: the README, `docs/`, the skill and `help()`.
 
 If you cannot decide, it is serious.
 
@@ -57,8 +79,9 @@ Write `judged.json` into the folder of the round:
 }
 ```
 
-`tester-2/1` is the first finding in the report of the second tester. Every finding needs a verdict: one
-without it counts as serious. `tasks` holds only those that you turn down.
+`tester-2/1` is the first finding in the list of the second tester's `report.json`, whatever its script
+is called. Every finding needs a verdict: one without it counts as serious. `tasks` holds only those that
+you turn down.
 
 A serious finding counts as solved once its script, which failed with the package of this round, ends with
 that of a later one. If it has no script, or one that cannot show the correction, somebody who looks at the

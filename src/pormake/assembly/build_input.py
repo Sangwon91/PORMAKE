@@ -50,6 +50,8 @@ def permutations_by_slot(
                 "`topology * info['supercell']`"
             )
         permutations = dict(enumerate(permutations))
+    for slot in permutations:
+        check_type(slot, (int, np.integer), "permutations by slot number")
     return {
         int(i): np.array(permutation)
         for i, permutation in permutations.items()

@@ -298,7 +298,16 @@ class Framework:
         if images is None:
             self._imaged_bonds = self._bond_vectors = None
             return
-        images = np.array(images, dtype=int).reshape(-1, 3)
+        images = np.array(images)
+        if not images.size:
+            images = np.zeros((0, 3), dtype=int)
+        if images.shape[1:] != (3,) or not np.issubdtype(
+            images.dtype, np.integer
+        ):
+            raise ValueError(
+                "bond images must be three whole numbers for each bond, not "
+                f"an array of shape {images.shape} and type {images.dtype}"
+            )
         if len(images) != len(self.bonds):
             raise ValueError(
                 f"{len(images)} bond images were given for "

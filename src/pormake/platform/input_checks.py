@@ -72,6 +72,38 @@ def check_positions(positions: NDArray[np.float64], owner: str) -> None:
         )
 
 
+def read_turn(matrix: ArrayLike) -> NDArray[np.float64]:
+    """Return the matrix of a rotation or reflection after checking it.
+
+    Any other matrix would stretch what it is applied to.
+
+    Parameters
+    ----------
+    matrix : array_like of shape (3, 3)
+        What the caller passed.
+
+    Returns
+    -------
+    numpy.ndarray of shape (3, 3)
+
+    Raises
+    ------
+    ValueError
+        If it is no orthogonal matrix.
+    """
+    turn = np.asarray(matrix)
+    if (
+        turn.shape != (3, 3)
+        or not np.issubdtype(turn.dtype, np.number)
+        or not np.allclose(turn @ turn.T, np.eye(3), atol=1e-3)
+    ):
+        raise ValueError(
+            "a rotation or reflection must be an orthogonal matrix of shape "
+            f"(3, 3), not {reprlib.repr(matrix)}"
+        )
+    return turn
+
+
 def read_bonds(
     bonds: ArrayLike, n_atoms: int, owner: str, advice: str = ""
 ) -> NDArray[np.int64]:

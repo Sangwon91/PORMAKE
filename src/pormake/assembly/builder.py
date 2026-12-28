@@ -34,6 +34,7 @@ nothing settles.
 
 import math
 from collections.abc import Sequence
+from types import NoneType
 from typing import TypedDict, Unpack
 
 import numpy as np
@@ -41,6 +42,7 @@ import numpy as np
 from ..blocks.periodic_block import Block
 from ..nets.repeats import repeat
 from ..nets.topology import Topology, check_topology
+from ..platform.input_checks import check_type
 
 # Scripts for version 0.2 find it here, too.
 from ..platform.local_structure import LocalStructure as LocalStructure
@@ -504,6 +506,9 @@ class Builder:
         check_topology(topology)
         if not 0 < gap < math.inf:
             raise ValueError(f"gap must be a positive length: {gap}")
+        check_type(
+            mirror, (bool, np.bool_, NoneType), "mirror=True or mirror=False"
+        )
         given = permutations_by_slot(topology, permutations)
         finite = check_input(topology, bbs, given)
         n_atoms = sum(

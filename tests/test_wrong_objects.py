@@ -140,6 +140,55 @@ def test_a_name_is_no_net(parts):
             function("pcu", *arguments)
 
 
+def test_values_without_a_meaning_are_refused(parts, tmp_path):
+    """Each of these used to give a result, or an error from inside NumPy."""
+    net, node, linker, built = parts
+    build = pm.Builder().build_by_type
+    blocks = {0: node}, {(0, 0): linker}
+    rod = pm.load_periodic_block("Zn2-bdc2")
+    locate = pm.Locator().locate_with_permutation
+    slot = net.local_structure(0)
+    atoms = node.atoms
+    for error, message, function in [
+        (TypeError, "mirror=True or", lambda: build(net, *blocks, mirror="x")),
+        (
+            TypeError,
+            "by slot number",
+            lambda: build(net, *blocks, permutations={"0": [0, 1]}),
+        ),
+        (
+            ValueError,
+            "scale must be",
+            lambda: net.write_cif(tmp_path / "pcu", scale=np.nan),
+        ),
+        (TypeError, "the name of a net", lambda: pm.Database().get_topo(net)),
+        (ValueError, "orthogonal", lambda: node.transformed(2 * np.eye(3))),
+        (ValueError, "orthogonal", lambda: rod.transformed(2 * np.eye(3))),
+        (TypeError, "a rod or a sheet", lambda: rod.coincides_with(node)),
+        (ValueError, "each of the numbers", lambda: locate(slot, node, 0)),
+        (
+            ValueError,
+            "pairs of atom indices",
+            lambda: pm.BuildingBlock.from_atoms(atoms, "node", [(0, 1, 2)]),
+        ),
+        (
+            ValueError,
+            "three whole numbers",
+            lambda: setattr(copy.copy(built), "bond_images", [0, 1, 2]),
+        ),
+    ]:
+        with pytest.raises(error, match=message):
+            function()
+    assert not [*tmp_path.iterdir()]
+
+
+def test_rods_with_other_atoms_do_not_coincide():
+    """Their atoms cannot be compared one by one."""
+    one, other = map(pm.load_periodic_block, ("Zn2-bdc2", "Al-MIL-53"))
+    assert one.coincides_with(one)
+    assert not one.coincides_with(other)
+
+
 def _calls(parts):
     """Return arguments with which every public function works."""
     net, node, linker, built = parts

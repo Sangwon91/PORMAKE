@@ -291,9 +291,11 @@ class Topology(NetSlots):
         OSError
             If the file cannot be written.
         ValueError
-            If an edge reaches five or more cells away, for which the
-            format has no code.
+            If ``scale`` is not positive, or an edge reaches five or more
+            cells away, for which the format has no code.
         """
+        if not 0 < scale < np.inf:
+            raise ValueError(f"scale must be a positive number: {scale}")
         slots = (
             np.arange(self.n_slots) if with_edge_atoms else self.node_indices
         )

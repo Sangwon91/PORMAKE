@@ -362,7 +362,9 @@ class Locator:
         p_coord, q_coord = _positions_of(target), _directions_of(bb)
         _check_size(p_coord, bb)
         permutation = np.asarray(permutation)
-        if not np.array_equal(np.sort(permutation), np.arange(len(q_coord))):
+        if not np.array_equal(
+            np.sort(permutation, axis=None), np.arange(len(q_coord))
+        ):
             raise ValueError(
                 f"permutation must have each of the numbers 0 to "
                 f"{len(q_coord) - 1} once, not {permutation.tolist()}"
