@@ -209,6 +209,13 @@ def test_the_partners_of_all_copies_of_a_rod():
     )
     assert not any("partner" in s for s in pm.find_doubts(result))
 
+    # Replacing O by N changes two of the four bonds.
+    linker.atoms.numbers[:2] = 7
+    changed = pm.PeriodicBuilder().build(
+        net, [rod, linker, linker], max_enlarged_atoms=0
+    )
+    assert any("2 Fe-N (formerly Fe-O)" in s for s in pm.find_doubts(changed))
+
 
 def test_a_mixed_net_keeps_the_angles_of_the_arms():
     """Turning the node one place keeps all partners but bends every bond."""
