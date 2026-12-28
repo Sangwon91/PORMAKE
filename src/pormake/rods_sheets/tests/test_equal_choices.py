@@ -179,3 +179,34 @@ def test_equal_directions_keep_the_order_of_the_bonds(monkeypatch):
         _from_last(wiring.linear_sum_assignment),
     )
     assert wiring._orders(block, out, out, None) == first
+
+
+@pytest.mark.parametrize("on_strand", [True, False])
+def test_nearly_equal_bonds_across_a_half_step(on_strand):
+    """Two bond costs can differ only in which side of a half step they lie."""
+    out = np.array([[1.0, 0, 0], [-1.0, 0, 0]])
+    places = np.zeros((2, 3))
+
+    def partners(error):
+        """Move the two cosines either side of the same value."""
+        # The cost is a squared distance (2 - 2 cos) on a strand and
+        # minus the cosine for a finite block.
+        middle = 0.1 + (1e-9 / 4 if on_strand else 1e-6 / 2)
+        x = middle + np.array([error, -error])
+        y = np.sqrt(1 - x**2) * [1, -1]
+        wanted = np.column_stack([x, y, np.zeros(2)])
+        if on_strand:
+            pairs = poses._pair(
+                places,
+                wanted,
+                np.array([[0.0, 0, 1]]),
+                places[None],
+                out[None],
+                1.0,
+                lambda: None,
+            )
+            return next(pairs)[1].points
+        return wiring._nearest_order(out, wanted, np.eye(3)).tolist()
+
+    assert partners(1e-12) == partners(-1e-12) == [0, 1]
+    assert partners(-0.01) == [1, 0]

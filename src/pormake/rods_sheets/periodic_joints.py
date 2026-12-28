@@ -20,7 +20,7 @@ as a carboxylate and an aromatic ring, prefer to be coplanar.
 import itertools
 from collections.abc import Callable, Iterator, Sequence
 from dataclasses import dataclass, field, replace
-from functools import cached_property
+from functools import cached_property, lru_cache
 
 import numpy as np
 from numpy.typing import NDArray
@@ -388,16 +388,19 @@ class Joint:
     cost: float
 
 
-def order_cost(n: int, step: float) -> NDArray[np.float64]:
+@lru_cache(maxsize=8)
+def order_cost(n: int, tolerance: float) -> NDArray[np.float64]:
     """Prefer the input order for bonds with equal assignment costs.
 
     Two bonds to the same place give identical rows. An exchange that
     crosses their order always increases the sum of squared index changes.
-    All n preferences together cost less than one step of the cost table,
-    so they cannot outweigh a better fit.
+    Add the preference to the original costs. Rounding each entry can
+    split a tie. The sum of all n preferences is below the tolerance.
     """
     indices = np.arange(n, dtype=float)
-    return np.square(indices[:, None] - indices) * (step / n**3)
+    costs = np.square(indices[:, None] - indices) * (tolerance / n**3)
+    costs.flags.writeable = False
+    return costs
 
 
 def ranked[Item](

@@ -562,9 +562,11 @@ choice uses these margins. The coordinates, scores and cell stay as fitted.
   the assignment table, as in MOF-74 on `etb`. Among equal assignments
   prefer the one that moves the bond numbers least, measured by the sum
   of squared changes. For `n` bonds the sum is less than `n³`. Multiply by
-  one cost step divided by `n³` so that one step always wins. The steps
-  already used to compare fits are 1e-9 for positions on strands in
-  `poses.py` and 1e-6 for direction cosines in `wiring.py`.
+  the tolerance divided by `n³` and add this to the unrounded costs. A
+  gain of one tolerance always wins. Keep the former precision of the
+  cost tables, 1e-9 for positions on strands in `poses.py` and 1e-6 for
+  direction cosines in `wiring.py`. Both are well below the 1e-3 margin
+  for comparing the resulting fits.
 - For blocks on strands the pose, wiring and division of the bonds use
   a margin of 1e-3 in their squared errors. The relative weights of a
   stretch along and across a strand are given below. Among equally good

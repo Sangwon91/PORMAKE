@@ -428,10 +428,7 @@ def _pair(
                 + turned[which[rest]]
             )
             columns = np.array(
-                [
-                    linear_sum_assignment(each)[1]
-                    for each in costs.round(9) + preference
-                ]
+                [linear_sum_assignment(each)[1] for each in costs + preference]
             )
             chosen = np.arange(len(rest))[:, np.newaxis], np.arange(n), columns
             better = along[chosen].mean(axis=1)

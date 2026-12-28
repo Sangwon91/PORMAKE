@@ -818,12 +818,10 @@ def _orders(
         orders = list(itertools.permutations(range(n)))
     else:
         found: dict[tuple[int, ...], None] = {}
-        preference = order_cost(n, 1e-6)
         for matrix in Rotation.random(N_TURNS, random_state=0).as_matrix():
-            order = _nearest_order(out, wanted, matrix, preference)
+            order = _nearest_order(out, wanted, matrix)
             matrix = _rotations(out[order].T @ wanted + 1e-3 * np.eye(3))
-            order = _nearest_order(out, wanted, matrix, preference)
-            found[tuple(order.tolist())] = None
+            found[tuple(_nearest_order(out, wanted, matrix).tolist())] = None
         orders = [tuple(range(n)), *found]
     if within is None:
         return orders
@@ -844,11 +842,10 @@ def _nearest_order(
     out: NDArray[np.float64],
     wanted: NDArray[np.float64],
     matrix: NDArray[np.float64],
-    preference: NDArray[np.float64],
 ) -> NDArray[np.int64]:
     """Return which bond of a block is nearest to each wanted one after a turn."""
     costs = -(wanted @ (out @ matrix).T)
-    return linear_sum_assignment(costs.round(6) + preference)[1]
+    return linear_sum_assignment(costs + order_cost(len(out), 1e-6))[1]
 
 
 def _distinct(states: list[_State]) -> list[_State]:
