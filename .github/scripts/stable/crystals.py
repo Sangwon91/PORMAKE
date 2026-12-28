@@ -1,9 +1,9 @@
 """Measure errors and accuracy on crystals (limits 1 and 2).
 
-Only DecompositionError (unreadable, ambiguous or unsuitable crystal or
-net) and PeriodicBuildError (incompatible periodic blocks) with a reason
-are refusals. An ordinary ValueError in a call made from PORMAKE's own
-answers, an exception in a comparison, and a dead worker all count.
+Only decompose and the by-type builder can refuse with a reason:
+DecompositionError for an unreadable, ambiguous or unsuitable crystal
+or net, PeriodicBuildError for incompatible periodic blocks. An ordinary
+ValueError, an exception in a comparison, and a dead worker all count.
 """
 
 import argparse
@@ -46,6 +46,8 @@ class Result:
     warnings: list[str] = field(default_factory=list)
     distances: list = field(default_factory=list)
     seconds: float = 0.0
+    crashed: bool = False
+    collection: str = ""
 
 
 def _refusal(result, stage, error):
@@ -55,6 +57,7 @@ def _refusal(result, stage, error):
         result.refused.append(text)
     else:
         result.defects.append(text + "no reason given")
+        result.crashed = True
 
 
 def _decompose(path, result):
@@ -76,32 +79,37 @@ def _decompose(path, result):
 
 def _attempt(result, stage, operation):
     """Run an independent check and retain failures from the other stages."""
-    import pormake as pm
-    from pormake.rods_sheets.periodic_builder import PeriodicBuildError
+    from crystal_checks import Difference
 
     try:
         operation()
-    except (pm.DecompositionError, PeriodicBuildError) as error:
-        _refusal(result, stage, error)
     except Exception as error:  # noqa: BLE001 - every exception is a defect
         result.defects.append(f"{stage} {type(error).__name__}: {error}")
+        result.crashed |= not isinstance(error, Difference)
 
 
-def _build(result, folder, parts, net=None):
+def _build(result, folder, parts, net=None, stage="build"):
     """Build the whole crystal, or one framework from the types of its net."""
     import crystal_checks as checks
 
     import pormake as pm
+    from pormake.rods_sheets.periodic_builder import PeriodicBuildError
 
     if net is None:
         built = parts.build()
     else:
-        b = net.blocks_by_type
-        builder = pm.PeriodicBuilder() if net.has_rods else pm.Builder()
-        built = builder.build_by_type(b.topology, b.node_bbs, b.edge_bbs)
+        try:
+            b = net.blocks_by_type
+            builder = pm.PeriodicBuilder() if net.has_rods else pm.Builder()
+            built = builder.build_by_type(b.topology, b.node_bbs, b.edge_bbs)
+        except (pm.DecompositionError, PeriodicBuildError) as error:
+            _refusal(result, stage, error)
+            return
     doubts = pm.find_doubts(built)
     result.warnings.extend(doubts)
-    edges = checks.check_output(built, folder / "rebuilt.cif", doubts)
+    edges = checks.check_output(
+        built, folder / "rebuilt.cif", doubts, parts, net
+    )
     if net is None:
         chosen = [
             i for f in parts.frameworks for i in f.network.part.piece.cells
@@ -130,6 +138,7 @@ def measure(path, folder):
     if parts is None:
         if not result.refused and not result.defects:
             result.defects.append("decompose returned no answer")
+            result.crashed = True
         return result
     result.kind = (
         PERIODIC if any(f.has_rods for f in parts.frameworks) else FINITE
@@ -143,10 +152,13 @@ def measure(path, folder):
     _attempt(result, "units and net", lambda: checks.decomposition(parts))
     _attempt(result, "build", lambda: _build(result, folder, parts))
     for i, net in enumerate(parts.frameworks):
+        stage = f"by type {i + 1}"
         _attempt(
             result,
-            f"by type {i + 1}",
-            lambda net=net: _build(result, folder, parts, net),
+            stage,
+            lambda net=net, stage=stage: _build(
+                result, folder, parts, net, stage
+            ),
         )
     _attempt(result, "verify", lambda: accuracy(parts, result))
     return result
@@ -196,10 +208,13 @@ def supervise(command, folder, seconds=600, memory=4 * 1024**3):
         try:
             while process.poll() is None:
                 if time.monotonic() - start > seconds:
-                    return Result(defects=[f"time limit {seconds:g} s"])
+                    return Result(
+                        defects=[f"time limit {seconds:g} s"], crashed=True
+                    )
                 if _memory(process.pid) > memory:
                     return Result(
-                        defects=[f"memory limit {memory / 1024**3:g} GB"]
+                        defects=[f"memory limit {memory / 1024**3:g} GB"],
+                        crashed=True,
                     )
                 time.sleep(0.05)
         finally:
@@ -211,7 +226,8 @@ def supervise(command, folder, seconds=600, memory=4 * 1024**3):
         lines = (folder / "log").read_text(errors="replace").splitlines()
         message = lines[-1][:400] if lines else "no result"
         return Result(
-            defects=[f"worker exited {process.returncode}, {message}"]
+            defects=[f"worker exited {process.returncode}, {message}"],
+            crashed=True,
         )
     return Result(**json.loads(output.read_text()))
 
@@ -225,6 +241,7 @@ def run(path):
             Path(directory),
         )
     result.seconds = round(time.monotonic() - start, 3)
+    result.collection = path.parent.name
     return result
 
 
@@ -319,7 +336,8 @@ def collect(jobs, out, sample, processes):
         pending = {}
         for group, file in jobs:
             key = hashlib.sha256(
-                f"{program}:{group}:{file.name}".encode() + file.read_bytes()
+                f"{program}:{group}:{file.parent.name}:{file.name}".encode()
+                + file.read_bytes()
             ).hexdigest()
             if key in done:
                 rows[group, file.name] = done[key]
@@ -419,8 +437,9 @@ def gap(unknown, development, notes=None):
 
     A refusal before decomposition has no kind. Count it as a miss on
     the higher reference share for unknowns. Allocate development misses
-    proportionally. Use exact fractions up to the final conversion, since
-    5 points is itself an allowed result.
+    proportionally. A development crash gets full credit so that it
+    cannot lower the comparison. Use exact fractions up to the final
+    conversion, since 5 points is itself an allowed result.
 
     For a descriptive 95% interval conditional on the group sizes, combine
     the Wilson distances in quadrature (Newcombe's method), reversing the
@@ -429,12 +448,18 @@ def gap(unknown, development, notes=None):
     if not unknown or not development:
         raise ValueError("empty comparison sample")
     scale = Fraction(sum(bool(r.kind) for r in development), len(development))
+    extra = Fraction(
+        sum(r.crashed and not r.kind for r in development), len(development)
+    )
     reference = {}
     for kind in (FINITE, PERIODIC):
         group = [r for r in development if r.kind == kind]
         if not group:
             raise ValueError(f"no development measurements for {kind}")
-        reference[kind] = sum(r.accurate for r in group), len(group)
+        reference[kind] = (
+            sum(r.accurate or r.crashed for r in group),
+            len(group),
+        )
     higher = max(reference, key=lambda k: Fraction(*reference[k]))
     difference = Fraction()
     lower, upper = [], []
@@ -445,7 +470,7 @@ def gap(unknown, development, notes=None):
         good = sum(r.accurate for r in subset)
         weight = Fraction(100 * len(subset), len(unknown))
         difference += weight * (
-            scale * Fraction(hits, total) - Fraction(good, len(subset))
+            scale * Fraction(hits, total) + extra - Fraction(good, len(subset))
         )
         left, right = _score(hits, total)
         low, high = _score(good, len(subset))
@@ -453,6 +478,12 @@ def gap(unknown, development, notes=None):
         upper.extend([weight * scale * right, weight * low])
     value = float(difference)
     if notes is not None:
+        credited = sum(r.crashed and not r.accurate for r in development)
+        if credited:
+            notes.append(
+                f"The comparison credits {credited} development crashes "
+                "as successes in addition to the measured shares."
+            )
         notes.append(
             f"Difference {value:.2f} points, approximate 95% interval "
             f"{value - math.hypot(*lower):.2f} to "
@@ -461,7 +492,23 @@ def gap(unknown, development, notes=None):
     return value
 
 
-def summarize(rows, final):
+def _same_source(unknown, development):
+    """Give the comparison without the extra disordered collection."""
+    name = "structure_11660"
+    sample = [r for r in unknown if r.collection == name]
+    controls = [r for r in development if r.collection == name]
+    if not sample or not all(
+        any(r.kind == k for r in controls) for k in (FINITE, PERIODIC)
+    ):
+        return []
+    value = gap(sample, controls)
+    return [
+        f"Within {name} only ({len(sample)} unknown and {len(controls)} "
+        f"development MOFs), the difference is {value:.2f} points."
+    ]
+
+
+def summarize(rows, final, sample=None):
     """Return the two sets of values and notes without deciding the verdict."""
     if not rows:
         raise ValueError("empty sample")
@@ -475,6 +522,10 @@ def summarize(rows, final):
     if final and not cofs:
         raise ValueError("empty COF sample")
     first, second = [], []
+    if final:
+        first.append(f"Sample {sample}, final run.")
+        second.append(f"Sample {sample}, final run.")
+        second.extend(_same_source(unknown, development))
     for group, subset in groups.items():
         if subset:
             notes = second if group == DEVELOPMENT else first
@@ -544,7 +595,7 @@ def main(arguments: Sequence[str]) -> None:
     rows = collect(
         jobs[: options.limit], out, options.sample, options.processes
     )
-    for number, values, notes in summarize(rows, options.final):
+    for number, values, notes in summarize(rows, options.final, options.sample):
         if options.final:
             record.write_outcome(out, number, values, notes)
         else:

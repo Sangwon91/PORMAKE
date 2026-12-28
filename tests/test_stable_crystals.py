@@ -8,11 +8,12 @@ from types import SimpleNamespace
 
 import numpy as np
 import pytest
+from ase import Atoms
+from ase.io import write
 
 import pormake as pm
 
 ROOT = Path(__file__).parents[1]
-CIF = ROOT / "tests/data/crystals/MOF-5.cif"
 
 
 @pytest.fixture(scope="module")
@@ -57,13 +58,13 @@ def errors(gate, result):
         "moved atom or point",
     ],
 )
-def test_one_bad_answer_counts_once(gate, fault):
-    """Damage one answer from MOF-5 without changing the reference file."""
+def test_one_bad_answer_counts_once(gate, fault, cif):
+    """Damage one answer from the zinc net while keeping its file intact."""
     import crystal_checks as checks
 
-    parts = pm.decompose(CIF)
+    parts = pm.decompose(cif)
     c = parts.crystal
-    structure = checks.source(CIF, parts)
+    structure = checks.source(cif, parts)
     checks.distances(structure, c)
     checks.decomposition(parts)
     if fault == "missing bond":
@@ -89,7 +90,7 @@ def test_one_bad_answer_counts_once(gate, fault):
         edges[0] = dataclasses.replace(edges[0], cell=(a, b, z + 1))
 
     result = gate.Result(gate.FINITE)
-    gate._attempt(result, "CIF", lambda: checks.source(CIF, parts))
+    gate._attempt(result, "CIF", lambda: checks.source(cif, parts))
     gate._attempt(result, "bonds", lambda: checks.distances(structure, c))
     gate._attempt(result, "net", lambda: checks.decomposition(parts))
     assert any(fault in reason for reason in result.defects)
@@ -167,7 +168,7 @@ def test_documented_refusal_and_retry(gate, monkeypatch):
 
     monkeypatch.setattr(pm, "decompose", refuse)
     result = gate.Result()
-    assert gate._decompose(CIF, result) is None
+    assert gate._decompose("unused", result) is None
     assert calls == [{}, {"ambiguous": "accept"}]
     assert len(result.refused) == 2 and errors(gate, result) == 0
     gate._attempt(result, "build", lambda: int("broken"))
@@ -191,11 +192,11 @@ def test_weights_and_refusals(gate):
     assert "95% interval" in notes[0]
 
 
-def test_a_wrong_claim_of_accuracy_counts(gate):
+def test_a_wrong_claim_of_accuracy_counts(gate, cif):
     """Use the actual geometry of a comparison, never its reported maximum."""
     import crystal_accuracy as accuracy
 
-    parts = pm.decompose(CIF)
+    parts = pm.decompose(cif)
     check = SimpleNamespace(
         kind="own net",
         framework=parts.build(),
@@ -272,11 +273,11 @@ def test_resume_and_trial(gate, tmp_path, monkeypatch):
         assert trial["limit"] == limit
 
 
-def test_by_type_bonds_even_with_same_atom_counts(gate):
+def test_by_type_bonds_even_with_same_atom_counts(gate, cif):
     """An unrelated overlap warning cannot excuse a changed bond."""
     import crystal_checks as checks
 
-    parts = pm.decompose(CIF)
+    parts = pm.decompose(cif)
     built = parts.build()
     checks.by_type(built, parts.net, [])
     symbols = built.atoms.symbols
@@ -294,11 +295,11 @@ def test_by_type_bonds_even_with_same_atom_counts(gate):
 
 
 @pytest.mark.parametrize("fault", ["cell", "bonds"])
-def test_wrong_written_crystal(gate, tmp_path, monkeypatch, fault):
+def test_wrong_written_crystal(gate, tmp_path, monkeypatch, fault, cif):
     """Read the new CIF independently of the object that wrote it."""
     import crystal_checks as checks
 
-    parts = pm.decompose(CIF)
+    parts = pm.decompose(cif)
     built = parts.build()
     write = built.write_cif
 
@@ -328,3 +329,342 @@ def test_wrong_written_crystal(gate, tmp_path, monkeypatch, fault):
     )
     assert errors(gate, result) == 1
     assert "written CIF" in result.defects[0] and fault in result.defects[0]
+
+
+@pytest.fixture(scope="module")
+def cif(tmp_path_factory):
+    """A cubic net of zinc atoms linked by linear N-C-C-N groups."""
+    path = tmp_path_factory.mktemp("net") / "zinc.cif"
+    positions = [[0, 0, 0]]
+    for axis in np.eye(3):
+        positions.extend(axis * x for x in (2, 3.2, 4.6, 5.8))
+    write(path, Atoms("Zn" + "NCCN" * 3, positions, cell=[7.8] * 3, pbc=True))
+    return path
+
+
+def example(symbols, positions, bonds):
+    """Return a small P1 structure with explicit images."""
+    atoms = Atoms(symbols, positions, cell=[16] * 3, pbc=True)
+    return pm.Framework(
+        atoms,
+        np.array(bonds),
+        ["S"] * len(bonds),
+        {},
+        bond_images=np.zeros((len(bonds), 3), dtype=int),
+    )
+
+
+@pytest.mark.parametrize(
+    "fault", ["rewired", "moved", "image", "file", "short"]
+)
+def test_impossible_bonds(gate, tmp_path, monkeypatch, fault):
+    """Keep every local neighbor count the same while breaking a bond."""
+    import crystal_checks as checks
+
+    built = example(
+        "CoOCoO",
+        [[0, 0, 0], [0, 2, 0], [4.3, 0, 0], [4.3, 2, 0]],
+        [[0, 1], [2, 3]],
+    )
+    path = tmp_path / "bonds.cif"
+    checks.check_output(built, path, [])
+    if fault == "rewired":
+        built.bonds[:] = [[0, 3], [2, 1]]
+    elif fault == "moved":
+        built.atoms.positions[1, 2] += 4.3
+    elif fault == "short":
+        built.atoms.positions[1, 1] = 1
+    elif fault == "image":
+        built.bond_images = np.array([[1, 0, 0], [0, 0, 0]])
+    else:
+        built.bond_images = None
+        write_cif = built.write_cif
+
+        def corrupt(file):
+            """Alter the image in the file alone."""
+            write_cif(file)
+            rows = file.read_text().splitlines()
+            fields = rows[-1].split()
+            assert fields[-2] == "."
+            fields[-2] = "1_655"
+            rows[-1] = " ".join(fields)
+            file.write_text("\n".join(rows) + "\n")
+
+        monkeypatch.setattr(built, "write_cif", corrupt)
+    with pytest.raises(checks.Difference, match="bond length"):
+        checks.check_output(built, path, ["Atoms overlap"])
+    if fault == "short":
+        checks.check_output(
+            built,
+            path,
+            [
+                "Bonds between blocks have an unusual length: "
+                "Co-O measures 1.00 angstrom"
+            ],
+        )
+
+
+def test_no_evidence_for_omission(gate, tmp_path):
+    """An intact nitrate cannot be dropped even with a matching count."""
+    import crystal_checks as checks
+
+    path = tmp_path / "nitrate.cif"
+    atoms = Atoms(
+        "ZnNOOO",
+        [[0, 0, 0], [5, 5, 5], [6.2, 5, 5], [4.4, 6, 5], [4.4, 4, 5]],
+        cell=[12] * 3,
+        pbc=True,
+    )
+    write(path, atoms)
+    crystal = SimpleNamespace(atoms=atoms[:1], labels=["Zn1"])
+    parts = SimpleNamespace(
+        crystal=crystal,
+        set_aside=[
+            SimpleNamespace(
+                label=label, symbol=label[0], reason="omitted", count=1
+            )
+            for label in ("N1", "O1", "O2", "O3")
+        ],
+        contents=[
+            SimpleNamespace(kind="framework", atoms=(0,), formula="Zn", count=1)
+        ],
+    )
+    with pytest.raises(checks.Difference, match="omission"):
+        checks.source(path, parts)
+
+
+@pytest.mark.parametrize("kind", ["guest", "ion"])
+def test_hidden_framework(gate, cif, kind):
+    """A connected component with a nonzero cycle is no molecule."""
+    import crystal_checks as checks
+
+    parts = pm.decompose(cif)
+    fake = SimpleNamespace(
+        crystal=parts.crystal,
+        set_aside=[],
+        contents=[dataclasses.replace(parts.contents[0], kind=kind)],
+    )
+    with pytest.raises(checks.Difference, match="periodic"):
+        checks.source(cif, fake)
+
+
+def test_chelating_donors_need_the_same_images(gate):
+    """A metal behind two oxygen donors can be near phosphorus."""
+    import crystal_checks as checks
+
+    built = example(
+        "PrPOO",
+        [[0, 0, 0], [3.1, 0, 0], [2, 1.1, 0], [2, -1.1, 0]],
+        [[0, 2], [0, 3], [1, 2], [1, 3]],
+    )
+    a = built.atoms
+    s = checks.Structure(
+        a.cell.array, list(a.symbols), a.get_scaled_positions()
+    )
+    # The oxygen at -1.1 is in the preceding cell.
+    checks.distances(s, built)
+    built.bonds = built.bonds[:-1]
+    with pytest.raises(checks.Difference, match="missing bond"):
+        checks.distances(s, built)
+
+
+def test_disorder_needs_both_the_contact_and_the_warning(gate, tmp_path):
+    """Only a contact at least as short in the file may be inherited."""
+    import crystal_checks as checks
+
+    def hydrogens(gap):
+        """Two close hydrogen atoms bonded to different carbons."""
+        return example(
+            "CHHC",
+            [[0, 0, 0], [1, 0, 0], [1 + gap, 0, 0], [2 + gap, 0, 0]],
+            [[0, 1], [2, 3]],
+        )
+
+    built = hydrogens(0.55)
+    parts = SimpleNamespace(
+        warnings=[
+            "One arrangement of the disordered atoms was chosen "
+            "for all unit cells."
+        ],
+        crystal=hydrogens(0.55),
+        contents=[SimpleNamespace(kind="framework", atoms=range(4))],
+    )
+    path = tmp_path / "contact.cif"
+    checks.check_output(built, path, [], parts)
+    parts.warnings = []
+    with pytest.raises(checks.Difference, match="overlap"):
+        checks.check_output(built, path, [], parts)
+    parts.warnings = ["One arrangement of the disordered atoms was chosen."]
+    parts.crystal = hydrogens(0.75)
+    with pytest.raises(checks.Difference, match="overlap"):
+        checks.check_output(built, path, [], parts)
+
+
+@pytest.mark.parametrize("stage", ["build", "verify", "CIF", "by type 1"])
+@pytest.mark.parametrize("periodic", [True, False])
+def test_error_after_an_answer_is_no_refusal(gate, stage, periodic):
+    """An error in the checks after a successful build must count too."""
+    from pormake.rods_sheets.periodic_builder import PeriodicBuildError
+
+    def crash():
+        """Fail after the operation that could legitimately refuse."""
+        raise (PeriodicBuildError if periodic else pm.DecompositionError)(
+            "failed"
+        )
+
+    result = gate.Result()
+    gate._attempt(result, stage, crash)
+    assert errors(gate, result) == 1 and not result.refused
+
+
+@pytest.mark.parametrize("problem", ["C-C", "two metals", "neighbors"])
+def test_carbon_warning_is_specific(gate, problem):
+    """Only a named metal may exchange a previous donor for carbon."""
+    import crystal_checks as checks
+
+    def graph(bonds):
+        """Keep element totals identical for each reattachment."""
+        return SimpleNamespace(atoms=Atoms("CoOCCNN"), bonds=bonds)
+
+    original = graph([(0, 1), (2, 3), (2, 4), (3, 5)])
+    piece = SimpleNamespace(cells=range(6))
+    net = SimpleNamespace(
+        crystal=original,
+        network=SimpleNamespace(part=SimpleNamespace(piece=piece)),
+    )
+    warned = ["2 bonds between building blocks join Co, Fe to carbon atoms"]
+    single = ["join Co to carbon atoms"]
+    if problem == "C-C":
+        with pytest.raises(checks.Difference, match="bonds"):
+            checks.by_type(graph([(0, 1), (0, 3), (2, 4), (3, 5)]), net, single)
+    elif problem == "two metals":
+        checks.by_type(graph([(0, 3), (2, 3), (2, 4), (3, 5)]), net, warned)
+    else:
+        with pytest.raises(checks.Difference, match="neighbors"):
+            checks.by_type(graph([(0, 3), (2, 3), (2, 4), (2, 5)]), net, single)
+
+
+@pytest.mark.parametrize("refusal", [True, False])
+def test_only_a_documented_builder_error_can_refuse(gate, monkeypatch, refusal):
+    """Only the periodic builder gives a documented refusal here."""
+    from pormake.assembly.several_bonds import IncompatibleJoint
+    from pormake.rods_sheets.periodic_builder import PeriodicBuildError
+
+    def stop(*args):
+        """Raise the exception before returning a framework."""
+        if refusal:
+            raise PeriodicBuildError("Choose compatible periods")
+        raise IncompatibleJoint("would bond the same atoms twice")
+
+    blocks = SimpleNamespace(topology=None, node_bbs={}, edge_bbs={})
+    net = SimpleNamespace(blocks_by_type=blocks, has_rods=refusal)
+    builder = pm.PeriodicBuilder if refusal else pm.Builder
+    monkeypatch.setattr(builder, "build_by_type", stop)
+    result = gate.Result()
+    gate._attempt(
+        result,
+        "by type 1",
+        lambda: gate._build(result, None, None, net, "by type 1"),
+    )
+    assert bool(result.refused) is refusal
+    assert result.crashed is not refusal
+    assert errors(gate, result) == int(not refusal)
+
+
+@pytest.mark.parametrize("known", [True, False])
+def test_development_crash_cannot_help(gate, known):
+    """Even a worker dying before it reports the kind costs no reference hit."""
+    failed = gate.Result()
+    gate._attempt(failed, "verify", lambda: int("failed"))
+    if known:
+        failed.kind = gate.FINITE
+    yes = gate.Result(gate.FINITE, True)
+    rod = gate.Result(gate.PERIODIC, True)
+    assert gate.gap([yes, rod], [yes, rod, failed]) == 0
+
+
+def test_outcome_records_sample_and_source(gate):
+    """Show the same-source sensitivity check apart from the fixed limit."""
+    yes = gate.Result(gate.FINITE, True)
+    rod = gate.Result(gate.PERIODIC, True)
+    no = gate.Result(gate.FINITE)
+    yes.collection = rod.collection = "structure_11660"
+    no.collection = "disorder_360"
+    rows = {
+        (gate.MOF, "a"): yes,
+        (gate.MOF, "b"): rod,
+        (gate.COF, "c"): yes,
+        (gate.DEVELOPMENT, "d"): yes,
+        (gate.DEVELOPMENT, "e"): rod,
+        (gate.DEVELOPMENT, "f"): no,
+    }
+    first, second = gate.summarize(rows, True, "third")
+    for notes in (first[2], second[2]):
+        assert any("third" in line and "final" in line for line in notes)
+    assert second[1]["points below the development"] == -25
+    assert any(
+        "structure_11660" in line and "0.00 points" in line
+        for line in second[2]
+    )
+
+
+@pytest.mark.parametrize("change", ["hydrogen", "supercell", "stretch"])
+def test_geometry_of_a_claim(gate, change):
+    """Check the heavy atoms in a common cell with a reasonable strain."""
+    import crystal_accuracy as accuracy
+
+    atoms = Atoms(
+        "CNH",
+        [[1, 1, 1], [2.3, 1, 1], [3.3, 1, 1]],
+        cell=[12, 13, 14],
+        pbc=True,
+    )
+    piece = SimpleNamespace(cells=dict.fromkeys(range(3), (0, 0, 0)))
+    network = SimpleNamespace(
+        rank=3, basis=np.eye(3), part=SimpleNamespace(piece=piece)
+    )
+    net = SimpleNamespace(network=network, crystal=SimpleNamespace(atoms=atoms))
+    proof = atoms.copy()
+    if change == "hydrogen":
+        proof.positions[-1, 1] += 3.5
+    elif change == "supercell":
+        proof = proof.repeat((1, 2, 1))
+    else:
+        proof.set_cell(proof.cell.array * 1.5, scale_atoms=True)
+    distance = accuracy.maximum(net, SimpleNamespace(atoms=proof), 0)
+    if change == "stretch":
+        assert distance > 0.5
+    else:
+        assert distance == pytest.approx(0, abs=1e-10)
+
+
+def test_mirrored_block(gate, cif):
+    """A fixed ordering of four noncoplanar points has a handedness."""
+    import crystal_checks as checks
+
+    parts = pm.decompose(cif)
+    unit = parts.units[0]
+    checks._turn(parts, unit)
+    unit.block.atoms.positions[:, 0] *= -1
+    with pytest.raises(checks.Difference, match="moved atom"):
+        checks._turn(parts, unit)
+
+
+@pytest.mark.parametrize("case", ["shared hydrogen", "crowded hydrogens"])
+def test_disorder_can_affect_retained_hydrogens(gate, case):
+    """Check both sides of the choice between incompatible positions."""
+    import crystal_checks as checks
+
+    if case == "shared hydrogen":
+        labels = ("C", "H", "O")
+        x = (0, 0.97, 1.81)
+        kept = [1, 2]
+    else:
+        labels = ("C", "H", "H", "C")
+        x = (0, 0.99, 2.16, 3.15)
+        kept = [2, 3]
+    sites = [
+        (f"{symbol}{i}", symbol, [x[i] / 10, 0, 0])
+        for i, symbol in enumerate(labels)
+    ]
+    checks._omissions(checks.Lattice.cubic(10), sites, {}, kept)

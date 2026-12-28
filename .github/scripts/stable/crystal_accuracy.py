@@ -2,6 +2,7 @@
 
 from collections import Counter
 from itertools import product
+from math import lcm
 
 import numpy as np
 import spglib
@@ -72,28 +73,66 @@ def _offsets(target, moved, numbers, elements, box, pbc):
     return moved[partners] + images[chosen] @ box - target
 
 
-def maximum(net, built, claimed):
-    """Measure the largest nonhydrogen displacement in Å independently.
+def _bases(copies, rank):
+    """Enumerate sublattices of the required index in Hermite normal form."""
+    for a in range(1, copies + 1):
+        if copies % a:
+            continue
+        for b in range(1, copies // a + 1) if rank == 3 else [copies // a]:
+            if copies % (a * b):
+                continue
+            c = copies // (a * b)
+            for x in range(a):
+                if rank == 2:
+                    yield np.array([[a, 0], [x, b]])
+                    continue
+                for y, z in product(range(a), range(b)):
+                    yield np.array([[a, 0, 0], [x, b, 0], [y, z, c]])
+
+
+def _repeat(cell, positions, numbers, size):
+    """Expand the motif in every cell containing size atoms."""
+    copies = size // len(numbers)
+    if copies == 1:
+        yield cell, positions, numbers
+        return
+    for basis in _bases(copies, len(cell)):
+        steps = product(*(range(n) for n in basis.diagonal()))
+        points = np.vstack([positions + step @ cell for step in steps])
+        yield basis @ cell, points, np.tile(numbers, copies)
+
+
+def _distances(target, moved, numbers, elements, box, pbc):
+    """Try the centroid used by verify, then the heavy atoms alone.
+
+    A hydrogen without a nearby partner must not rule out a match.
+    """
+    heavy = numbers != 1
+    delta = _offsets(target, moved, numbers, elements, box, pbc)
+    if delta is not None:
+        delta -= delta.mean(axis=0)
+        yield float(np.linalg.norm(delta[heavy], axis=1).max())
+    if not heavy.all():
+        keep = elements != 1
+        delta = _offsets(
+            target[heavy], moved[keep], numbers[heavy], elements[keep], box, pbc
+        )
+        if delta is not None:
+            delta -= delta.mean(axis=0)
+            yield float(np.linalg.norm(delta, axis=1).max())
+
+
+def _compare(reference, proof):
+    """Try origins from a rare heavy element in a common cell.
 
     A shift from any correctly paired heavy atom is within 0.5 Å of the
     right origin, so every other heavy partner is within 1 Å on that try.
-    Use all atoms to put the centroids together, including hydrogen, as
-    verify does. Neither its atom assignment nor its transform is needed.
+    Check the 12% limit on lengths in the handbook along principal axes,
+    even when both bases are given in the same order.
     """
-    network = net.network
-    atoms = net.crystal.atoms
-    entries = network.part.piece.cells
-    indices = list(entries)
-    numbers = atoms.numbers[indices]
-    elements = built.atoms.numbers
-    require(
-        Counter(numbers) == Counter(elements), "different proof composition"
-    )
-    n = network.rank
-    require(n in (2, 3), "cannot align a chain")
-    cell = atoms.cell.array
-    lattice = (network.basis @ cell)[:n]
-    target = atoms.positions[indices] + np.array(list(entries.values())) @ cell
+    lattice, target, numbers = reference
+    cell, points, elements = proof
+    n = len(lattice)
     box = _frame(lattice).copy()
     if n == 2:
         box[2] *= 100
@@ -102,19 +141,48 @@ def maximum(net, built, claimed):
         Counter(numbers[numbers != 1]).items(), key=lambda item: item[1]
     )[0]
     start = np.flatnonzero(elements == rare)[0]
-    best = np.inf
-    for transform in _transforms(built.atoms.cell.array[:n], lattice):
-        moved = built.atoms.positions @ transform
+    for transform in _transforms(cell, lattice):
+        stretch = 1 / np.linalg.svd(transform, compute_uv=False)
+        if np.max(abs(stretch - 1)) > 0.12 + 1e-9:
+            continue
+        moved = points @ transform
         for anchor in target[numbers == rare]:
             shifted = moved + (anchor - moved[start])
-            delta = _offsets(target, shifted, numbers, elements, box, pbc)
-            if delta is None:
-                continue
-            delta -= delta.mean(axis=0)
-            distance = float(np.linalg.norm(delta[numbers != 1], axis=1).max())
-            best = min(best, distance)
-            if abs(distance - claimed) < 1e-5 and distance <= 0.5 + 1e-9:
-                return distance
+            yield from _distances(target, shifted, numbers, elements, box, pbc)
+
+
+def maximum(net, built, claimed):
+    """Measure the largest nonhydrogen displacement in Å independently."""
+    network = net.network
+    atoms = net.crystal.atoms
+    entries = network.part.piece.cells
+    indices = list(entries)
+    numbers = atoms.numbers[indices]
+    elements = built.atoms.numbers
+    size = lcm(len(numbers), len(elements))
+    before, after = Counter(numbers), Counter(elements)
+    require(
+        size
+        and all(
+            before[k] * len(elements) == after[k] * len(numbers)
+            for k in before.keys() | after.keys()
+        ),
+        "different proof composition",
+    )
+    n = network.rank
+    require(n in (2, 3), "cannot align a chain")
+    cell = atoms.cell.array
+    lattice = (network.basis @ cell)[:n]
+    target = atoms.positions[indices] + np.array(list(entries.values())) @ cell
+    best = np.inf
+    for reference in _repeat(lattice, target, numbers, size):
+        for proof in _repeat(
+            built.atoms.cell.array[:n], built.atoms.positions, elements, size
+        ):
+            for distance in _compare(reference, proof):
+                best = min(best, distance)
+                if abs(distance - claimed) < 1e-5 and distance <= 0.5 + 1e-9:
+                    return distance
     return best
 
 
