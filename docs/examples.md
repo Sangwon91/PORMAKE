@@ -951,7 +951,7 @@ C24H6O18Zn6 [15.14 15.14  6.8 ] largest gap: 0.00
 C22H20N2O8Zn2 [10.94 10.94  9.62] largest gap: 0.00
 ```
 
-PORMAKE has 1,695 rods and 406 sheets from published crystals. `find_periodic_blocks` finds them by their elements, their number of connection points, and the net or linker that they have in crystals:
+PORMAKE has 1,694 rods and 405 sheets from published crystals. `find_periodic_blocks` finds them by their elements, their number of connection points, and the net or linker that they have in crystals:
 
 ```python
 import pormake as pm

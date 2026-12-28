@@ -95,6 +95,21 @@ def test_two_places_of_one_oxygen_atom_are_seen():
     assert fault == "O-O of 0.80 Å"
 
 
+def test_an_oxygen_atom_inside_a_metal_atom_is_seen():
+    """RAVVUH has Mg-O of 1.59 angstrom, and other crystals of this rod 1.93 to 2.07."""
+    rod = pm.load_periodic_block("R14")
+    symbols = rod.atoms.get_chemical_symbols()
+    metal, vector = next(
+        (i, v) if symbols[i] == "Mg" else (j, -v)
+        for (i, j), v in zip(rod.bonds.tolist(), rod.bond_vectors, strict=True)
+        if {symbols[i], symbols[j]} == {"Mg", "O"}
+    )
+    step = vector * (1 - 1.59 / np.linalg.norm(vector))
+    place = rod.atoms.positions[metal] + step
+    faults = Judge(changed(rod, moved={metal: place})).faults
+    assert "Mg-O of 1.59 Å" in faults
+
+
 def test_carbon_in_the_place_of_oxygen_is_seen():
     """In R357 and R358, files of MIL-53 have carbon instead of carboxylate oxygen."""
     rod = pm.load_periodic_block("Al-MIL-53")

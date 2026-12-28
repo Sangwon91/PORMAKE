@@ -23,6 +23,7 @@ R587	without 2 hydrogen atoms on P	R13
 R596	without 6 hydrogen atoms on N, whose places are not certain	
 R598	O-O of 1.25 Å	
 R603	O-C-O of 166°	
+R621	Cu-O of 1.53 Å	
 R624	without 6 hydrogen atoms on N, whose places are not certain	
 R658	O with too many neighbours (HHH)	
 R664	O-O of 1.64 Å; O-O of 1.01 Å; O-O of 0.80 Å	
@@ -121,6 +122,7 @@ S291	C with two neighbours that suits no group
 S295	C in the place of N in a cyanide	
 S296	C with three neighbours that suits no group; C with two neighbours that suits no group	
 S305	N-O of 0.89 Å	
+S308	Fe-N of 1.58 Å; Fe-N of 1.57 Å	
 S327	O-O of 1.21 Å	
 S328	O-O of 1.31 Å	
 S329	C-C of 1.05 Å; C in the place of N in a cyanide	

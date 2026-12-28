@@ -208,6 +208,14 @@ def test_blocks_are_kept_if_the_time_ends_during_the_check(
     assert library.add(cifs / "a.cif", seconds=6)
 
 
+def test_the_summary_tells_a_skipped_check_from_a_failed_one(cifs, tmp_path):
+    library = Library(tmp_path)
+    library.add(cifs / "a.cif", verify=False)
+    assert "0 of 1 were rebuilt with all atoms in place, 1 not verified" in (
+        library.summary()
+    )
+
+
 def test_files_that_failed_get_another_chance_with_wider_limits(cifs, tmp_path):
     library = Library(tmp_path)
     library.add(cifs / "a.cif", seconds=0.01)

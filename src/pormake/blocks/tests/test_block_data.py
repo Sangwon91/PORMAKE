@@ -44,10 +44,9 @@ MEAN_LENGTHS = {
     ("C", "C", "T"): (1.15, 1.25),
 }
 MEAN_EXCEPTIONS = {
-    ("C", "C", "A"): {"R14"},  # Two ring bonds reach 1.56 and 1.58.
     ("C", "N", "A"): {"N207"},  # Distorted porphyrins, up to 1.62.
     ("N", "N", "A"): {"R729"},  # Pyrazolate drawn with N-N of 1.53.
-    ("C", "O", "D"): {"N71", "R621"},  # Carbonyls at 1.49 and 1.43.
+    ("C", "O", "D"): {"N71"},  # A carbonyl at 1.49.
 }
 # Limits on individual bonds, even in distorted rings.
 TYPE_LENGTHS = {
@@ -106,7 +105,7 @@ def all_blocks(blocks):
         pormake.load_periodic_block(p.stem)
         for p in sorted(folder.glob("*.xyz"))
     ]
-    assert len(extra) == 2104
+    assert len(extra) == 2102
     return blocks + extra
 
 
@@ -273,7 +272,6 @@ def test_multiple_bond_lengths(lengths_by_block):
         ("C", "O", "A"): {"N52"},  # Disorder, 0.97.
         ("C", "O", "D"): {
             "N71",
-            "R621",
             "R1527",
         },  # Long carbonyls, including bridging urea.
         ("O", "P", "A"): {"R1047"},  # Phosphate ranges from 1.34 to 1.99.

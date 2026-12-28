@@ -37,8 +37,9 @@ METALS = frozenset(METAL_LIKE) - {"B", "Si", "As"}
 NEAREST = 0.70
 # The same for a metal atom and another atom, and for two metal atoms: two sodium or
 # potassium ions so near are one ion at two places. Not for metals that form double or
-# triple bonds to oxygen or to each other.
-NEAREST_TO_METAL = 0.75
+# triple bonds to oxygen or to each other. The shortest single bonds are those of Ce(IV)
+# to the oxygen atoms of its clusters, 2.15 angstrom or 0.80 of the sum.
+NEAREST_TO_METAL = 0.79
 NEAREST_METALS = 0.72
 MULTIPLE = frozenset(
     (
