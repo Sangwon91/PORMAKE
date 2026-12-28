@@ -464,6 +464,8 @@ def test_a_symmetric_cell_costs_less_than_the_shapes_are_known():
 def test_very_irregular_blocks_get_the_cell_they_need():
     """A symmetric cell must not cost more than it is worth."""
     blocks, joints, cell = joined_blocks(build(*HKUST1))
+    # The other drafts use the same cached framework with its original wheels.
+    blocks = [block.copy() for block in blocks]
     for block in blocks:
         if block.n_connection_points == 4:
             # Lengthen one diagonal of the paddle wheel at the expense of the

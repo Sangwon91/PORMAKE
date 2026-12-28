@@ -121,7 +121,11 @@ def test_import_peak_is_part_of_memory(materials, monkeypatch):
 
     import ase
 
+    import pormake as pm
+
     fake = SimpleNamespace(atoms=ase.Atoms(cell=[10] * 3))
+    # This test shares its interpreter with tests of the library's messages.
+    monkeypatch.setattr(pm.log, "disable_print", lambda: None)
     monkeypatch.setattr(materials, "build", lambda material: fake)
     monkeypatch.setitem(
         materials.sys.modules,
