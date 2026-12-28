@@ -12,6 +12,9 @@ from net_tools import HEXAGONAL, TETRAGONAL, layer_net
 import pormake as pm
 from pormake.assembly.contacts import CLASH_FRACTION, clash_radii
 from pormake.assembly.framework import Framework
+from pormake.packing.interpenetration import Nets
+from pormake.packing.stacked_layers import _layer_basis, find_layer
+from pormake.packing.surroundings import centered, simplest
 
 from .packing_checks import (
     assert_packed,
@@ -23,6 +26,27 @@ from .packing_checks import (
 )
 
 STACKINGS = ["eclipsed", "inclined", "serrated", "staggered", "abc"]
+
+
+@pytest.mark.parametrize("shift", [-3, 0, 5])
+def test_offsets_are_representatives_of_whole_cells(shift):
+    """Choose positive half steps and prefer a to b to c in a tie."""
+    steps = np.array([-0.5, 0.5, 0.75, -0.25]) + shift
+    np.testing.assert_allclose(centered(steps), [0.5, 0.5, -0.25, -0.25])
+    for noise in (-1e-7, 0, 1e-7):
+        offsets = np.eye(3)[::-1] * (0.5 + noise) + shift
+        assert simplest(offsets) == 2
+        np.testing.assert_allclose(
+            centered(offsets), np.eye(3)[::-1] * (0.5 + noise)
+        )
+
+
+@pytest.mark.parametrize("plane", [(1, 0, 0), (0, 1, 0), (1, -1, 2), (1, 1, 1)])
+def test_layer_axes_keep_the_hand_and_volume_of_the_cell(plane):
+    """Two translations are in the plane and the third steps one layer."""
+    basis = _layer_basis(plane, np.diag([2, 3, 4]))
+    assert np.linalg.det(basis) == pytest.approx(1)
+    np.testing.assert_array_equal(abs(basis @ plane), [0, 0, 1])
 
 
 def build(net, node, linker=None):
@@ -451,6 +475,30 @@ def test_copies_go_where_the_user_wants_them(pcu, caplog):
     assert "The copies overlap" in caplog.records[-1].getMessage()
 
 
+def test_an_inverted_copy_can_fit_between_grid_points():
+    """One site per cube leaves most room at the body center.
+
+    The grid has three points per edge and misses the center. Even its
+    best point is too close to a corner for another hydrogen.
+    """
+    side = 2.16
+    atoms = ase.Atoms("H", cell=[side] * 3, pbc=True)
+    framework = Framework(
+        atoms,
+        np.zeros((3, 2), int),
+        ["S"] * 3,
+        {},
+        wrap=False,
+        bond_images=np.eye(3, dtype=int),
+    )
+    copies = Nets(framework)
+    diameter = 2 * copies.around.radii[0]
+    assert side / np.sqrt(3) < diameter * CLASH_FRACTION < side * np.sqrt(3) / 2
+    places = copies._inverted_places(np.zeros((1, 3)))
+    _, best = max(places, key=lambda pair: pair[1])
+    assert best == pytest.approx(side * np.sqrt(3) / 2 / diameter, abs=0.002)
+
+
 def test_every_second_copy_can_be_inverted(pcu):
     packed = pm.interpenetrate(pcu, 2, inverted=True)
     assert_packed(pcu, packed)
@@ -713,3 +761,32 @@ def test_a_layer_with_a_net_but_no_atom_assignments_can_be_stacked(hcb):
     )
     packed = pm.stack_layers(layer, "serrated")
     assert len(packed.atoms) == 2 * len(hcb.atoms)
+
+
+def test_two_unassigned_layers_cannot_be_matched_to_slots(two_layers):
+    """There is no way to tell which of two copies has which blocks."""
+    layers = Framework(
+        two_layers.atoms.copy(),
+        two_layers.bonds,
+        two_layers.bond_types,
+        {"topology": two_layers.info["topology"]},
+        wrap=True,
+        bond_images=two_layers.bond_images,
+    )
+    unit = find_layer(layers).unit
+    assert unit.owners is None and unit.part is None
+    assert len(unit.atoms) == len(two_layers.atoms)
+
+
+def test_every_edge_stays_beside_its_first_end_across_the_cell(hcb):
+    """An edge and its first node must come from corresponding images."""
+    part = find_layer(pm.make_supercell(hcb, (2, 2, 1))).unit.part
+    net = part.net
+    positions = net.atoms.positions + part.slot_cells @ net.atoms.cell.array
+    for edge in net.edge_indices:
+        end = net.neighbor_list[edge][0]
+        np.testing.assert_allclose(
+            positions[end.index] - positions[edge],
+            end.distance_vector,
+            atol=1e-8,
+        )

@@ -3,8 +3,10 @@
 import ase
 import numpy as np
 import pytest
+from net_tools import TETRAGONAL, layer_net
 
 import pormake as pm
+from pormake.rods_sheets.along_rods import AlongBlocks
 from pormake.rods_sheets.block_framework import (
     framework_of,
     net_of_slots,
@@ -13,11 +15,15 @@ from pormake.rods_sheets.block_framework import (
 from pormake.rods_sheets.block_net import (
     BlockNet,
     PeriodicBuildError,
+    Start,
     outward,
     regular_start,
     solve,
 )
 from pormake.rods_sheets.poses import find_poses
+from pormake.rods_sheets.rod_patterns import _turns
+from pormake.rods_sheets.small_net import SmallNet
+from pormake.rods_sheets.wiring import Body, Puzzle, _State
 
 # Half a bond between two blocks, and the period of the rods (angstrom).
 HALF, PERIOD = 0.75, 4.0
@@ -70,6 +76,73 @@ def crossed(period=PERIOD):
 
 # The distance between the axes of two rods that are bonded to each other.
 SPAN = 2 * (2.0 + HALF)
+
+
+def test_a_rod_and_a_linker_keep_their_reach_when_translated():
+    """For a rod, height along the axis does not add to its radius."""
+    net = layer_net("sql", TETRAGONAL, 1.0, 4, (0.0, 0.0, 0.0))
+    node, linker = rod(4, height=0.75), star(2)
+    blocks = [
+        node if i in net.node_indices else linker for i in range(net.n_slots)
+    ]
+    small = SmallNet.of(net, blocks, False)
+    arrangement = AlongBlocks(small, blocks, None, lambda: None)
+    for shift in ([0, 0, 0], [3, 4, 5], [-2, 1, 0]):
+        for block, radius in ((node, 2), (linker, 1.5)):
+            block.atoms.translate(shift)
+            assert arrangement.reach(block) == pytest.approx(radius + HALF)
+
+
+def test_all_trial_cells_close_the_joints_of_a_straight_chain():
+    """One collinear two-arm block per period spans its full diameter."""
+    block = star(2)
+    body = Body([block], np.empty((0, 3), int), np.zeros(3))
+    cell = np.diag([5.0, 10, 10])
+    puzzle = Puzzle([body], [], {}, cell, [np.empty((0, 3), int)])
+    states = [
+        _State(
+            [0],
+            np.eye(3)[None],
+            np.zeros((1, 3)),
+            np.diag([a, 10, 10]),
+            [[0, 0, 0, 1, 1, 0, 0]],
+            [],
+            {},
+        )
+        for a in (6.0, 5.0, 4.0)
+    ]
+    for state in puzzle._relaxed(states, 1):
+        assert np.linalg.norm(state.cell[0]) == pytest.approx(
+            2 * (1.5 + HALF), abs=0.01
+        )
+
+
+@pytest.mark.parametrize("length", [0.25, 1.0, 4.0])
+def test_turn_of_a_rod_depends_on_direction_alone(length):
+    """The rod runs along a. Its arm can point to either side along c."""
+    net = crossed()
+    cell, centers = regular_start(net)
+    start = Start(net, cell, centers, [None, None])
+    for sign in (-1, 1):
+        arm = np.array([[0.0, 1.0, 0.0]])
+        target = np.array([[0.0, 0.0, sign]])
+        rotation = start._best_turn(0, arm, length * target)
+        np.testing.assert_allclose(arm @ rotation, target, atol=1e-12)
+        np.testing.assert_allclose([0, 0, 1] @ rotation, [1, 0, 0], atol=1e-12)
+        assert np.linalg.det(rotation) == pytest.approx(1)
+
+
+@pytest.mark.parametrize("mirror", [False, True])
+def test_nearly_parallel_arms_still_define_a_plane(mirror):
+    """Two directions 10 degrees apart can be exchanged or kept."""
+    angle = np.deg2rad(10)
+    arms = np.array([[1, 0, 0], [np.cos(angle), np.sin(angle), 0]])
+    turns = list(_turns(arms, arms, mirror, 0.08))
+    assert len(turns) == (4 if mirror else 2)
+    for turn in turns:
+        np.testing.assert_allclose(turn.T @ turn, np.eye(3), atol=1e-12)
+        places = arms @ turn
+        assert np.allclose(places, arms) or np.allclose(places, arms[::-1])
 
 
 def test_rods_across_each_other():
