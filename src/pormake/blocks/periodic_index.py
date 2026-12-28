@@ -367,9 +367,10 @@ def find_periodic_blocks(
     Examples
     --------
     >>> import pormake as pm
-    >>> for entry in pm.find_periodic_blocks(kind="rod", metals="Al"):
-    ...     print(entry.name, entry.formula, entry.nets, entry.doi)
-    >>> rod = pm.find_periodic_blocks(metals="Al", linker="E14")[0].load()
+    >>> found = pm.find_periodic_blocks(kind="rod", metals="Al", linker="E14")
+    >>> found[0].name, found[0].formula, found[0].nets, found[0].doi
+    ('Al-MIL-53', 'C4H2Al2O10', ('sql',), '10.1021/cm503311x')
+    >>> rod = found[0].load()
     """
     if kind is not None and kind not in KINDS:
         raise ValueError(

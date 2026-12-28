@@ -145,9 +145,16 @@ class Library:
     --------
     >>> from pormake.decomposer import Library
     >>> library = Library("my-library")
-    >>> library.add("folder-with-cif-files")
+    >>> added = library.add("MOF-5.cif")  # or a folder of such files
     >>> print(library.summary())
+    1 files: 1 done
+    1 of 1 were rebuilt with all atoms in place
+    Nets: 1 pcu
+    2 distinct blocks
+      E14: 1 files
+      N16: 1 files
     >>> library["E14"].files
+    ['MOF-5.cif']
     """
 
     def __init__(self, folder: str | Path) -> None:

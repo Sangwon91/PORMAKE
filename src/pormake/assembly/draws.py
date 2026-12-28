@@ -66,11 +66,6 @@ def draw_linkers(
 ) -> list[int]:
     """Draw linkers at random and return their slots.
 
-    For example, a tenth of the linkers between nodes of type 0 is left out::
-
-        linkers = pm.draw_linkers(topology, {(0, 0): "10%"})
-        bbs = pm.remove_linkers(topology, bbs, linkers)
-
     Every linker is assigned a random number determined solely by ``seed`` and
     its slot index, and the slots with the lowest numbers of each type are
     selected. Draws for different types are independent, so neither type
@@ -106,6 +101,16 @@ def draw_linkers(
     ------
     ValueError
         If an amount is neither a whole number nor a share up to 100%.
+
+    Examples
+    --------
+    A quarter of the linkers between nodes of type 0, which
+    :func:`~pormake.assembly.capping.remove_linkers` can then take out:
+
+    >>> import pormake as pm
+    >>> net = pm.Database().get_topo("pcu") * 2
+    >>> pm.draw_linkers(net, {(0, 0): "25%"})
+    [1, 11, 13, 18, 26, 27]
     """
     chance = random.Random(seed)
     # Python promises the same sequence for random() alone, not for sample().

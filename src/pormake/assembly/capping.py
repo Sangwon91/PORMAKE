@@ -294,6 +294,22 @@ def remove_linkers[Kind: Block](
     ------
     ValueError
         If a slot is not an edge slot or has no linker.
+
+    Examples
+    --------
+    MOF-5 with formate in the place of every fourth linker:
+
+    >>> import pormake as pm
+    >>> database, builder = pm.Database(), pm.Builder()
+    >>> net = database.get_topo("pcu") * 2
+    >>> bbs = builder.make_bbs_by_type(
+    ...     net,
+    ...     {0: database.get_bb("N16")},
+    ...     {(0, 0): database.get_bb("E14")},
+    ... )
+    >>> bbs = pm.remove_linkers(net, bbs, pm.draw_linkers(net, {(0, 0): "25%"}))
+    >>> builder.build(net, bbs).atoms.get_chemical_formula()
+    'C156H84O104Zn32'
     """
     chosen = _check_slots(topology, bbs, slots, "edge")
     result = list(bbs)

@@ -408,9 +408,14 @@ class Locator:
 
         Examples
         --------
-        >>> blocks = [database.get_bb(name) for name in names]
-        >>> rmsds = Locator().calculate_rmsds(topology.local_structure(0), blocks)
-        >>> best = blocks[np.nanargmin(rmsds)]
+        >>> import numpy as np
+        >>> import pormake as pm
+        >>> database = pm.Database()
+        >>> blocks = [database.get_bb(name) for name in ("N10", "N16", "N409")]
+        >>> node = database.get_topo("pcu").local_structure(0)
+        >>> rmsds = pm.Locator().calculate_rmsds(node, blocks)
+        >>> blocks[np.nanargmin(rmsds)]
+        BuildingBlock: N16, # of connection points: 6
         """
         match targets:
             case LocalStructure():

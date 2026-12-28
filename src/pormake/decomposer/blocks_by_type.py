@@ -43,8 +43,9 @@ class BlocksByType:
 
     Examples
     --------
+    >>> import pormake as pm
     >>> choice = pm.decompose("HKUST-1.cif").net.blocks_by_type
-    >>> pm.Builder().build_by_type(
+    >>> framework = pm.Builder().build_by_type(
     ...     choice.topology, choice.node_bbs, choice.edge_bbs
     ... )
     """
