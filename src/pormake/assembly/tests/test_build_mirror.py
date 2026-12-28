@@ -314,6 +314,49 @@ def test_a_promising_alternative_keeps_the_search_open(
     assert result.strain == expected
 
 
+@pytest.mark.parametrize(
+    "changed, error, strain, contact, retry",
+    [
+        (True, 0.4, 105, 0.60, False),
+        (True, 0.4, 101, 0.60, True),
+        (True, 0.4, 105, 0.73, True),
+        (True, 0.2, 105, 0.60, True),
+        (False, 0.4, 105, 0.60, True),
+    ],
+)
+def test_mirror_search_after_a_poor_fit(
+    monkeypatch, changed, error, strain, contact, retry
+):
+    """A poor fit still deserves another try if the new draft helps."""
+    task = SimpleNamespace(
+        topology=SimpleNamespace(n_slots=1500),
+        points={},
+        options=SimpleNamespace(may_settle=True),
+    )
+    given = SimpleNamespace(rmsds=np.array([0.4]), strain=100, contact=0.66)
+    other = SimpleNamespace(
+        rmsds=np.array([error]), strain=strain, contact=contact
+    )
+    first = SimpleNamespace(
+        task=task,
+        draft=SimpleNamespace(outcome=SimpleNamespace(changed=changed)),
+    )
+    found = cells.Found(given, object(), {})
+    both = cells.Found(other, object(), {})
+    monkeypatch.setattr(cells, "use_both_hands", lambda *_: both)
+    monkeypatch.setattr(cells, "list_arrangements", lambda *_: [other])
+    tried = []
+
+    def settle(draft):
+        tried.append(draft)
+        return SimpleNamespace(is_better_than=lambda _: True)
+
+    monkeypatch.setattr(cells, "_try_others", lambda result, *_: result)
+    monkeypatch.setattr(cells, "_suggest_supercell", lambda *_: None)
+    cells._try_both_hands(first, found, settle)
+    assert tried == ([other] if retry else [])
+
+
 def test_mirrored_nodes_that_equal_the_block_are_not_listed(builder, database):
     """Every other cluster of MOF-5 is the mirror image of its neighbors."""
     topology = database.get_topo("pcu") * 2

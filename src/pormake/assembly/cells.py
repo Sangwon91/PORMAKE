@@ -297,6 +297,24 @@ def _try_both_hands(
     both = use_both_hands(task, found)
     if both is None:
         return result, None
+    # A second poor fit on a large net can take hundreds of steps to
+    # settle. Skip it only if it starts with more strain and no better
+    # contact, and no other arrangement fits the nodes well.
+    if (
+        task.topology.n_slots > MAX_OTHER_SLOTS
+        and result.draft.outcome.changed
+        and not task.points
+        and found.draft.rmsds.max() > GOOD_FIT
+        and both.draft.rmsds.max() > GOOD_FIT
+        and both.draft.strain > found.draft.strain * (1 + SAME_STRAIN)
+        and both.draft.contact <= found.draft.contact + SAME_CONTACT
+        and both.orientations is not None
+        and all(
+            draft.rmsds.max() > GOOD_FIT
+            for draft in list_arrangements(task, both.orientations, both.built)
+        )
+    ):
+        return result, None
     other = _try_others(settle(both.draft), both, settle)
     is_better = task.options.may_settle and other.is_better_than(result)
     if is_better or other.removes_overlap_of(result):
