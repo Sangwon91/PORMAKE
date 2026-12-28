@@ -324,3 +324,37 @@ def test_table_starts_no_formula():
     [_, *row] = csv.reader(io.StringIO(batch.table()))
     assert not any(cell.startswith(("=", "+", "-", "@")) for cell in row[0])
     batch.discard()
+
+
+@pytest.mark.parametrize("width", [15, 16, 17])
+def test_the_longest_possible_batch_title_decides_for_every_file(width):
+    """At most 120 characters fit, including the separators and net name."""
+    long = "x" * width
+    order = Combinations(
+        Selection(Net("pcu")),
+        nodes={0: ("A", long)},
+        slots=dict.fromkeys(range(4), ("y" * 24,)),
+    )
+    titles = [each.title() for each in order.iter_selections()]
+    if width > 16:
+        assert titles == ["pcu_1", "pcu_2"]
+    else:
+        assert titles[0].startswith("pcu_A_")
+        assert len(titles[1]) == 104 + width
+
+
+def test_closing_batches_removes_all_their_structures():
+    """Closing twice is safe even if one batch never finished."""
+    book = batches.Batches(max_bytes=10**6, max_seconds=1, max_atoms=100)
+    order = Combinations(Selection(Net("pcu")))
+    pair = [batches.Batch(order, {}) for _ in range(2)]
+    pair[0].finish()
+    for batch in pair:
+        book._batches[batch.id] = batch
+        (batch.directory / "1.cif").write_text("data_pcu")
+    book.close()
+    book.close()
+    for batch in pair:
+        assert book.get(batch.id) is None
+        assert not batch.directory.exists()
+        assert batch.is_stopping
