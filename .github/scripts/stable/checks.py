@@ -124,16 +124,23 @@ def save(path, value):
 def copies(stack, count):
     """Make one private source tree per slot, with the test data and docs."""
     pool = Queue()
-    files = record.git("ls-files", "-z").strip("\0").split("\0")
+    commit = record.git("rev-parse", "HEAD")
     for _ in range(count):
         folder = Path(
             stack.enter_context(tempfile.TemporaryDirectory())
         ).resolve()
-        for name in files:
-            source = record.ROOT / name
-            target = folder / name
-            target.parent.mkdir(parents=True, exist_ok=True)
-            shutil.copy2(source, target, follow_symlinks=False)
+        # Some tests read the committed tree, even on a shallow checkout.
+        # Use a local file URL so Git copies only the measured revision.
+        record.git(
+            "clone",
+            "--quiet",
+            "--depth=1",
+            "--no-tags",
+            record.ROOT.as_uri(),
+            str(folder),
+        )
+        if record.git("-C", str(folder), "rev-parse", "HEAD") != commit:
+            raise RuntimeError("Worker copy belongs to another commit")
         pool.put(folder)
     return pool
 

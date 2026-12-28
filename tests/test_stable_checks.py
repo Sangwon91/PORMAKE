@@ -455,3 +455,31 @@ def test_join_matches_one_local_run(checks, tmp_path, monkeypatch):
     with pytest.raises(ValueError, match="another run"):
         checks.main([*join, "--seed", "319"])
     assert len(outcomes) == 2
+
+
+def test_workers_can_look_up_the_measured_commit(checks, tmp_path, monkeypatch):
+    """Installation and release tests read HEAD in their own working tree."""
+    import subprocess
+    from contextlib import ExitStack
+
+    package(tmp_path)
+    monkeypatch.setattr(checks.record, "ROOT", tmp_path)
+    checks.record.git("init", "-q")
+    checks.record.git("add", "-f", MODULE)
+    checks.record.git(
+        "-c",
+        "user.name=test",
+        "-c",
+        "user.email=test@example.org",
+        "commit",
+        "-qm",
+        "fixture",
+        "--no-gpg-sign",
+    )
+    with ExitStack() as stack:
+        copy = checks.copies(stack, 1).get()
+        assert subprocess.check_output(
+            ["git", "rev-parse", "HEAD"], cwd=copy, text=True
+        ).strip() == checks.record.git("rev-parse", "HEAD")
+        (copy / MODULE).write_text("changed")
+        assert (tmp_path / MODULE).read_text() == CODE
