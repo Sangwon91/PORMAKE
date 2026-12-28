@@ -34,6 +34,78 @@ def test_ring_bonded_with_its_face_keeps_all_bonds():
     assert sum("Fe0" in pair for pair in pairs) == 5
 
 
+def test_unequal_bonds_to_a_ferrocene_ring():
+    # One ring of BUCSEY. Fe-C distances vary from 1.92 to 2.11 Å.
+    ring = [
+        (-0.747, 0.445, 1.845),
+        (-1.318, 1.169, 0.763),
+        (-0.281, 1.898, 0.126),
+        (0.933, 1.627, 0.814),
+        (0.643, 0.728, 1.875),
+    ]
+    pairs, _ = bonded("FeC5", [(0, 0, 0), *ring])
+
+    assert {("Fe0", f"C{i}") for i in range(1, 6)} <= pairs
+
+
+def test_copper_beside_an_alkyne_and_beyond_its_end():
+    # WAKTOS. The projection of Cu onto the alkyne lies between the carbons.
+    alkyne = [(0, 0, 0), (0.849, -0.833, -0.391)]
+    pairs, _ = bonded("C2Cu", [*alkyne, (-0.838, -1.447, -1.305)])
+    assert {("C0", "Cu2"), ("C1", "Cu2")} <= pairs
+
+    # Moving beyond the first carbon puts the second behind it, although
+    # it is still just within the search radius of Cu.
+    pairs, _ = bonded("C2Cu", [(0, 0, 0), (1.25, 0, 0), (-0.2, 2, 0)])
+    assert pairs == {("C0", "C1"), ("C0", "Cu2")}
+
+
+@pytest.mark.parametrize(
+    "metal, length, cc, angle",
+    [
+        ("Ti", 2.11, 1.55, 82),
+        ("Pt", 2.08, 1.54, 84),
+        ("Zr", 2.30, 1.55, 82),
+        ("W", 2.16, 1.53, 82),
+        ("W", 1.95, 1.37, 82),
+    ],
+)
+def test_no_diagonal_across_a_metallacycle(metal, length, cc, angle):
+    # Reflect the first alpha carbon in the metal–beta diagonal.
+    m = np.array([length, 0, 0])
+    theta = np.radians(angle)
+    beta = cc * np.array([np.cos(theta), np.sin(theta), 0])
+    diagonal = beta - m
+    other = 2 * (m - diagonal * (m @ diagonal) / (diagonal @ diagonal))
+    pairs, _ = bonded(metal + "C3", [m, np.zeros(3), beta, other])
+
+    assert {b for a, b in pairs if a == metal + "0"} == {"C1", "C3"}
+
+
+@pytest.mark.parametrize("ratio, binds", [(1.099, True), (1.101, False)])
+def test_unequal_carbon_distances_beside_a_metal(ratio, binds):
+    # Move Ti along an alkene. Both projections fall inside the C-C bond.
+    length, cc = 2.15, 1.36
+    x = (cc**2 + length**2 * (1 - ratio**2)) / (2 * cc)
+    y = np.sqrt(length**2 - x**2)
+    pairs, _ = bonded("TiC2", [(x, y, 0), (0, 0, 0), (cc, 0, 0)])
+    assert (("Ti0", "C2") in pairs) == binds
+
+
+def test_beta_carbon_of_an_agostic_ethyl_is_not_a_second_donor():
+    angle = np.radians(84.6)
+    beta = 1.52 * np.array([np.cos(angle), np.sin(angle), 0])
+    pairs, _ = bonded("TiC2", [(2.15, 0, 0), (0, 0, 0), beta])
+    assert pairs == {("Ti0", "C1"), ("C1", "C2")}
+
+
+@pytest.mark.parametrize("offset", [-0.02, 0.02])
+def test_projection_at_the_end_of_an_acetylide(offset):
+    # Both La–C distances are within ten percent even beyond the end.
+    pairs, _ = bonded("LaC2", [(offset, 2.8, 0), (0, 0, 0), (1.2, 0, 0)])
+    assert (("La0", "C2") in pairs) == (offset > 0)
+
+
 def test_hydrogen_has_one_bond():
     pairs, _ = bonded("OHO", [(0, 0, 0), (1.05, 0, 0), (2.2, 0, 0)])
     assert pairs == {("O0", "H1")}

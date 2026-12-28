@@ -12,6 +12,7 @@ from ..blocks.metals import is_metal as is_metal
 HYDROGEN = 1
 BORON = 5
 CARBON = 6
+OXYGEN = 8
 
 
 def formula(numbers: Iterable[int | np.integer]) -> str:
