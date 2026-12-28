@@ -1193,6 +1193,9 @@ def test_code_quotes_names(client, name):
         ({"turns": {"0": [0, 1, 1]}}, 400, "connection points 0 to 2 once"),
         ({"turns": {"152": [0, 1]}}, 400, "no slot 152"),
         ({"turns": {"0": "0.1"}}, 400, "lists of numbers"),
+        ({"turns": {"0": [0, True, 2]}}, 400, "lists of numbers"),
+        ({"turns": {"0": [0, 1.0, 2]}}, 400, "lists of numbers"),
+        ({"turns": {"0": ["0", 1, 2]}}, 400, "lists of numbers"),
         ({"accuracy": 0}, 400, "accuracy must be a whole number, 1 to 12"),
         ({"gap": -1}, 400, "gap must be a number"),
         ({"gap": True}, 400, "gap must be a number"),
@@ -1863,6 +1866,19 @@ def test_arrangements_with_cells_of_other_sizes_are_counted(layer_client):
     assert [shown(n) for n in (10, 149, 150, 200, 250, 999)] == [
         1, 1, 2, 3, 4, 4,
     ]  # fmt: skip
+
+
+@pytest.mark.parametrize("empty", [0, 1, 2])
+def test_direct_bonds_add_no_atoms_to_the_size(layer_client, database, empty):
+    """Of three honeycomb edges only two have linkers, in any order."""
+    net = layer_client.app._catalog.open_net(Net("hcb")).topology
+    node, linker = database.get_bb("N19"), database.get_bb("E14")
+    n_atoms = 2 * node.n_atoms + 2 * linker.n_atoms
+    slots = {net.edge_indices[empty]: None}
+    blocks = Blocks({0: node}, {(0, 0): linker}, slots)
+    builds.check_size(net, blocks, max_atoms=n_atoms)
+    with pytest.raises(SelectionError, match=f"about {2 * n_atoms} atoms"):
+        builds.check_size(net, blocks, max_atoms=2 * n_atoms - 1, copies=2)
 
 
 def test_atoms_of_all_linkers_on_an_edge_are_counted(layer_client):
