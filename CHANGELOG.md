@@ -476,13 +476,14 @@ the older decomposer. Please check these points:
 
 ### Changed
 
-- Large nets need less work to scale and settle. Nodes with hundreds of possible
-  orientations are compared in batches. Large builds check for crossings before
-  the last relaxation, limit the number of starts for linkers that move
-  independently and try fewer alternatives once the first arrangement
-  has settled. When only a mirrored arrangement can
-  pair all bonds at a joint, the builder keeps it even if a later attempt to
-  use the original blocks fails.
+- Large nets need less work to scale and settle. The builder checks for strand
+  crossings before the final relaxation, limits the number of starting directions
+  for independently moving linkers and tries fewer alternatives once an
+  arrangement has settled. Single-atom hinges keep the original order of
+  elimination.
+- The builder compares hundreds of node orientations in batches. If only a
+  mirrored arrangement can pair all bonds at a joint, the builder keeps it
+  when a later attempt with the original blocks fails.
 
 - `parts.net.blocks_by_type` also works on unnamed nets, with different units on one type of a
   known net, and with finite nodes between parallel rods or sheets. `is_own` tells when it uses

@@ -347,6 +347,9 @@ class RigidBlocks(Relaxable):
         chained = self.hinges[self.first[:, 0]] & self.hinges[self.second[:, 0]]
         self.hinges[self.first[chained, 0]] = False
         self.hinges[self.second[chained, 0]] = False
+        # Single atoms can turn freely. On these nearly singular systems
+        # the order of elimination can change which way a hinge folds.
+        self._can_reorder = not self.hinges.any()
         self._straight = np.array(
             [
                 linker and isinstance(b, BuildingBlock) and is_straight(b)

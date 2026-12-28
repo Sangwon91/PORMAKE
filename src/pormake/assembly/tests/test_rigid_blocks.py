@@ -237,6 +237,19 @@ def test_how_motions_are_stored_does_not_matter(monkeypatch):
     np.testing.assert_allclose(sparse.strains, full.strains, rtol=1e-6)
 
 
+def test_hinges_keep_the_order_of_individual_motions(monkeypatch):
+    model = model_of(SODALITE)
+    start = disturbed(model, 0.1)
+    monkeypatch.setattr(relaxation, "MAX_DENSE", 0)
+    expected = model.descend(start, None, 5)
+    monkeypatch.setattr(relaxation, "MIN_BLOCKS_FOR_ORDER", 0)
+    actual = model.descend(start, None, 5)
+    np.testing.assert_array_equal(actual.strains, expected.strains)
+    np.testing.assert_array_equal(
+        actual.arrangement.centers, expected.arrangement.centers
+    )
+
+
 def test_block_order_solves_the_same_damped_equations(monkeypatch):
     """Every step, including a shorter retry, balances the forces."""
     model = model_of(ZIF8)

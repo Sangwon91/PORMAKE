@@ -87,6 +87,7 @@ class Relaxable(ABC):
     """
 
     n_motions: int
+    _can_reorder: bool = True
 
     @abstractmethod
     def _rows(self, arrangement: Arrangement) -> Residuals:
@@ -210,7 +211,7 @@ class Relaxable(ABC):
         else:
             sparse, prepared = motions, _prepared(motions)
         is_full = isinstance(prepared, np.ndarray)
-        order = _BlockOrder(self.n_motions)
+        order = _BlockOrder(self.n_motions) if self._can_reorder else None
         damping = 1e-2
         self.find_pairs(arrangement)
         rows = self._rows(arrangement)
@@ -396,7 +397,7 @@ class _BlockOrder:
 def _damped_solver(
     normal: NDArray[np.float64] | scipy.sparse.csc_matrix,
     gradient: NDArray[np.float64],
-    order: _BlockOrder,
+    order: _BlockOrder | None,
 ) -> Callable[[float], NDArray[np.float64]]:
     """Return a function that solves the damped normal equations.
 
@@ -407,8 +408,8 @@ def _damped_solver(
         half is used.
     gradient : numpy.ndarray of shape (m,)
         Right-hand side.
-    order : _BlockOrder
-        Ordering for this descent.
+    order : _BlockOrder or None
+        Ordering for this descent, or None to order individual motions.
 
     Returns
     -------
@@ -422,7 +423,10 @@ def _damped_solver(
         case scipy.sparse.csc_matrix():
             if size <= MAX_DENSE:
                 return _dense_solver(normal.toarray(), gradient)
-            if size >= order.body >= 6 * MIN_BLOCKS_FOR_ORDER:
+            if (
+                order is not None
+                and size >= order.body >= 6 * MIN_BLOCKS_FOR_ORDER
+            ):
                 return _block_solver(normal, gradient, order)
             ones = scipy.sparse.identity(size, format="csc")
             return lambda damping: scipy.sparse.linalg.splu(
