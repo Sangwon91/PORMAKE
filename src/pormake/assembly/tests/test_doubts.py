@@ -73,6 +73,14 @@ def test_atom_can_be_close_to_its_own_image(build):
     assert "and its own image in another cell, 2.00 angstrom apart" in text
 
 
+def test_atoms_at_the_same_place_are_reported(build):
+    """A contact of 0 % is an overlap like any other, as long as the cell has room."""
+    framework = build("pcu", "N16", "E14")
+    framework.info["min_contact"] = 0.0
+    (text,) = pm.find_doubts(framework)
+    assert "Atoms overlap: the closest are at 0%" in text
+
+
 def test_framework_of_unknown_origin_is_refused():
     framework = pm.Framework(
         ase.Atoms("H", cell=[9, 9, 9], pbc=True), [], [], {}

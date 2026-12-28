@@ -655,6 +655,39 @@ def test_an_overlap_that_no_turn_removes_is_reported(sql, database, caplog):
     assert "Atoms overlap" in caplog.text
 
 
+@pytest.mark.parametrize("make", ["build", "build_all"])
+@pytest.mark.parametrize("linker", ["E14", "E34", "E1"])
+def test_a_cell_without_room_is_refused(database, make, linker):
+    """The connection points of this sheet lie 6 angstrom deep inside of it.
+
+    A short linker between them presses the sheets into each other. With E14 the cell
+    would have a height of 0.17 angstrom.
+    """
+    bbs = blocks(stack(), database.get_bb("S119"), database.get_bb(linker))
+    with pytest.raises(
+        PeriodicBuildError, match=f"S119 and {linker} .* no room for the atoms"
+    ):
+        getattr(PeriodicBuilder(), make)(stack(), bbs)
+
+
+def test_bonds_keep_the_images_of_the_rod(sql, database):
+    """The CIF file need not guess them from the nearest copies of the atoms."""
+    rod = load("Al-MIL-53")
+    framework = build(sql, rod, database.get_bb("E14"))
+    first, second = framework.bonds.T
+    atoms = framework.atoms
+    vectors = (
+        atoms.positions[second]
+        + framework.bond_images @ atoms.cell.array
+        - atoms.positions[first]
+    )
+    real = (rod.atoms.numbers[rod.bonds] != 0).all(axis=1)
+    expected = np.linalg.norm(rod.bond_vectors[real], axis=1)
+    np.testing.assert_allclose(
+        np.linalg.norm(vectors, axis=1)[: len(expected)], expected, atol=1e-6
+    )
+
+
 def test_caps_that_replace_one_linker_can_overlap(sql, database, caplog):
     """The fluorine atoms are 1.55 angstrom apart, with radii of 1.47."""
     caps = cap_ends(database.get_bb("E19"), "F")
