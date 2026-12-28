@@ -187,8 +187,9 @@ def use(x: T[3], i: int, flag=True) -> int:
         "continue",
         "((i) + 1)",
     } <= {c.replacement for c in changes}
+    written = (tmp_path / "code.py").read_bytes()
     for change in changes:
-        compile(change.apply(code.encode()), "code.py", "exec")
+        compile(change.apply(written), "code.py", "exec")
 
 
 def test_empty_sample(tmp_path, checks):
