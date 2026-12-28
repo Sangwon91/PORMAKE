@@ -646,6 +646,9 @@ the older decomposer. Please check these points:
 
 ### Corrected building blocks
 
+Bundled rods and sheets now carry real bond types in the CIF file, including
+aromatic rings, carboxylates and triple bonds in cyanides.
+
 Atoms keep their index in every block. Where atoms were added, they come after
 all other atoms. A block can be in more than one row. The names of the three large groups
 are below the table.
@@ -653,6 +656,13 @@ are below the table.
 | Blocks | What changed |
 | --- | --- |
 | 570, among them `N409` and `N419` | Position of the connection points |
+| `E6`, `E26`, `E42`, `E_dipyridylethylene` | Double bonds between carbon atoms outside rings |
+| `E76`, `E116`, `N28`, `N353`, `N565` | Single bonds of ethers, methyl groups, triarylmethyl radicals and methoxides |
+| `E94`, `E122`, `E161`, `E174`, `N468`, `N488` | Carbonyls and the adjacent single bonds in rings |
+| `E213`, `N57`, `N82`, `N207`, `N718` | Aromatic rings and conjugated bridges |
+| `N149`, `N156`, `N286`, `N684` | Bond types of carboxylates according to which oxygen atoms bind metals |
+| `N217`, `N232`, `N237`, `N283`, `N341`, `N352`, `N383`, `N422`, `N586`, `N587`, `N599`, `N655`, `N671`, `N712` | Single C–OH and double C=O bonds in acids |
+| `N78`, `N370` | Delocalized nitrite bonds and single O–O bonds, respectively |
 | `N409` | The copper paddlewheel is now an exact square. No atom moved by more than 0.1 Å. HKUST-1 now has the space group Fm-3m of the crystal; with the paddlewheel as it was cut from a crystal, it had Pa-3 |
 | 58, among them `E14`, `E34`, `E41` and `N10` | Bond lengths and connection points of drawn blocks |
 | 81 | Repeated bonds removed from the list; no atom moved |
