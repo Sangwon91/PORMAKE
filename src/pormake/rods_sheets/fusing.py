@@ -189,11 +189,8 @@ class Crowd:
         self.task = task
         self.merged = fuse(task, solution, locate(task, solution))
         # Without linkers, nothing turns.
-        self._matrices, self._shifts = (
-            self._places(solution)
-            if self.merged.linkers
-            else (np.zeros((0, 3, 3)), np.zeros((0, 3)))
-        )
+        if self.merged.linkers:
+            self._matrices, self._shifts = self._places(solution)
 
     def closest(self, turned: Solution) -> float:
         """Return the closest contact after a turn, see :func:`closest`."""

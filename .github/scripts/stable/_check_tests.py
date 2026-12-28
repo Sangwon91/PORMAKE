@@ -2,6 +2,7 @@
 
 import json
 import sys
+import time
 from pathlib import Path
 
 import coverage
@@ -15,6 +16,7 @@ class Cases:
         """An empty selection means the whole part for coverage."""
         self.selected = selected
         self.times = {}
+        self.setups = {}
         self.passed = set()
         self.progress = None
         self.context = ""
@@ -42,9 +44,14 @@ class Cases:
         )
         self.context = before.rpartition("|")[0] + "|" + scope
         cov.switch_context(self.context)
+        start = time.monotonic()
         try:
             return (yield)
         finally:
+            path = before.partition("::")[0]
+            self.setups[path] = max(
+                self.setups.get(path, 0), time.monotonic() - start
+            )
             self.context = before
             cov.switch_context(before)
 
@@ -84,6 +91,8 @@ class Cases:
             sys.exit(code)
         times = {k: v for k, v in self.times.items() if k in self.passed}
         Path("times.json").write_text(json.dumps(times), encoding="utf-8")
+        if not self.selected:
+            Path("setups.json").write_text(json.dumps(self.setups), "utf-8")
 
 
 if __name__ == "__main__":

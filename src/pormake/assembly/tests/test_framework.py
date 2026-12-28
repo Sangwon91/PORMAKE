@@ -278,6 +278,25 @@ def test_bonds_stay_the_same_when_the_atoms_are_folded_with_ase(tmp_path):
     assert lengths == pytest.approx([1.7, 2.3])
 
 
+@pytest.mark.parametrize(
+    "reverse", [[True, False], [False, True], [True, True]]
+)
+def test_reordering_bonds_preserves_their_directed_images(reverse):
+    """Reading a bond backwards negates its lattice translation."""
+    built = framework(
+        [[0.1, 0, 0], [0.8, 0, 0], [0, 0.7, 0]],
+        [10.0] * 3,
+        [(0, 1), (0, 2)],
+        images=[(1, 0, 0), (0, -1, 0)],
+    )
+    built.bonds = built.bonds[::-1].copy()
+    built.bonds[reverse] = built.bonds[reverse, ::-1]
+    signs = np.where(reverse, -1, 1)
+    expected = np.array([[0, -1, 0], [1, 0, 0]]) * signs[:, None]
+    np.testing.assert_array_equal(built.bond_images, expected)
+    np.testing.assert_allclose(bond_lengths(built), [np.sqrt(10), 17])
+
+
 def test_images_follow_a_cell_that_grows():
     built = framework(**TWICE_BONDED)
     built.atoms.set_cell(1.5 * built.atoms.cell.array, scale_atoms=True)

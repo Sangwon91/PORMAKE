@@ -14,7 +14,7 @@ from collections import Counter, defaultdict
 from collections.abc import Sequence
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from contextlib import ExitStack
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from queue import Queue
 
@@ -29,6 +29,9 @@ from pormake.platform.bounded import memory_of
 PACKAGE = Path("src/pormake")
 SEED = 628019
 PARTS = 24
+# A lookup timed with a warm cache can be the first to decompose a crystal
+# on a fresh worker. Allow a minute for that in addition to its usual cost.
+COLD_START = 60
 WORKER = Path(__file__).with_name("_check_tests.py")
 
 
@@ -175,7 +178,7 @@ def watch(child, progress, times):
             for line in stream:
                 last = json.loads(line)
                 normal = times.get(last, 120)
-                deadline = time.monotonic() + 5 + 10 * normal
+                deadline = time.monotonic() + COLD_START + 10 * normal
             if time.monotonic() > deadline:
                 return f"timeout {last}"
             if memory_of(child.pid) > 2 * 2**30:
@@ -261,6 +264,7 @@ def collect(folder, task):
             "origin": origin,
             "part": path.name,
             "times": times,
+            "setups": json.loads((folder / "setups.json").read_text("utf-8")),
             "root": str(folder),
             "sha256": digest(data),
         },
@@ -325,6 +329,7 @@ class Tests:
     times: dict[str, float]
     reached: dict
     percent: float
+    setups: dict[str, float] = field(default_factory=dict)
 
     def selection(self, change):
         """An import can affect any test. Unexecuted lines have no witnesses."""
@@ -336,11 +341,23 @@ class Tests:
             names = self.times.keys()
         else:
             names = direct | related
+
+        # A browser, for example, starts again whenever pytest returns
+        # to its module. Run each expensive group together, fastest first.
+        def order(name):
+            """Order groups by startup time, then tests by measured time."""
+            path = name.partition("::")[0]
+            setup = self.setups.get(path)
+            cost = setup if setup else self.times[name]
+            return name not in direct, cost, path, self.times[name], name
+
+        return {k: self.times[k] for k in sorted(names, key=order)}
+
+    def budgets(self, times):
+        """Allow the first selected case to pay for its shared fixture."""
         return {
-            k: self.times[k]
-            for k in sorted(
-                names, key=lambda k: (k not in direct, self.times[k], k)
-            )
+            k: t + self.setups.get(k.partition("::")[0], 0)
+            for k, t in times.items()
         }
 
 
@@ -356,11 +373,15 @@ def contexts(parts, files, changes):
         parser.parse_source()
         parsers[file] = parser
     times = {}
+    setups = {}
     reached = defaultdict(set)
     for path, part in parts.items():
         if times.keys() & part["times"].keys():
             raise ValueError("Test repeated across parts")
         times.update(part["times"])
+        for module, duration in part["setups"].items():
+            if duration >= 0.1:
+                setups[module] = max(setups.get(module, 0), duration)
         data = coverage.CoverageData(
             basename=str(path.with_suffix(".coverage"))
         )
@@ -382,7 +403,7 @@ def contexts(parts, files, changes):
         )
         total += len(statements)
         missed += len(missing)
-    return Tests(times, reached, 100 * (total - missed) / total)
+    return Tests(times, reached, 100 * (total - missed) / total, setups)
 
 
 def add_names(data, name, file, parser, wanted, reached):
@@ -450,7 +471,8 @@ def measure(pool, directory, changes, tests):
     # Start broad changes (especially at import) while all slots are free.
     todo.sort(key=lambda task: -sum(task[1].values()))
     with log.open("a", encoding="utf-8") as stream:
-        for (change, _), result in parallel(pool, todo, try_change):
+        tasks = ((c, tests.budgets(times)) for c, times in todo)
+        for (change, _), result in parallel(pool, tasks, try_change):
             done[change] = result
             row = {"change": asdict(change), "result": result}
             stream.write(json.dumps(row) + "\n")

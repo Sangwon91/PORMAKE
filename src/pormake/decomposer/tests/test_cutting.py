@@ -10,7 +10,7 @@ from ase import Atoms
 from ase.data import atomic_numbers
 
 from pormake.decomposer.crystal import Crystal
-from pormake.decomposer.cutting import find_cuts
+from pormake.decomposer.cutting import _Cutting, find_cuts
 from pormake.decomposer.errors import DecompositionError
 from pormake.decomposer.graph import BondGraph
 from pormake.decomposer.ligands import Framework
@@ -57,6 +57,17 @@ def benzene(*names):
 
 
 RING = benzene("C2", "C3", "C4", "C5", "C6", "C7")
+
+
+@pytest.mark.parametrize("opposite", ["O2", "N2", "C4"])
+def test_bridges_across_a_ring_need_two_heteroatoms(opposite):
+    """Dioxin and oxazine have two bridges. Pyran has only one."""
+    ring = Sketch(benzene("O1", "C2", "C3", opposite, "C5", "C6"))
+    (piece,) = ring.graph.whole
+    framework = _Cutting(ring.graph, ring.numbers, piece)
+    assert len(framework._linking_rings()) == int(opposite != "C4")
+
+
 # Two metal atoms with a carboxylate between them, and one behind the ring.
 DICARBOXYLATE = f"""Zn1 Zn2, Zn1 O1, Zn2 O2, O1 C1, O2 C1, C1 C2, {RING},
     C5 C8, C8 O3, C8 O4, O3 Zn1+a, O4 Zn2+a"""

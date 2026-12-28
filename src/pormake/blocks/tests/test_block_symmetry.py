@@ -5,6 +5,7 @@ import pytest
 from scipy.spatial.transform import Rotation
 
 import pormake as pm
+from pormake.blocks import block_symmetry
 from pormake.blocks.block_symmetry import find_point_group
 
 TURN = Rotation.from_rotvec([0.3, -0.7, 0.4]).as_matrix()
@@ -23,6 +24,31 @@ Z = (0, 0, 1)
 ACROSS = np.diag([1.0, 1.0, -1.0])
 ALONG = np.diag([1.0, -1.0, 1.0])
 GOLDEN = (1 + 5**0.5) / 2
+
+
+@pytest.mark.parametrize("limit", [1, 2, 3])
+def test_symmetry_averaging_stops_at_the_round_limit(monkeypatch, limit):
+    """Even an unattainable accuracy cannot require an extra round."""
+    monkeypatch.setattr(block_symmetry, "CONVERGED", 0)
+    monkeypatch.setattr(block_symmetry, "MAX_ROUNDS", limit)
+    turn = block_symmetry._turn_onto
+    calls = 0
+
+    def counted(*args):
+        """One operation per round, the identity of an asymmetric block."""
+        nonlocal calls
+        calls += 1
+        assert calls <= limit
+        return turn(*args)
+
+    monkeypatch.setattr(block_symmetry, "_turn_onto", counted)
+    positions = np.diag([1.0, 2.0, 3.0])
+    _, averaged = block_symmetry._average(
+        positions, np.array([[0, 1, 2]]), np.array([1])
+    )
+    assert calls == limit
+    np.testing.assert_allclose(averaged, positions)
+
 
 # Operations that generate each group, and how many it has.
 GROUPS = {
@@ -167,6 +193,10 @@ def test_atoms_on_a_line(numbers, symbol, order):
     )
     assert (group.symbol, group.order) == (symbol, order)
     assert 0.01 < group.largest_shift < 0.03
+    centered = group.positions - positions.mean(axis=0)
+    for turn, image in zip(group.turns, group.images, strict=True):
+        np.testing.assert_allclose(turn.T @ turn, np.eye(3), atol=1e-12)
+        np.testing.assert_allclose(centered @ turn, centered[image], atol=1e-12)
     assert (
         np.linalg.matrix_rank(group.positions - group.positions[0], 1e-9) == 1
     )

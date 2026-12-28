@@ -471,3 +471,15 @@ def test_any_truncation_or_mangling_gives_a_net_or_a_format_error():
             except NetFormatError:
                 continue
             assert nets
+
+
+@pytest.mark.parametrize("period", [1.0, 3.57, 15.0])
+def test_a_rod_with_a_given_period_has_an_orthogonal_cell(period):
+    """The line runs along c and the other two directions are empty."""
+    source = record(
+        "NAME rod", "GROUP op1", f"CELL {period}", "NODE V1 2 0", "EDGE 0 1"
+    )
+    (rod,) = parse_cgd(source)
+    assert rod.cell == (SPACING, SPACING, period, 90, 90, 90)
+    (again,) = parse_cgd(format_cgd(rod))
+    assert again.cell == rod.cell

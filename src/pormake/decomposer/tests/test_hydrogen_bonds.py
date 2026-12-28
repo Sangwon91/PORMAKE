@@ -8,6 +8,9 @@ import pytest
 
 import pormake as pm
 from pormake.decomposer import DecompositionError
+from pormake.decomposer.graph import BondGraph
+from pormake.decomposer.hydrogen_bonds import _accepts, is_hydrogen_bonded
+from pormake.decomposer.ligands import Framework
 
 # The dimer of a carboxylic acid along x, from one carbon atom next to the acid
 # to the other one. Distances as in terephthalic acid.
@@ -91,3 +94,46 @@ def test_a_framework_needs_no_hydrogen_bonds():
     )
     parts = pm.decompose(built, hydrogen_bonds=True)
     assert {u.known_as for u in parts.units} == {"N16", "E14"}
+
+
+@pytest.mark.parametrize(
+    ("number", "neighbors", "accepts"),
+    [(8, 2, True), (7, 2, True), (7, 3, False), (7, 4, False)],
+)
+def test_hydrogen_bond_acceptors_depend_on_their_own_neighbors(
+    number, neighbors, accepts
+):
+    """Pyridine nitrogen accepts, while three-coordinate nitrogen is excluded."""
+    atoms = [6] * neighbors + [number]
+    graph = BondGraph(
+        len(atoms),
+        [(i, neighbors) for i in range(neighbors)],
+        [(0, 0, 0)] * neighbors,
+    )
+    assert _accepts(graph, atoms, neighbors) == accepts
+
+
+@pytest.mark.parametrize(
+    "symbols, bridge",
+    [
+        ("OHO", True),
+        ("OHN", True),
+        ("OHZn", False),
+        ("ZnHZn", False),
+        ("COC", False),
+    ],
+)
+def test_only_hydrogen_between_nonmetals_separates_ligands(symbols, bridge):
+    """Metal coordination does not give a hydrogen bond between molecules."""
+    graph = BondGraph(3, [(0, 1), (1, 2)], [(0, 0, 0)] * 2)
+    assert is_hydrogen_bonded(graph, ase.Atoms(symbols).numbers, 1) == bridge
+
+
+def test_a_ligand_formula_counts_atoms_and_omits_ones():
+    """Formic acid has one carbon, two hydrogens and two oxygens."""
+    atoms = ase.Atoms("HOCOH")
+    graph = BondGraph(5, [(0, 1), (1, 2), (2, 3), (2, 4)], [(0, 0, 0)] * 4)
+    framework = Framework(graph, atoms.numbers, graph.pieces()[0])
+    assert framework.formula(reversed(range(5))) == "CH2O2"
+    assert framework.formula([2, 3]) == "CO"
+    assert framework.formula([0, 1, 3]) == "HO2"

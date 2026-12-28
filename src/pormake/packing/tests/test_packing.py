@@ -3,6 +3,8 @@
 import copy
 import itertools
 import pickle
+from dataclasses import replace
+from types import SimpleNamespace
 
 import ase.neighborlist
 import numpy as np
@@ -10,8 +12,18 @@ import pytest
 from net_tools import HEXAGONAL, TETRAGONAL, layer_net
 
 import pormake as pm
+from pormake.assembly.capping import cap_ends
 from pormake.assembly.contacts import CLASH_FRACTION, clash_radii
 from pormake.assembly.framework import Framework
+from pormake.packing.copying import _move_blocks
+from pormake.packing.interpenetration import Nets
+from pormake.packing.stacked_layers import (
+    _cut_between,
+    _layer_basis,
+    _Standing,
+    find_layer,
+)
+from pormake.packing.surroundings import Surroundings, centered, simplest
 
 from .packing_checks import (
     assert_packed,
@@ -23,6 +35,27 @@ from .packing_checks import (
 )
 
 STACKINGS = ["eclipsed", "inclined", "serrated", "staggered", "abc"]
+
+
+@pytest.mark.parametrize("shift", [-3, 0, 5])
+def test_offsets_are_representatives_of_whole_cells(shift):
+    """Choose positive half steps and prefer a to b to c in a tie."""
+    steps = np.array([-0.5, 0.5, 0.75, -0.25]) + shift
+    np.testing.assert_allclose(centered(steps), [0.5, 0.5, -0.25, -0.25])
+    for noise in (-1e-7, 0, 1e-7):
+        offsets = np.eye(3)[::-1] * (0.5 + noise) + shift
+        assert simplest(offsets) == 2
+        np.testing.assert_allclose(
+            centered(offsets), np.eye(3)[::-1] * (0.5 + noise)
+        )
+
+
+@pytest.mark.parametrize("plane", [(1, 0, 0), (0, 1, 0), (1, -1, 2), (1, 1, 1)])
+def test_layer_axes_keep_the_hand_and_volume_of_the_cell(plane):
+    """Two translations are in the plane and the third steps one layer."""
+    basis = _layer_basis(plane, np.diag([2, 3, 4]))
+    assert np.linalg.det(basis) == pytest.approx(1)
+    np.testing.assert_array_equal(abs(basis @ plane), [0, 0, 1])
 
 
 def build(net, node, linker=None):
@@ -146,6 +179,18 @@ def test_a_node_of_a_staggered_layer_lies_above_the_pore(
     )
 
 
+@pytest.mark.parametrize("direction", [0, 30, 90, 180, 270])
+def test_slip_in_an_oblique_unequal_cell_is_given_in_angstrom(hcb, direction):
+    """Angles are from a. The length of b is irrelevant."""
+    plane = np.array([[4.0, 0, 0], [1, 7, 0]])
+    layer = replace(find_layer(hcb), plane=plane)
+    angle = np.deg2rad(direction)
+    expected = 2.5 * np.array([np.cos(angle), np.sin(angle), 0])
+    np.testing.assert_allclose(
+        layer.slipped(2.5, direction) @ plane, expected, atol=1e-12
+    )
+
+
 def test_the_slip_has_the_length_and_direction_that_were_asked_for(hcb):
     stacked = pm.stack_layers(hcb, "inclined", slip=2.5, direction=90)
     a, _, c = stacked.atoms.cell.array
@@ -242,6 +287,22 @@ def test_equal_layers_are_taken_apart_first(hcb, two_layers, stacking):
     assert len(stacked.atoms) == stacked.info["packing"]["copies"] * len(
         hcb.atoms
     )
+
+
+@pytest.mark.parametrize(
+    "height, move", [(4.8, False), (5.004, False), (5.1, True)]
+)
+def test_stack_begins_above_the_widest_gap(height, move):
+    """Keep the old origin if two gaps differ by less than 0.01 Å."""
+    layers = [
+        _Standing(z, z, z, SimpleNamespace(vertices=[i]))
+        for i, z in enumerate([0, height])
+    ]
+    cells = np.zeros((2, 3), int)
+    stacked = _cut_between(layers, 10, cells, np.array([0, 0, 1]))
+    expected = [height, 10] if move else [0, height]
+    assert [layer.mean for layer in stacked] == expected
+    np.testing.assert_array_equal(cells, [[0, 0, int(move)], [0, 0, 0]])
 
 
 def test_unevenly_spaced_layers_are_stacked_together(two_layers):
@@ -449,6 +510,30 @@ def test_copies_go_where_the_user_wants_them(pcu, caplog):
     overlapping = pm.interpenetrate(pcu, 2, shift=(0.02, 0, 0))
     assert_packed(pcu, overlapping)
     assert "The copies overlap" in caplog.records[-1].getMessage()
+
+
+def test_an_inverted_copy_can_fit_between_grid_points():
+    """One site per cube leaves most room at the body center.
+
+    The grid has three points per edge and misses the center. Even its
+    best point is too close to a corner for another hydrogen.
+    """
+    side = 2.16
+    atoms = ase.Atoms("H", cell=[side] * 3, pbc=True)
+    framework = Framework(
+        atoms,
+        np.zeros((3, 2), int),
+        ["S"] * 3,
+        {},
+        wrap=False,
+        bond_images=np.eye(3, dtype=int),
+    )
+    copies = Nets(framework)
+    diameter = 2 * copies.around.radii[0]
+    assert side / np.sqrt(3) < diameter * CLASH_FRACTION < side * np.sqrt(3) / 2
+    places = copies._inverted_places(np.zeros((1, 3)))
+    _, best = max(places, key=lambda pair: pair[1])
+    assert best == pytest.approx(side * np.sqrt(3) / 2 / diameter, abs=0.002)
 
 
 def test_every_second_copy_can_be_inverted(pcu):
@@ -718,3 +803,118 @@ def test_a_layer_with_a_net_but_no_atom_assignments_can_be_stacked(hcb):
     )
     packed = pm.stack_layers(layer, "serrated")
     assert len(packed.atoms) == 2 * len(hcb.atoms)
+
+
+def test_two_unassigned_layers_cannot_be_matched_to_slots(two_layers):
+    """There is no way to tell which of two copies has which blocks."""
+    layers = Framework(
+        two_layers.atoms.copy(),
+        two_layers.bonds,
+        two_layers.bond_types,
+        {"topology": two_layers.info["topology"]},
+        wrap=True,
+        bond_images=two_layers.bond_images,
+    )
+    unit = find_layer(layers).unit
+    assert unit.owners is None and unit.part is None
+    assert len(unit.atoms) == len(two_layers.atoms)
+
+
+def test_every_edge_stays_beside_its_first_end_across_the_cell(hcb):
+    """An edge and its first node must come from corresponding images."""
+    part = find_layer(pm.make_supercell(hcb, (2, 2, 1))).unit.part
+    net = part.net
+    positions = net.atoms.positions + part.slot_cells @ net.atoms.cell.array
+    for edge in net.edge_indices:
+        end = net.neighbor_list[edge][0]
+        np.testing.assert_allclose(
+            positions[end.index] - positions[edge],
+            end.distance_vector,
+            atol=1e-8,
+        )
+
+
+@pytest.mark.parametrize("width", [0.49, 1.01, 2.01, 3.01])
+def test_a_push_includes_every_image_within_reach(width):
+    """For a chain of period two the neighbors lie at even distances."""
+    chain = Surroundings(
+        np.array([6]), np.zeros((1, 3)), np.array([[2.0, 0, 0]])
+    )
+    pair = 1.0 + chain.radii[0]
+    vectors, sums = chain.pushes(
+        np.array([[10.0, 0, 0]]), np.ones(1), 2 * width / pair
+    )
+    n = int(width)
+    np.testing.assert_allclose(np.sort(vectors[:, 0]), 2 * np.arange(-n, n + 1))
+    np.testing.assert_allclose(vectors[:, 1:], 0)
+    np.testing.assert_allclose(sums, pair)
+
+
+def test_a_sheet_in_another_cell_has_the_same_height(hcb):
+    """A shift by entire periods preserves the plane of the atoms."""
+    layer = find_layer(hcb)
+    for n in (-2, 1, 3):
+        shifted = copy.deepcopy(hcb)
+        shifted.atoms.positions += n * shifted.atoms.cell[2]
+        again = find_layer(shifted)
+        np.testing.assert_allclose(again.heights, layer.heights, atol=1e-8)
+        np.testing.assert_allclose(again.nodes, layer.nodes, atol=1e-8)
+
+
+def test_a_node_follows_the_atoms_of_its_own_ring(hcb):
+    """Move just one triazine, leaving the other and the linkers alone."""
+    before = find_layer(hcb)
+    shifted = copy.deepcopy(hcb)
+    slot = shifted.info["topology"].node_indices[0]
+    shifted.atoms.positions[shifted.atom_slots == slot, 0] += 0.2
+    steps = find_layer(shifted).nodes - before.nodes
+    np.testing.assert_allclose(np.sort(steps[:, 0]), [0, 0.2], atol=1e-8)
+    np.testing.assert_allclose(steps[:, 1:], 0, atol=1e-8)
+
+
+@pytest.mark.parametrize("n", [2, 5, 13, 49])
+def test_partial_contact_search_bounds_the_nearest_pair(n):
+    """The first sample starts with atom zero and larger samples span the row."""
+    x = np.zeros((n, 3))
+    x[:, 0] = np.arange(n)
+    row = Surroundings(np.full(n, 6), x, np.eye(3) * (2 * n))
+    shifts = np.array([[0.5, 0, 0], [1, 0, 0], [n - 1, 0, 0]])
+    for sign in (-1, 1):
+        full = row.room(shifts, sign=sign)
+        for sample in row.samples():
+            assert sample[0] == 0
+            assert np.all(np.diff(sample) > 0)
+            if len(sample) > 1:
+                assert sample[-1] == n - 1
+            assert np.all(row.room(shifts, sample, sign) >= full)
+        assert full[0] == pytest.approx(0.5 / (2 * row.radii[0]))
+        np.testing.assert_allclose(full[1:], 0)
+
+
+@pytest.mark.parametrize("distance", [0.0, 0.25, 0.5, 1.0, 2.0, 8.0, 10.0])
+def test_contact_of_two_carbon_atoms(distance):
+    """Pressure falls as the twelfth power and is bounded at half an angstrom."""
+    around = Surroundings(np.array([6]), np.zeros((1, 3)), np.eye(3) * 30)
+    expected = (
+        (2 * around.radii[0] / max(distance, 0.5)) ** 12 if distance < 9 else 0
+    )
+    for image in (-30, 0, 30):
+        assert around.contact(
+            np.array([distance + image, 0.0, 0.0])
+        ) == pytest.approx(expected)
+
+
+@pytest.mark.parametrize("sign", [-1, 1])
+def test_the_missing_linker_moves_with_its_caps(database, sign):
+    """First move to the chosen image, then invert, then pack the copy."""
+    capped = cap_ends(database.get_bb("E14"))
+    move, shift = np.array([2.0, -3.0, 4.0]), np.array([0.25, 1.5, -0.1])
+    original = capped.replaces.atoms.positions.copy()
+    placed = _move_blocks(capped, sign, move, shift)
+    np.testing.assert_allclose(
+        placed.replaces.atoms.positions, shift + sign * (original + move)
+    )
+    np.testing.assert_allclose(
+        placed.connection_points, placed.replaces.connection_points
+    )
+    np.testing.assert_array_equal(capped.replaces.atoms.positions, original)

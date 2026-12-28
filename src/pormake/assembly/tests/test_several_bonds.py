@@ -214,3 +214,14 @@ def test_conductive_layers(layers, node, metal, a, length):
     np.testing.assert_allclose(bonds, length, atol=0.10)
     if a is not None:
         np.testing.assert_allclose(atoms.cell.lengths()[:2], a, rtol=0.02)
+
+
+@pytest.mark.parametrize("spacing", [0.1, 1, 10])
+def test_preserving_the_cut_bonds_comes_before_length(spacing):
+    """Avoid one changed neighbor even when that means two longer bonds."""
+    first = spacing * np.array([[0, 0, 0], [1, 0, 0]])
+    second = first + np.array([0, 1, 0])
+    for offset in (0, 1):
+        priority = np.array([[1, 0], [0, 0]]) + offset
+        assert pair_atoms(first, second, priority) == [(0, 1), (1, 0)]
+        assert pair_atoms(first, second, priority * 0) == [(0, 0), (1, 1)]

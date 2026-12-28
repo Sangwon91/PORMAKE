@@ -471,8 +471,6 @@ class Puzzle:
         first = next(p for p in own if stage.body in (None, p.body))
         grown = []
         for place in state.places[other]:
-            if place == first and other == stage.end:
-                continue
             far = Place(
                 place.body,
                 place.point,

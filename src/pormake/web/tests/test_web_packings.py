@@ -76,6 +76,10 @@ def test_only_the_packing_leaves_the_build_as_it_is():
     body = {"topology": "pcu", "nodes": {"0": "N16"}, "gap": 3.4}
     packing = {f.name: 1 for f in dataclasses.fields(Packing)}
     assert key_of(body | packing | {"taken": ["a"]}) == key_of(body)
+    assert key_of(dict(reversed(body.items()))) == key_of(body)
+    a, b = {"0": "N16", "1": "N9"}, {"1": "N9", "0": "N16"}
+    assert key_of({"nodes": a}) == key_of({"nodes": b})
+    assert key_of({"nodes": a}) != key_of({"nodes": {"0": "N9", "1": "N16"}})
     for change in (
         {"topology": "dia"},
         {"nodes": {"0": "N9"}},
