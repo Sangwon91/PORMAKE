@@ -5,6 +5,11 @@ import pytest
 
 from pormake.assembly import joint_net
 from pormake.assembly.block_images import Action
+from pormake.assembly.group_elements import (
+    inverse_of,
+    product_table,
+    subset_elements,
+)
 from pormake.assembly.joint_net import (
     STEPS,
     JointNet,
@@ -13,6 +18,7 @@ from pormake.assembly.joint_net import (
     standard_frame,
 )
 from pormake.assembly.joint_symmetry import symmetric_motions
+from pormake.nets.operations import NetGroup, Operations
 
 from .settling_tools import build, joined_blocks
 
@@ -212,3 +218,25 @@ def test_equivalent_blocks_move_together(inverted):
         np.testing.assert_allclose(basis[6:9], basis[9:12])
         if len(normals):
             np.testing.assert_allclose(basis[14], 0, atol=1e-12)
+
+
+@pytest.mark.parametrize("n", [3, 4, 5])
+def test_translations_of_a_repeated_cell(n):
+    """Shifts add modulo the cell, and their mean moves all copies alike."""
+    orders = np.arange(n)
+    translations = np.outer(orders / n, [1, 0, 0])
+    images = (orders[:, None] + orders) % n
+    unit = np.eye(3, dtype=int)[None]
+    ops = Operations(unit, np.zeros((1, 3)), translations)
+    group = NetGroup(ops, None, (orders[None], images))
+    np.testing.assert_array_equal(product_table(group, orders, orders), images)
+    np.testing.assert_array_equal(subset_elements(group, orders), orders)
+    for k in range(n):
+        assert inverse_of(group, k) == -k % n
+    turns = np.repeat(unit, n, axis=0)
+    action = Action(
+        turns, turns, np.ones(n), images, images, np.eye(3), group, orders
+    )
+    shifts = action.mean(translations, images, turns)
+    np.testing.assert_allclose(shifts[:, 0], (n - 1) / (2 * n))
+    np.testing.assert_allclose(shifts[:, 1:], 0)

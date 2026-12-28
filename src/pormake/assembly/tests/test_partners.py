@@ -8,6 +8,7 @@ import pytest
 
 import pormake as pm
 from pormake.assembly.bond_partners import End, Point, points_of
+from pormake.assembly.partner_orders import _score
 from pormake.nets.net import NetDescription, NetNode
 
 AXES = np.array([[1, 0, 0], [0, 1, 0], [-1, 0, 0], [0, -1, 0]])
@@ -449,3 +450,22 @@ def test_another_number_of_bonds_is_reported(metals, tmp_path):
     named = [d for d in pm.find_doubts(result) if "number of bonds" in d]
     assert len(named) == metals - 1
     assert all("4 Fe-O" in d for d in named)
+
+
+@pytest.mark.parametrize(
+    ("ends", "changes"),
+    [
+        ((), (1, 0, 0)),
+        (("O.C",), (0, 0, 0)),
+        (("O.S",), (0, 0, 1)),
+        (("N.C",), (0, 1, 0)),
+        (("O.C", "N.C"), (1, 1, 0)),
+    ],
+)
+def test_partners_count_missing_bonds_before_elements_and_neighbors(
+    ends, changes
+):
+    """A zinc atom expects oxygen bonded to carbon, on either side of a cut."""
+    zinc = Point((End("Zn", "O.C"),), (1,))
+    other = Point(tuple(End(s) for s in ends), (1,) * len(ends))
+    assert _score(zinc, other) == _score(other, zinc) == changes

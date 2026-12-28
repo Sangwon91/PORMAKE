@@ -219,3 +219,41 @@ def test_nearly_equal_bonds_across_a_half_step(on_strand):
 
     assert partners(1e-12) == partners(-1e-12) == [0, 1]
     assert partners(-0.01) == [1, 0]
+
+
+@pytest.mark.parametrize("scale", [0.5, 2.0, 10.0])
+def test_equivalent_wirings_need_both_volume_and_misfit(scale):
+    """Volume differences are relative, misfit differences absolute."""
+
+    def state(relative, misfit):
+        """Stretch the third direction only."""
+        return SimpleNamespace(
+            cell=scale * np.diag([1, 1, relative]), misfit=misfit, strangeness=0
+        )
+
+    first = state(1, 0.0009)
+    for relative in (0.991, 1.009):
+        assert len(wiring._distinct([first, state(relative, 0.0018)])) == 1
+    for relative in (0.989, 1.011):
+        assert len(wiring._distinct([first, state(relative, 0.0018)])) == 2
+    assert len(wiring._distinct([first, state(1, 0.002)])) == 2
+
+
+@pytest.mark.parametrize("axis", [0, 1, 2])
+def test_a_squashed_cell_loses_to_a_similar_one(axis):
+    """An isotropic scaling is preferable at equal volume and energy."""
+    task = SimpleNamespace(cell=np.diag([2.0, 3.0, 4.0]))
+
+    def state(stretch):
+        """Give both cells the same joints and the same strain."""
+        return SimpleNamespace(
+            cell=task.cell * stretch,
+            misfit=0,
+            strangeness=0,
+            changes=(0, 0),
+            prior=0,
+        )
+
+    squashed = state(np.roll([1, 2, 2], axis))
+    similar = state(4 ** (1 / 3))
+    assert wiring.Puzzle._best(task, [squashed, similar])[0] is similar
