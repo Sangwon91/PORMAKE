@@ -10,8 +10,9 @@ from numbers import Real
 import numpy as np
 from numpy.typing import ArrayLike, NDArray
 
+from ..blocks.block_defects import refuse_defects
 from ..blocks.block_symmetry import MAX_SHIFT
-from ..blocks.building_block import BuildingBlock, refuse_defects
+from ..blocks.building_block import BuildingBlock
 from ..blocks.periodic_block import Block, PeriodicBlock
 from ..nets.topology import Topology
 from ..platform.ase_values import partner_key

@@ -130,7 +130,8 @@ changes that are in no commit.
   each of the [six questions](purpose.md#why-each-part-exists). No task comes twice. `testers.md`, next
   to the programs, is all that they are told. A reader who wrote neither the code nor a report
   follows `readers.md`: it turns down tasks that check too little, and decides which findings are
-  serious, with a reason that the report repeats. The program runs every script again in a clean copy.
+  serious, with a reason that the report repeats. If tasks are then missing, the same tester writes
+  others, and the reader reads these as well. The program runs every script again in a clean copy.
   A round with a serious defect never counts, and none counts as long as one is not solved. After any
   change of the package or the documents, two new rounds are needed.
 

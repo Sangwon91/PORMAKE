@@ -361,6 +361,11 @@ def _from_cif(
         symmetry,
     )
     kept = arrangement.kept
+    if not len(kept):
+        raise DecompositionError(
+            f"no atom of {path.name} can be kept, since all lie too close to "
+            "copies of themselves. Check the unit cell and the symmetry"
+        )
     # Add the three contributions in cell order. A matrix product may
     # fuse the additions with multiplications on some computers. Both
     # Shape.extent and the order of anchor atoms use these coordinates.

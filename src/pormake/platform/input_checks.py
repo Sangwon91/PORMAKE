@@ -13,6 +13,16 @@ import ase
 import numpy as np
 from numpy.typing import ArrayLike, NDArray
 
+from .log import logger
+
+# No atom is farther away than this (angstrom). Distances would lose the digits
+# that matter, and the number is a mistake in any case.
+FARTHEST = 1e6
+
+# What CIF files have as the type of a bond: single, double, triple, quadruple,
+# aromatic, polymeric, delocalized, and pi.
+BOND_TYPES = frozenset("SDTQACEP")
+
 
 def check_type(
     given: object, kinds: type | tuple[type, ...], wanted: str
@@ -51,7 +61,7 @@ def check_atoms(given: object) -> None:
 
 
 def check_positions(positions: NDArray[np.float64], owner: str) -> None:
-    """Refuse atoms without a position.
+    """Refuse atoms without a position, or with one that is far too large.
 
     Parameters
     ----------
@@ -63,13 +73,19 @@ def check_positions(positions: NDArray[np.float64], owner: str) -> None:
     Raises
     ------
     ValueError
-        If a coordinate is infinite or not a number.
+        If a coordinate is infinite, not a number, or beyond ``FARTHEST``.
     """
     lost = np.flatnonzero(~np.isfinite(positions).all(axis=1))
     if lost.size:
         raise ValueError(
             f"{owner}: atom {lost[0]} has no position, its coordinates are "
             f"{positions[lost[0]].tolist()}"
+        )
+    far = np.flatnonzero((np.abs(positions) > FARTHEST).any(axis=1))
+    if far.size:
+        raise ValueError(
+            f"{owner}: atom {far[0]} is too far away, its coordinates are "
+            f"{positions[far[0]].tolist()} angstrom"
         )
 
 
@@ -154,8 +170,7 @@ def read_bond_types(
 ) -> list[str]:
     """Return the types of bonds after checking that a file can hold them.
 
-    Which letters there are is not checked. Files of crystals have more than
-    single, double, triple and aromatic ones, and all are kept as they are.
+    A type that CIF files do not have is kept, and a warning is logged.
 
     Parameters
     ----------
@@ -184,4 +199,13 @@ def read_bond_types(
                 f"{owner}: the type of bond {k} must be one word like 'S', "
                 f"'D', 'T' or 'A', not {name!r}"
             )
-    return [str(name).strip() for name in types]
+    words = [str(name).strip() for name in types]
+    if unknown := sorted(set(words) - BOND_TYPES):
+        logger.warning(
+            "%s: %s is no usual type of a bond. Programs that read CIF files "
+            "know S (single), D (double), T (triple), Q (quadruple) and "
+            "A (aromatic).",
+            owner,
+            ", ".join(map(repr, unknown)),
+        )
+    return words

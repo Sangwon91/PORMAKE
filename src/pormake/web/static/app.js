@@ -1070,6 +1070,7 @@ async function checkAndAdd(file, net, place) {
   else chooseBlock(place, file.name);
   selectPlace(place);
   if (problem) throw new Error(`${problem}. It is listed for the types it fits.`);
+  if (facts.warnings.length) throw new Error(facts.warnings.join(" "));
 }
 
 // ------------------------------------------------------ turn of one block

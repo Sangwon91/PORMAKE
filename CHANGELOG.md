@@ -530,6 +530,12 @@ the older decomposer. Please check these points:
 
 ### Fixed
 
+- Damaged files of building blocks are refused with the number of the wrong line. Before, a file
+  with fewer atoms than its first line says was read without a word, and other slips ended in
+  errors of Python such as `KeyError`. A bond with an index that no atom has is refused as well,
+  and so is a block with an atom more than 20 Å away from all others, which filled the memory
+  during a build. A bond that is much too long, and a bond type that CIF files do not have, give a
+  warning. The web page shows such warnings when you add a file.
 - `decompose` keeps both metal–carbon bonds when a metal binds the face of a ring or the
   side of an alkyne. It distinguishes split oxygen sites from dioxygen and water, rules out
   impossible metal–oxygen contacts while preserving short terminal oxo bonds, and

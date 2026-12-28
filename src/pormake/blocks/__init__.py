@@ -2,6 +2,7 @@
 
 # The modules that other folders may use.
 __all__ = [
+    "block_defects",
     "block_file",
     "block_symmetry",
     "building_block",

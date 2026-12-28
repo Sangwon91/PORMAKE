@@ -1,5 +1,6 @@
 """The file format of rods and sheets, and how blocks are cut from crystals."""
 
+import logging
 import pickle
 
 import ase
@@ -132,6 +133,11 @@ def test_an_unknown_name_says_how_to_find_others():
         ('pbc="F F T"', 'pbc="T T T"', "rod or 'T T F' for a sheet"),
         ('Lattice="9 0 0 0 9 0 0 0 4"', "", "no Lattice entry"),
         ("9 0 0 0 4", "9 0 0 0 0", "vanish"),
+        ("9 0 0 0 4", "9 0 0 0", "Lattice .* must be nine numbers"),
+        ("9 0 0 0 4", "9 0 0 0 nan", "Lattice .* must be nine numbers"),
+        ("F F T", "F T", "pbc .* must be three letters"),
+        ("F F T", "no", "pbc .* must be three letters"),
+        ("O  0.0 0.0 2.0", "O  0.0 2.0", "line 4 must be the symbol"),
         ("X  1.0 0.0 0.0", "X  9.0 0.0 0.0", "connection point 2 has 0 bonds"),
     ],
 )
@@ -140,6 +146,26 @@ def test_a_file_that_is_no_rod_or_sheet_is_refused(old, new, message, tmp_path):
     path = write(tmp_path / "bad.xyz", CHAIN.replace(old, new))
     with pytest.raises(ValueError, match=message):
         PeriodicBlock(path)
+
+
+@pytest.mark.parametrize(
+    ("bonds", "said"),
+    [
+        ("0 1 S\n0 2 S\n0 3 S\n", "Atoms 0 (Mg) and 1 (O) are 5.39 angstrom"),
+        ("0 2 S\n0 3 S\n", "There are unbonded atoms: odd, [(1, 'O')]"),
+    ],
+)
+def test_an_atom_out_of_place_gives_a_warning(
+    bonds, said, tmp_path, caplog, monkeypatch
+):
+    """The structure is built with it, and nothing else would say so."""
+    monkeypatch.setattr(logging.getLogger("pormake"), "propagate", True)
+    PeriodicBlock(write(tmp_path / "fine.xyz", CHAIN))
+    assert not caplog.records
+    text = CHAIN.replace("O  0.0 0.0 2.0", "O  5.0 0.0 2.0") + bonds
+    PeriodicBlock(write(tmp_path / "odd.xyz", text))
+    (record,) = caplog.records
+    assert said in record.getMessage()
 
 
 def test_two_periods_of_a_block_are_the_same_infinite_rod(chain):
