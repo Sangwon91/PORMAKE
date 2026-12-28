@@ -341,7 +341,8 @@ the older decomposer. Please check these points:
   refused, and the error names the joint that is farthest from closing. The web page does all of
   this: it offers the strands of a net, and only blocks whose connection points can match.
 - 1,691 rods and 404 sheets from crystals of CoRE MOF 2019, called `R1`, `S1` and so on. Each
-  comes from a crystal that PORMAKE has rebuilt from its blocks, and names it.
+  comes from a crystal that PORMAKE has rebuilt from its blocks, and names it. Its bonds have
+  types, so that the CIF file tells aromatic rings and carboxylates from single bonds.
   `find_periodic_blocks` finds them by their elements, connection points, net or linker; the
   command `pormake topology` and the page list those that fit on a net, and `decompose` recognizes
   them in crystals. Not every net and linker from these crystals fit together. Of the 714 pairs
@@ -646,9 +647,6 @@ the older decomposer. Please check these points:
 
 ### Corrected building blocks
 
-Bundled rods and sheets now carry real bond types in the CIF file, including
-aromatic rings, carboxylates and triple bonds in cyanides.
-
 Atoms keep their index in every block. Where atoms were added, they come after
 all other atoms. A block can be in more than one row. The names of the three large groups
 are below the table.
@@ -656,7 +654,7 @@ are below the table.
 | Blocks | What changed |
 | --- | --- |
 | 570, among them `N409` and `N419` | Position of the connection points |
-| `E6`, `E26`, `E42`, `E_dipyridylethylene` | Double bonds between carbon atoms outside rings |
+| `E6`, `E26`, `E42` | Double bonds between carbon atoms outside rings |
 | `E76`, `E116`, `N28`, `N353`, `N565` | Single bonds of ethers, methyl groups, triarylmethyl radicals and methoxides |
 | `E94`, `E122`, `E161`, `E174`, `N468`, `N488` | Carbonyls and the adjacent single bonds in rings |
 | `E213`, `N57`, `N82`, `N207`, `N718` | Aromatic rings and conjugated bridges |
