@@ -338,7 +338,10 @@ equally well. If the metal was bonded to N, it prefers the N end even on
 a new linker. Among N atoms, it prefers one with the same neighbors inside
 the linker. An explicit permutation takes precedence. The log and
 `find_doubts` list changes of partner element. A cap or a change of
-surroundings alone needs no warning.
+surroundings alone needs no warning. The comparison counts the elements
+bonded to each atom. A metal with two N and two O neighbors has the same
+counts whether the N atoms are cis or trans, so an exchange of these
+positions can go unreported.
 
 The representative copy guides the choice of orientation. Other copies of
 the same unit can have different partners. Where the same metal had two C

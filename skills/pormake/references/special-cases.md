@@ -158,7 +158,8 @@ Keep the XYZ comment when saving or exchanging blocks. It records which
 atoms were bonded at each point. The builder can use either side of a cut
 to choose among orientations with similar fits. Check `pm.find_doubts(framework)`
 for changes of partner element, which can be deliberate. Copies of one unit
-can differ in the crystal. To keep every original bond, use `parts.build()`.
+can differ in the crystal. The counts cannot tell cis and trans positions
+around a single atom apart. To keep every original bond, use `parts.build()`.
 
 `parts.rank_blocks("linker1")` finds the blocks that suit the place of a unit, the best first: `fits[0].block` goes into `replace`. It builds 20 of them, which takes seconds. Look at `fit.is_sound`, `fit.doubts` and `fit.refusal`, and at `fit.has_same_ends`: it is false if the block binds with other elements. Charges are not compared.
 

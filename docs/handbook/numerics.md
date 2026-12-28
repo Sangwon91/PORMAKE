@@ -613,14 +613,22 @@ choice uses these margins. The coordinates, scores and cell stay as fitted.
 - For blocks on strands the pose, wiring and division of the bonds use
   a margin of 1e-3 in their squared errors. The relative weights of a
   stretch along and across a strand are given below. Among equally good
-  wirings compare the starting orientations first, then how much the cell
-  is skewed. Ratios of longest to shortest stretch within 0.01 tie, less
-  than the strain allowed in a common period. After relaxation, compare
-  strain, contact and volume in that order. A difference of at most one
-  cubic ångström in volume cannot decide between similar cells.
-- A larger cell must improve the fit by the factor `WORTH`, with a gain
-  beyond `SAME_MISFIT` per original cell. Halving a negligible residual
-  does not warrant twice the atoms. Turning a linker for room must improve
+  wirings prefer fewer changes of element, then fewer changes of
+  surroundings. Break remaining ties by the starting orientations, then
+  by how much the cell is skewed. Ratios of longest to shortest stretch
+  within 0.01 tie, less than the strain allowed in a common period.
+  After relaxation, compare strain and contact, then changes of partner
+  element and surroundings, then volume. A difference of at most one cubic
+  ångström in volume cannot decide between similar cells.
+- A recorded cut carries no weight in the geometric error. Parallel rods
+  and sheets break ties in the same way when choosing joints. The final
+  comparison uses `PARTNER_GAP` below. If all arrangements overlap,
+  first compare the closest contacts within `SAME_CONTACT`. This also
+  applies when comparing the bonds per cell in a larger arrangement.
+- Unless a larger cell keeps more bonds under these conditions, it must
+  improve the fit by the factor `WORTH`, with a gain beyond `SAME_MISFIT`
+  per original cell. Halving a negligible residual does not warrant twice
+  the atoms. Turning a linker for room must improve
   the strain by more than `SCORE_TOLERANCE` on the strain scale. When
   trying more turns, the largest bend must also decrease by more than
   `SAME_BEND` (1e-4 degrees), well below the one-degree search step.
@@ -632,7 +640,6 @@ choice uses these margins. The coordinates, scores and cell stay as fitted.
 | Constant | Value | Place | Meaning and reason |
 | --- | --- | --- | --- |
 | `PARTNER_GAP` | 0.1 | `src/pormake/rods_sheets/layouts.py` | For parallel rods and sheets, maximum extra root mean square error from gaps and bends, in ångström per end. This is the gap that carries the same weight as twisting a linker. Unlike a sum, it lets us compare cells with different numbers of rods. |
-| `CHANGED_ELEMENT`, `CHANGED_NEIGHBORS` | 1.0, 0.04 | `src/pormake/rods_sheets/joint_lengths.py` | In the search for parallel rods and sheets, a change of partner element costs as much as a gap of 1 ångström, beyond the limit of a joint. A change of its other neighbors costs as much as a small gap of 0.2 ångström. Among arrangements with similar misfit and room, prefer fewer changes of element per cell of the net. The same comparison applies when all arrangements have overlaps. |
 | `SAME_ARM` | 0.05 | `src/pormake/rods_sheets/joint_lengths.py` | Two connection points as far from their atoms (ångström) are the halves of one bond, which then has the sum of both. Rigid copies fitted by all their atoms keep the turn of the crystal when their shared points already meet this closely. |
 | `METAL_RANGE`, `OTHER_RANGE` | 0.8 to 1.3, 0.95 to 1.05 | `src/pormake/assembly/bond_lengths.py`, `src/pormake/rods_sheets/joint_lengths.py` | A bond that was cut tells the length of a new one if it is as long as bonds of the two new elements are, relative to the sum of their covalent radii. In the bundled rods and sheets, bonds of metal atoms to N and O have 0.83 to 1.29 times this sum. Without such a bond, the radii are added up |
 | `SOUND_RANGE` | 0.82 to 1.18 | `src/pormake/assembly/bond_lengths.py` | A bond between two blocks outside this range gets a warning from both builders. For metal atoms it is `METAL_RANGE`. Double bonds have 0.87 times the sum |

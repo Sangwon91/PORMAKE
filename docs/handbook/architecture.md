@@ -110,19 +110,29 @@ reversing their axes alternate independently. All these choices use
 only the net and the blocks.
 
 The X atoms of blocks made by `units.py` and `cut_blocks` carry the ends
-of each cut through copying, renumbering and file exchange. In a finite
-build, `partner_orders.py` groups fits by the atoms they put next to each
-neighbor. Only groups close to the best fit compete on bonds. The permitted
-hands of a node take part in that comparison. If several nodes can turn
+of each cut through copying, renumbering and file exchange. The records
+are part of the identity of a block when sharing objects, finding repeats
+of the net and reusing orientations. For several bonds to one point,
+match records by the atom and its neighbors first, then by element.
+
+In a finite build, `partner_orders.py` groups fits by the atoms they put
+next to each neighbor. Only groups close to the best fit compete on bonds.
+The permitted hands of a node take part. If several nodes can turn
 together without changing the score, the ordinary geometric choices take
 precedence. Two images that want the same end of a linker can call for a
 larger cell. Parallel rods and sheets compare the bonds of arrangements
 with similar misfit, including those made by repeating a smaller cell.
+Where every arrangement overlaps, the closest contact takes precedence.
+In mixed nets, the geometric fit decides before the recorded partners.
+
 Both builders use `bond_partners.py` to compare the bonds they made with
-the original cuts. Where several copies of a unit had different partners,
-the finite builder compares the sets of neighbors at individual atoms.
-It pools the counts for equivalent atoms with the same possible sets,
-so numbering a symmetric linker from the other end cannot cause a warning.
+the original cuts. In a stack or a layer of rods the check follows the
+placed ends into their actual periods, after removals and capping.
+Where copies of a unit had different partners, both builders compare
+sets of neighbors at individual atoms. They pool the counts for equivalent
+atoms with the same possible sets, so numbering a symmetric linker from
+the other end cannot cause a warning. The counts cannot establish which
+neighbors occupy cis or trans positions at the same atom.
 
 For finite blocks with several bonds per point, `arranging.py` can retry a
 refused pairing by choosing bond counts for all neighbors together. It

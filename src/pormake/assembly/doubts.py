@@ -61,6 +61,9 @@ def find_doubts(framework: Framework) -> list[str]:
         metal atoms to non-coordinating carbon atoms; and a unit cell not fully
         determined by the blocks. For blocks cut from crystals the list also
         names changes of partner element, which can be deliberate.
+        The comparison counts the elements bonded to each atom. It cannot
+        distinguish, for example, cis and trans positions of the same donors
+        around a single metal atom.
         An empty list means no problems were found.
         The builders log these same messages as warnings (for
         :meth:`PeriodicBuilder.build_all <pormake.rods_sheets.periodic_builder.PeriodicBuilder.build_all>`,
