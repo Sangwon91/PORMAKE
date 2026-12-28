@@ -155,6 +155,14 @@ def test_mirror_images_can_be_allowed_and_forbidden(database, propeller):
     assert mirror_gain(database.get_bb("N16"), mirror=False) == 0
 
 
+@pytest.mark.parametrize("name", ["N60", "N579"])
+def test_a_slight_twist_counts_if_mirror_images_are_forbidden(database, name):
+    """By default, the two hands of such a block are taken for the same."""
+    twisted = database.get_bb(name)
+    assert mirror_gain(twisted) == 0
+    assert mirror_gain(twisted, mirror=False) == np.inf
+
+
 def test_a_shared_point_can_face_each_neighbour_of_a_distorted_slot():
     """An exact geometric fit can put the chelate on the wrong neighbour."""
     points = TETRAHEDRON.copy()
