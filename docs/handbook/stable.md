@@ -64,6 +64,8 @@ changes that are in no commit.
   compared with the edges of the net, and the CIF file is read again.
 - **The same everywhere (5).** Compare every pair of systems, keeping atom
   indices and the periodic images of bonds when wrapping atoms into the cell.
+  Even atoms of the same element count as exchanged if all sites match
+  within 0.000001 Å and their indices differ.
   Count a missing or failed structure once, even if several systems lost it.
 - **Errors on purpose (6).** One operator, constant or condition is changed at a random place of
   `src/pormake`, chosen with a fixed seed. One that changes no result does not count; somebody
