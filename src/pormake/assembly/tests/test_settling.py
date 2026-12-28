@@ -241,6 +241,22 @@ def test_the_least_strain_does_not_lose_for_a_symmetry_that_it_has():
 
 
 class TestRidge:
+    def test_skip_a_large_space_before_diagonalizing(self):
+        model = RigidBlocks(*joined_blocks(build(*QUARTZ)))
+        symmetry = Symmetry(model)
+        whole = symmetry.action(symmetry.full.members, model.placed.cell)
+        identity = symmetry.action(np.array([0]), model.placed.cell)
+        args = whole, identity, symmetry.layers
+        motions = settling.breaking_motions(*args)
+        count = motions.shape[1]
+        assert count > 0
+        assert (
+            settling.breaking_motions(*args, max_motions=count).shape
+            == motions.shape
+        )
+        skipped = settling.breaking_motions(*args, max_motions=count - 1)
+        assert skipped.shape == (model.n_motions, 0)
+
     @pytest.fixture(scope="class")
     def structure(self):
         return joined_blocks(build(*RHO))
@@ -763,6 +779,8 @@ class TestUnusualNets:
     def test_other_links_are_refused(self, monkeypatch):
         structure = joined_blocks(on_all_edges(two_cubic_nets(), "E6"))
         monkeypatch.setattr(settling, "is_relinked", lambda *_: True)
+        assert not settle(*structure).changed
+        monkeypatch.setattr(settling, "MIN_BLOCKS_FOR_EARLY_CHECK", 0)
         assert not settle(*structure).changed
 
     @pytest.mark.parametrize("linker", ["E14", "E_2-methylimidazolate"])

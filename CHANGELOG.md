@@ -477,7 +477,9 @@ the older decomposer. Please check these points:
 ### Changed
 
 - Large nets need less work to scale and settle. Nodes with hundreds of possible
-  orientations are compared in batches. When only a mirrored arrangement can
+  orientations are compared in batches. Large builds check for crossings before
+  the last relaxation and try fewer alternatives once the first arrangement
+  has settled. When only a mirrored arrangement can
   pair all bonds at a joint, the builder keeps it even if a later attempt to
   use the original blocks fails.
 

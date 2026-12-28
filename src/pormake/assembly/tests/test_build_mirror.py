@@ -10,7 +10,7 @@ import numpy as np
 import pytest
 
 import pormake
-from pormake.assembly import mirroring
+from pormake.assembly import cells, mirroring
 from pormake.assembly.fits import superimpose
 from pormake.assembly.several_bonds import IncompatibleJoint
 
@@ -254,6 +254,33 @@ def test_no_arrangement_is_built_twice(database):
     )
     assert info["mirrored"]
     assert len(seen) == len(set(seen))
+
+
+def test_a_shared_draft_settles_only_once(builder, database, monkeypatch):
+    """Allowing mirror images can offer an arrangement already tried."""
+    tried = []
+    settled = []
+    settle = cells._settle
+
+    def same_choices(task, found):
+        tried.append(found.draft)
+        return found
+
+    def record(task, draft):
+        settled.append(draft)
+        return settle(task, draft)
+
+    monkeypatch.setattr(cells, "use_both_hands", same_choices)
+    monkeypatch.setattr(cells, "_settle", record)
+    monkeypatch.setattr(cells, "MIN_GAIN", 0.0)
+    builder.build_by_type(
+        database.get_topo("pcu"),
+        {0: database.get_bb("N16")},
+        {(0, 0): database.get_bb("E14")},
+        max_enlarged_atoms=0,
+    )
+    assert tried
+    assert len(settled) == len(set(map(id, settled)))
 
 
 def test_mirrored_nodes_that_equal_the_block_are_not_listed(builder, database):

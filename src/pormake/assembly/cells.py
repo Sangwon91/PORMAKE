@@ -9,6 +9,7 @@ larger cell is tried.
 """
 
 import math
+from collections.abc import Callable
 from dataclasses import dataclass, replace
 
 import numpy as np
@@ -44,6 +45,10 @@ SAME_CONTACT = 0.01
 MIN_CONTACT_GAIN = 0.05
 # So many other arrangements of the nodes may settle if the first one stays strained.
 MAX_OTHERS = 3
+
+# Once an arrangement has settled, give the other starts a budget in
+# slots. Always compare at least the closest competitor.
+MAX_OTHER_SLOTS = 1000
 
 
 @dataclass(frozen=True)
@@ -183,10 +188,19 @@ def _place_on_one_cell(task: Task) -> Structure:
     """
     found = choose_hands(task)
     supercell = _suggest_supercell(found.draft, found.orientations)
-    result = _try_others(_settle(task, found.draft), found)
+    settled: dict[int, Structure] = {}
+
+    def settle(draft: Draft) -> Structure:
+        # Both searches draw from the same drafts in found.built. Allowing
+        # mirror images changes the list, but not how a given draft settles.
+        if id(draft) not in settled:
+            settled[id(draft)] = _settle(task, draft)
+        return settled[id(draft)]
+
+    result = _try_others(settle(found.draft), found, settle)
     is_bent = task.options.may_settle and result.strain >= MIN_GAIN
     if is_bent or result.draft.contact < CLASH_FRACTION:
-        result, promised = _try_both_hands(result, found)
+        result, promised = _try_both_hands(result, found, settle)
         supercell = supercell or promised
     draft = result.draft
     is_strained = draft.strain >= MIN_GAIN * len(task.edges)
@@ -204,7 +218,9 @@ def _settle(task: Task, draft: Draft) -> Structure:
     return Structure(task, draft, settle_draft(task, draft))
 
 
-def _try_others(result: Structure, found: Found) -> Structure:
+def _try_others(
+    result: Structure, found: Found, settle: Callable[[Draft], Structure]
+) -> Structure:
     """Let the nodes settle in other orientations if some strain is left.
 
     The orientations were compared before the blocks settled. Most of the strain that
@@ -230,8 +246,11 @@ def _try_others(result: Structure, found: Found) -> Structure:
             draft.strain, found.draft.strain, rel_tol=SAME_STRAIN
         )
     ]
-    for draft in others[:MAX_OTHERS]:
-        other = _settle(task, draft)
+    count = MAX_OTHERS
+    if result.draft.outcome.changed:
+        count = min(count, max(1, MAX_OTHER_SLOTS // task.topology.n_slots))
+    for draft in others[:count]:
+        other = settle(draft)
         if other.settled_better_than(result):
             result = other
         if result.strain < SMALL_STRAIN:
@@ -240,7 +259,7 @@ def _try_others(result: Structure, found: Found) -> Structure:
 
 
 def _try_both_hands(
-    result: Structure, found: Found
+    result: Structure, found: Found, settle: Callable[[Draft], Structure]
 ) -> tuple[Structure, Image | None]:
     """Use mirror images of node blocks if they remove strain or an overlap.
 
@@ -258,7 +277,7 @@ def _try_both_hands(
     both = use_both_hands(task, found)
     if both is None:
         return result, None
-    other = _try_others(_settle(task, both.draft), both)
+    other = _try_others(settle(both.draft), both, settle)
     is_better = task.options.may_settle and other.is_better_than(result)
     if is_better or other.removes_overlap_of(result):
         result = other
