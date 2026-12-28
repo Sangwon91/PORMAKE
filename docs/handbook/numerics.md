@@ -174,24 +174,46 @@ partners. A constant cost on an edge cannot decide its direction. If the
 usual geometry search proposes an arrangement with the same cost, its
 order of the fits breaks the tie.
 
+To choose the window we rebuilt 39 crystals known to be difficult and
+300 other crystals that could be built by type. For each atom we counted
+its neighbors of each element. A rebuild agrees if the numbers of all
+these environments per formula unit agree with the crystal. This check
+does not establish that the coordinates agree.
+
+| Extra RMSD allowed on the net | Agree among 39 | Agree among 300 | Median maximum node RMSD after building the 300 |
+| ---: | ---: | ---: | ---: |
+| 0 | 12 | 284 | 0.118 |
+| 0.05 | 19 | 291 | 0.118 |
+| 0.10 | 21 | 291 | 0.118 |
+| 0.15 | 21 | 291 | 0.120 |
+
+At 0.10 the counts reached the best values observed in both groups.
+Without records of the cuts, 278 of the 300 agreed. At 0.10, 14 more
+agreed and one that used to agree had a change of partner element.
+Allowing an RMSD of 1.0 regardless of the best fit had recovered 37 of
+the 39, but it could put adjacent arms of a square node on opposite
+sides, raising the RMSD from zero to 0.825. The builder now keeps the
+square and reports any changed partner elements.
+
 When matching directions by cosines, one change costs more than the largest
 possible difference of their sums, twice the degree of the node. The search
 also keeps the orders suggested by geometry alone. When pairing atoms at
 a point, one change costs more than the largest possible sum of squared
 distances. If one pair of atoms would occur twice, an integer assignment
-limits each pair to one bond. The cache of 4096 point comparisons in
+limits each pair to one bond. The first bond in input order that still allows a complete pairing within
+the tolerance of the minimum is taken. The cache of 4096 point comparisons in
 `partner_orders.py` saves solving the same assignment at repeated slots.
 
 | Constant | Value | Place | Meaning and reason |
 | --- | --- | --- | --- |
-| `MAX_PARTNER_RMSD` | 1.0 | `src/pormake/assembly/partner_orders.py` | Keep patterns up to this RMSD, or the best fit if worse. A chord of one on the unit sphere spans 60 degrees. This permits distorted nodes while ruling out grossly misdirected arms. |
-| `MAX_PATTERNS` | 128 | `src/pormake/assembly/partner_orders.py` | At most this many assignments of point kinds per node, ranked by the changes needed with freely turning neighbors, then fit. Each table for a pair of nodes takes at most 128 KiB. |
+| `PARTNER_WINDOW` | 0.10 | `src/pormake/assembly/partner_orders.py` | Additional RMSD allowed for keeping partners. Stop at `GOOD_FIT` (0.3). When the best fit itself exceeds 0.3, keep only fits tied with it. |
+| `SAME_FIT` | 1e-6 | `src/pormake/assembly/partner_orders.py` | Treat fits within this RMSD of the lowest remaining one as tied. Prefer the original hand and then the order of the points. Also used for ties in summed squared RMSD when forcing compatible bond counts. |
 | `MAX_POINTS_FOR_ALL_ORDERS` | 6 | `src/pormake/assembly/fits.py` | Up to this many connection points, all orders are tried, at most 720. With more, pairs of points are laid over each other to find the orders worth trying |
 | `N_PAIRS` | 10 | `src/pormake/assembly/fits.py` | How many pairs of points are laid over each pair of directions then. One finds the best fit of 98 % of all blocks and slots, ten of all but 1 in 5000 |
 | `MAX_PAIR_COSINE` | 0.99 | `src/pormake/assembly/fits.py` | Two directions closer to one line than this do not fix a rotation, so they are no pair |
 | `RELATIVE_RMSD_TOLERANCE` | 1e-2 | `src/pormake/assembly/fits.py` | Two fits are equally good within 1 %. Compare fits that give the same bond count to each neighbor. A different count can make a better fit impossible to join. |
 | `ABSOLUTE_RMSD_TOLERANCE` | 1e-3 | `src/pormake/assembly/fits.py` | The same for fits that are nearly perfect |
-| `MIN_MIRROR_GAIN` | 0.03 | `src/pormake/assembly/fits.py` | The mirror image of a chiral block is used if it lowers the RMSD by this much, on the regular net and in the finished structure, or for the reasons at `MIN_GAIN` and `MIN_CONTACT_GAIN` of `cells.py`. It turns the connections by about 2 degrees, a tenth of what makes a block unsuitable |
+| `MIN_MIRROR_GAIN` | 0.03 | `src/pormake/assembly/fits.py` | The mirror image of a chiral block is used if it lowers the RMSD by this much, on the regular net and in the finished structure, to preserve more recorded partners within this tolerance, or for the reasons at `MIN_GAIN` and `MIN_CONTACT_GAIN` of `cells.py`. It turns the connections by about 2 degrees, a tenth of what makes a block unsuitable |
 | `MAX_MIRROR_DISPLACEMENT` | 1.0 | `src/pormake/assembly/fits.py` | A block equals its mirror image if no atom is farther than this from its partner. It is less than a bond length, so no two atoms can have changed places |
 | `SAME_ORIENTATION` | 0.02 | `src/pormake/assembly/orientation.py` | Two orientations that differ by less than this at the connection points look the same to the neighbors and count once |
 | `N_CHOICES` | 3 | `src/pormake/assembly/orientation.py` | Combinations that are built for each of the two estimates. With only the first one of each, 33 of 282 searches ended with more strain, by up to a factor of 2.5, also where the estimates of the others were clearly higher |
@@ -608,7 +630,8 @@ choice uses these margins. The coordinates, scores and cell stay as fitted.
 
 | Constant | Value | Place | Meaning and reason |
 | --- | --- | --- | --- |
-| `CHANGED_ELEMENT`, `CHANGED_NEIGHBORS` | 1.0, 0.04 | `src/pormake/rods_sheets/joint_lengths.py` | In the search for parallel rods and sheets, a change of partner element costs as much as a gap of 1 ångström, beyond the limit of a joint. A change of its other neighbors costs as much as a small gap of 0.2 ångström. Among arrangements with room, prefer fewer changes of element. If all have overlaps, compare the changes per cell of the net before discarding larger cells. |
+| `PARTNER_GAP` | 0.1 | `src/pormake/rods_sheets/layouts.py` | For parallel rods and sheets, maximum extra root mean square error from gaps and bends, in ångström per end. This is the gap that carries the same weight as twisting a linker. Unlike a sum, it lets us compare cells with different numbers of rods. |
+| `CHANGED_ELEMENT`, `CHANGED_NEIGHBORS` | 1.0, 0.04 | `src/pormake/rods_sheets/joint_lengths.py` | In the search for parallel rods and sheets, a change of partner element costs as much as a gap of 1 ångström, beyond the limit of a joint. A change of its other neighbors costs as much as a small gap of 0.2 ångström. Among arrangements with similar misfit and room, prefer fewer changes of element per cell of the net. The same comparison applies when all arrangements have overlaps. |
 | `SAME_ARM` | 0.05 | `src/pormake/rods_sheets/joint_lengths.py` | Two connection points as far from their atoms (ångström) are the halves of one bond, which then has the sum of both. Rigid copies fitted by all their atoms keep the turn of the crystal when their shared points already meet this closely. |
 | `METAL_RANGE`, `OTHER_RANGE` | 0.8 to 1.3, 0.95 to 1.05 | `src/pormake/assembly/bond_lengths.py`, `src/pormake/rods_sheets/joint_lengths.py` | A bond that was cut tells the length of a new one if it is as long as bonds of the two new elements are, relative to the sum of their covalent radii. In the bundled rods and sheets, bonds of metal atoms to N and O have 0.83 to 1.29 times this sum. Without such a bond, the radii are added up |
 | `SOUND_RANGE` | 0.82 to 1.18 | `src/pormake/assembly/bond_lengths.py` | A bond between two blocks outside this range gets a warning from both builders. For metal atoms it is `METAL_RANGE`. Double bonds have 0.87 times the sum |

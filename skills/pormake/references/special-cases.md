@@ -156,7 +156,7 @@ and `choice.edges` for negative class keys before replacing a block.
 
 Keep the XYZ comment when saving or exchanging blocks. It records which
 atoms were bonded at each point. The builder can use either side of a cut
-to choose the direction of a new linker. Check `pm.find_doubts(framework)`
+to choose among orientations with similar fits. Check `pm.find_doubts(framework)`
 for changes of partner element, which can be deliberate. Copies of one unit
 can differ in the crystal. To keep every original bond, use `parts.build()`.
 

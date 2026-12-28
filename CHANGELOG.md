@@ -542,8 +542,10 @@ the older decomposer. Please check these points:
 - Building by type could turn a linker around or exchange arms of a node
   without warning. Blocks cut from a crystal now keep the partners at each
   connection point in the XYZ comment. The builder uses them to choose
-  orientations. The log and `find_doubts` list remaining changes of partner
-  element. To keep every bond of the original crystal, use `parts.build()`.
+  between orientations that fit about equally well, including in larger
+  cells. The log and `find_doubts` list changes of partner element, taking
+  account of copies that originally had different partners. To keep every
+  bond of the original crystal, use `parts.build()`.
 - 40 bundled nets that could not be loaded, for example `ddy`, `roa` and `tcb`. Two of
   them, `llw-z` and `mhq`, had wrong coordinates in their files. ([#27])
 - CIF files lost bonds when two atoms were bonded through several cell boundaries, as
