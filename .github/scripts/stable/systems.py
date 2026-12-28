@@ -1,0 +1,337 @@
+"""Compare fixed builds and rebuilt crystals across Python environments.
+
+Each case is expected to work, so even a documented refusal counts. The file
+stores fractional positions, lattice vectors in Å and angles in degrees.
+"""
+
+import argparse
+import itertools
+import json
+import sys
+from collections.abc import Sequence
+from pathlib import Path
+
+import build_cases
+import materials
+import record
+from limits import LIMITS
+
+SCRIPT = Path(__file__)
+LIST = SCRIPT.with_suffix(".txt")
+CRYSTALS = record.ROOT / "tests/data/crystals"
+
+
+def cases():
+    """Return fixed identifiers. Crystal filenames distinguish recipes by name."""
+    recipes = [
+        line
+        for line in LIST.read_text("utf-8").splitlines()
+        if line and not line.startswith("#")
+    ]
+    return [
+        *materials.MATERIALS,
+        *recipes,
+        *sorted(p.name for p in CRYSTALS.glob("*.cif")),
+    ]
+
+
+def suite():
+    """Identify the inputs and program independently of the interpreter."""
+    return build_cases.fingerprint(
+        [
+            SCRIPT,
+            Path(materials.__file__),
+            LIST,
+            # Windows sorts Path objects without regard to case.
+            *sorted(CRYSTALS.glob("*.cif"), key=lambda path: path.name),
+        ],
+        cases(),
+    )
+
+
+def topology(db, name):
+    """Use the square and honeycomb layers of the tests without a download."""
+    import pormake as pm
+    from pormake.nets.net import NetDescription, NetNode
+
+    if name == "stack":
+        return pm.stack()
+    if name == "hcb":
+        a, gamma, group = 3**0.5, 120, "P6/mmm"
+        node = NetNode("V1", 3, (1 / 3, 2 / 3, 0))
+    elif name == "sql":
+        a, gamma, group = 1, 90, "P4/mmm"
+        node = NetNode("V1", 4, (0, 0, 0))
+    else:
+        return db.get_topo(name)
+    return pm.Topology.from_net(
+        NetDescription(
+            name=name,
+            space_group=group,
+            cell=(a, a, 10, 90, 90, gamma),
+            nodes=(node,),
+            edges=(),
+            periodicity=2,
+        )
+    )
+
+
+def assemble(net, blocks, linker, operation=None):
+    """Fill every type, repeating the one block for nets with several types."""
+    import pormake as pm
+
+    db = pm.Database()
+    topo = topology(db, net)
+    nodes = [db.get_bb(name) for name in blocks.split(",")]
+    if len(nodes) == 1:
+        nodes *= len(topo.unique_node_types)
+    edges = {}
+    if linker != "-":
+        edges = dict.fromkeys(
+            map(tuple, topo.unique_edge_types), db.get_bb(linker)
+        )
+    builder = pm.PeriodicBuilder() if operation == "periodic" else pm.Builder()
+    options = {"symmetrize": True} if operation == "symmetric" else {}
+    result = builder.build_by_type(
+        topo, dict(enumerate(nodes)), edges, **options
+    )
+    if operation == "stacked":
+        return pm.stack_layers(result, "serrated")
+    if operation == "interpenetrate":
+        return pm.interpenetrate(result)
+    if operation == "defects":
+        large = pm.make_supercell(result, (2, 1, 1))
+        return pm.remove_blocks(
+            large, pm.draw_blocks(large, {"E14": "10%"}, seed=1)
+        )
+    return result
+
+
+def snapshot(framework):
+    """Wrap each atom and carry the image of its bonds across the same faces.
+
+    Compare a bond with its reverse, including self-images. Keep parallel bonds
+    and their orders. Allow for noise within 5e-6 of a face as in CIF output.
+    """
+    import numpy as np
+
+    from pormake.assembly.framework import bond_images_of
+
+    atoms = framework.atoms
+    fractional = atoms.get_scaled_positions(wrap=False)
+    shifts = np.floor(fractional + 5e-6).astype(int)
+    bonds = []
+    for (i, j), image, kind in zip(
+        framework.bonds,
+        bond_images_of(framework),
+        framework.bond_types,
+        strict=True,
+    ):
+        delta = image + shifts[j] - shifts[i]
+        pair = min(
+            (int(i), int(j), *delta.tolist()),
+            (int(j), int(i), *(-delta).tolist()),
+        )
+        bonds.append([*pair, kind])
+    if not bonds or not len(atoms) or atoms.cell.volume <= 0:
+        raise ValueError("empty framework or cell")
+    return {
+        "elements": atoms.get_chemical_symbols(),
+        "bonds": sorted(bonds),
+        "cell": atoms.cell.cellpar().tolist(),
+        "lattice": atoms.cell.array.tolist(),
+        "positions": (fractional - shifts).tolist(),
+    }
+
+
+def build(name):
+    """Return one structure. Keep doubts visible even when a build succeeds."""
+    import pormake as pm
+
+    pm.log.disable_print()
+    if name.endswith(".cif"):
+        return snapshot(
+            pm.decompose(CRYSTALS / name, ambiguous="accept").build()
+        )
+    if name in materials.MATERIALS:
+        result = materials.build(materials.MATERIALS[name])
+    else:
+        result = assemble(*name.split())
+    return {**snapshot(result), "doubts": pm.find_doubts(result)}
+
+
+def write(out, processes, limit):
+    """Save all answers, including failed builds, for one environment."""
+    env = build_cases.environment()
+    identity = suite()
+    key = build_cases.fingerprint([], [identity, env, limit])
+    structures = build_cases.collect(
+        out, SCRIPT, cases()[:limit], key, processes
+    )
+    result = {
+        "environment": env,
+        "suite": identity,
+        "trial": limit is not None,
+        "structures": structures,
+    }
+    (out / "systems.json").write_text(json.dumps(result), "utf-8")
+
+
+def reordered(a, b):
+    """Notice exchanged atoms of one element even with the same neighbors.
+
+    Only infer this when all sites match one to one within 1e-6 Å. Other
+    positional changes alone are reported as displacements.
+    """
+    import numpy as np
+    from scipy.spatial import cKDTree
+
+    points = np.asarray(a["positions"])
+    other = np.asarray(b["positions"])
+    tree = cKDTree((other + 0.5) % 1, boxsize=1)
+    _, order = tree.query((points + 0.5) % 1)
+    if len(set(order)) != len(order) or np.array_equal(
+        order, np.arange(len(order))
+    ):
+        return False
+    delta = points - other[order]
+    return np.array_equal(a["elements"], np.asarray(b["elements"])[order]) and (
+        np.linalg.norm((delta - np.rint(delta)) @ a["lattice"], axis=1).max()
+        <= 1e-6
+    )
+
+
+def differences(a, b):
+    """Compare ordered elements and bonds, lengths, and periodic displacement.
+
+    For positions use corresponding fractional points in each lattice in turn
+    and take the larger minimum-image distance. Skip unlike element lists.
+    """
+    import numpy as np
+    from ase.geometry import find_mic
+
+    length = max(
+        abs(x - y) for x, y in zip(a["cell"][:3], b["cell"][:3], strict=True)
+    )
+    changed = []
+    distance = 0.0
+    if a["elements"] != b["elements"]:
+        changed.append("atoms")
+    else:
+        delta = np.asarray(a["positions"]) - b["positions"]
+        if np.any(delta):
+            distance = max(
+                float(
+                    find_mic(delta @ result["lattice"], result["lattice"])[
+                        1
+                    ].max()
+                )
+                for result in (a, b)
+            )
+            if distance > 1e-6 and reordered(a, b):
+                changed.append("atom order")
+    if a["bonds"] != b["bonds"]:
+        changed.append("bonds")
+    return changed, length, distance
+
+
+def compare(runs, names):
+    """Count each missing, failed or different structure once over all pairs."""
+    if not runs or not names:
+        raise ValueError("no systems or structures to compare")
+    notes = []
+    different = set()
+    longest = farthest = (0.0, "")
+    environments = [
+        run["environment"] for run in runs.values() if run.get("environment")
+    ]
+    for label, run in runs.items():
+        notes.append(f"{label} {run.get('error') or run['environment']}")
+    for name in names:
+        available = {}
+        for label, run in runs.items():
+            result = run.get("structures", {}).get(name)
+            if not result or "error" in result or "error" in run:
+                different.add(name)
+                notes.append(
+                    f"{name} in {label} — {(result or {}).get('error', 'missing')}"
+                )
+                continue
+            available[label] = result
+            for doubt in result.get("doubts", []):
+                notes.append(f"{name} in {label} — {doubt}")
+        for left, right in itertools.combinations(available, 2):
+            what, length, shift = differences(available[left], available[right])
+            pair = f"{name} in {left} and {right}"
+            longest = max(longest, (length, pair))
+            farthest = max(farthest, (shift, pair))
+            if what:
+                different.add(name)
+            if what or not LIMITS[5][
+                "largest difference of a cell length in Å"
+            ].allows(length):
+                notes.append(
+                    f"{pair} — {', '.join([*what, f'cell {length:.8g} Å'])}, "
+                    f"positions {shift:.8g} Å"
+                )
+    notes += [
+        f"Largest cell difference {longest[0]:.8g} Å for {longest[1]}",
+        f"Largest position difference {farthest[0]:.8g} Å for {farthest[1]}",
+    ]
+    crystals = sum(name.endswith(".cif") for name in names)
+    return {
+        "builds": len(names) - crystals,
+        "crystals": crystals,
+        "environments": len(
+            {tuple(sorted(env.items())) for env in environments}
+        ),
+        "operating systems": len({env["os"] for env in environments}),
+        "structures with other atoms or bonds": len(different),
+        "largest difference of a cell length in Å": longest[0],
+    }, notes
+
+
+def read(path, identity):
+    """Treat a missing artifact as a failed system. Refuse stale results."""
+    try:
+        run = json.loads(path.read_text("utf-8"))
+    except (OSError, ValueError) as exc:
+        return {"error": str(exc)}
+    if run["suite"] != identity:
+        raise ValueError(f"{path} used different sources, recipes or scripts")
+    return run
+
+
+def main(arguments: Sequence[str]) -> None:
+    """Write one system or compare files from several systems."""
+    parser = argparse.ArgumentParser(description=__doc__)
+    modes = parser.add_subparsers(dest="mode", required=True)
+    writer = modes.add_parser("write")
+    writer.add_argument("--out", required=True, type=Path)
+    writer.add_argument("--processes", type=int, default=2)
+    writer.add_argument("--limit", type=int)
+    reader = modes.add_parser("compare")
+    reader.add_argument("--out", required=True, type=Path)
+    reader.add_argument("files", type=Path, nargs="+")
+    args = parser.parse_args(arguments)
+    if args.mode == "write":
+        if args.limit is not None and args.limit < 1:
+            parser.error("give a positive limit")
+        write(args.out, args.processes, args.limit)
+        return
+    identity = suite()
+    runs = {str(path): read(path, identity) for path in args.files}
+    trial = any(run.get("trial") for run in runs.values())
+    names = cases()
+    if trial:
+        names = [
+            name
+            for name in names
+            if any(name in run.get("structures", {}) for run in runs.values())
+        ]
+    values, notes = compare(runs, names)
+    build_cases.report(args.out, 5, values, notes, trial)
+
+
+if __name__ == "__main__":
+    print(json.dumps(build(sys.argv[1]), allow_nan=False))

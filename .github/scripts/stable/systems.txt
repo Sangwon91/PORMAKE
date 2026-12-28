@@ -1,0 +1,96 @@
+# Additional builds, one per line. The ten materials come from materials.py.
+# Examples and tests: net, node block, linker, optional operation.
+hcb N10 E14 stacked
+tbo N10,N153 - symmetric
+pcu N16 E14 interpenetrate
+fcu N419 E14 defects
+sod N_tetrahedral_Zn E_imidazolate
+sod N_tetrahedral_Zn E_2-nitroimidazolate
+sod N_tetrahedral_Si E_oxide
+dia N_tetrahedral_Si E_oxide
+cha N_tetrahedral_Si E_oxide
+dia N_tetrahedral_Zn E_2-methylimidazolate
+
+# Four-connected nets (seed 235), <=32 nodes, built RMSD <0.2, no doubts.
+bcx N_tetrahedral_Si E_oxide
+gme N_tetrahedral_Si E_oxide
+isk N_tetrahedral_Si E_oxide
+jbw N_tetrahedral_Si E_oxide
+isy N_tetrahedral_Si E_oxide
+isl N_tetrahedral_Si E_oxide
+ftk N_tetrahedral_Si E_oxide
+neb N_tetrahedral_Si E_oxide
+baf N_tetrahedral_Si E_oxide
+bcq N_tetrahedral_Si E_oxide
+mvy N_tetrahedral_Si E_oxide
+afy N_tetrahedral_Si E_oxide
+uoq N_tetrahedral_Si E_oxide
+jsa N_tetrahedral_Si E_oxide
+cas N_tetrahedral_Si E_oxide
+unb N_tetrahedral_Si E_oxide
+bik N_tetrahedral_Si E_oxide
+fve N_tetrahedral_Si E_oxide
+can N_tetrahedral_Si E_oxide
+umk N_tetrahedral_Si E_oxide
+atv N_tetrahedral_Si E_oxide
+lon N_tetrahedral_Si E_oxide
+los N_tetrahedral_Si E_oxide
+alb-x-d N_tetrahedral_Si E_oxide
+zsn N_tetrahedral_Si E_oxide
+sie N_tetrahedral_Si E_oxide
+isp N_tetrahedral_Si E_oxide
+mmt N_tetrahedral_Si E_oxide
+dft N_tetrahedral_Si E_oxide
+ukc N_tetrahedral_Si E_oxide
+
+# Rods and sheets from the combinations column of the index.
+hcb Zn-MOF-74 dobdc-ring periodic
+stack Zn2-bdc2 dabco periodic
+sql Al-MIL-53 E14 periodic
+sql R1 E14 periodic
+sql R5 E14 periodic
+sql R11 E14 periodic
+sql R12 E14 periodic
+hcb R14 E71 periodic
+sql R16 E171 periodic
+sql R20 E14 periodic
+sql R21 E14 periodic
+sql R24 E14 periodic
+sql R26 E14 periodic
+sql R27 E14 periodic
+sql R34 E14 periodic
+sql R35 E206 periodic
+sql R41 E14 periodic
+sql R43 E19 periodic
+sql R45 E14 periodic
+sql R47 E228 periodic
+sql R48 E216 periodic
+sql R49 E14 periodic
+sql R51 E14 periodic
+sql R52 E14 periodic
+sql R64 E14 periodic
+sql R71 E14 periodic
+stack S12 E_pyrazine periodic
+stack S14 E111 periodic
+stack S20 E26 periodic
+stack S21 E14 periodic
+stack S22 E14 periodic
+stack S33 E14 periodic
+stack S42 E_pyrazine periodic
+stack S44 E_pyrazine periodic
+stack S60 E14 periodic
+stack S63 E26 periodic
+stack S64 E52 periodic
+stack S68 E202 periodic
+stack S70 E14 periodic
+stack S88 E14 periodic
+stack S96 dabco periodic
+stack S105 E212 periodic
+stack S106 E212 periodic
+stack S113 E212 periodic
+stack S132 E203 periodic
+stack S133 E13 periodic
+stack S145 E_pyrazine periodic
+stack S152 E14 periodic
+stack S153 dabco periodic
+stack S185 E215 periodic
