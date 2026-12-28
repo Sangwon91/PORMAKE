@@ -109,32 +109,51 @@ def _match(expected, actual, cell, tolerance):
     return indices
 
 
+def _crowded(near, symbols, radii):
+    """Return the neighbors of every carbon that has more than four.
+
+    The hydrogens of two alternative groups can share one carbon. It then
+    has a fifth neighbor: S at 1.98 Å in 19170N2, Cl at 2.01 Å in 20441N3.
+    So allow 0.3 Å more than the radii, except for metals.
+    """
+    around = defaultdict(set)
+    for i, j, _, length in near:
+        margin = 0 if Element(symbols[j]).is_metal else 0.3
+        if symbols[i] == "C" and length < radii[i] + radii[j] + margin:
+            around[i].add(j)
+    return {j for found in around.values() if len(found) > 4 for j in found}
+
+
 def _alternatives(structure, symbols, missing):
     """Find clashes and competing partners of H, even when H was kept.
 
     Two hydrogens on alternative groups can be just 1.17 Å apart
     (ASANAL). In AQEGUY a hydrogen is 0.84 Å from O and 0.97 Å from C.
+    A hydrogen belongs to the nearest other atom even if that is 1.25 Å
+    away (21192N2).
     """
     graph = nx.Graph()
     graph.add_nodes_from(missing)
-    evidence = set()
     owners = defaultdict(list)
+    nearest = {}
     radii = np.array([CovalentRadius.radius[s] for s in symbols])
-    for i, j, _, length in zip(
-        *structure.get_neighbor_list(2 * max(radii) + 0.12, exclude_self=False),
-        strict=True,
-    ):
-        if i == j:
-            continue
+    lists = structure.get_neighbor_list(2 * max(radii) + 0.3)
+    near = [pair for pair in zip(*lists, strict=True) if pair[0] != pair[1]]
+    evidence = _crowded(near, symbols, radii)
+    for i, j, _, length in near:
         total = radii[i] + radii[j]
         minimum = 1.2 if symbols[i] == symbols[j] == "H" else 0.8 * total
         if length < minimum:
             evidence.add(i)
-        if length < total + 0.12:
-            if i in missing and j in missing:
-                graph.add_edge(i, j)
-            if symbols[i] == "H" and symbols[j] != "H":
+        if length < total + 0.12 and i in missing and j in missing:
+            graph.add_edge(i, j)
+        if symbols[i] == "H" != symbols[j]:
+            nearest[i] = min(nearest.get(i, (1.4, i)), (length, j))
+            if length < total + 0.12:
                 owners[i].append(j)
+    for h, (_, owner) in nearest.items():
+        if h in missing and owner in missing:
+            graph.add_edge(h, owner)
     for h, neighbors in owners.items():
         if len(neighbors) > 1:
             evidence.update([h, *neighbors])

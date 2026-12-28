@@ -681,3 +681,44 @@ def test_disorder_can_affect_retained_hydrogens(gate, case):
         for i, symbol in enumerate(labels)
     ]
     checks._omissions(checks.Lattice.cubic(10), sites, {}, kept)
+
+
+TETRAHEDRON = np.array([[1, 1, 1], [1, -1, -1], [-1, 1, -1], [-1, -1, 1]])
+
+
+def _dropped_from_methane(more, dropped):
+    """Look for a reason why atoms of methane and others were left out."""
+    import crystal_checks as checks
+
+    points = [[0, 0, 0], *(0.63 * TETRAHEDRON), *(x for _, x in more)]
+    symbols = "CHHHH" + "".join(symbol for symbol, _ in more)
+    sites = [
+        (f"{symbol}{i}", symbol, (np.array(x) + 5) / 10)
+        for i, (symbol, x) in enumerate(zip(symbols, points, strict=True))
+    ]
+    kept = [i for i in range(len(sites)) if i not in dropped]
+    checks._omissions(checks.Lattice.cubic(10), sites, {}, kept)
+
+
+def test_a_fifth_neighbor_of_carbon_can_be_left_out(gate):
+    """Nothing speaks against a hydrogen of methane until carbon has five."""
+    import crystal_checks as checks
+
+    with pytest.raises(checks.Difference, match="omission of H1"):
+        _dropped_from_methane([], [1])
+    _dropped_from_methane([("S", [1.98, 0, 0])], [1])
+    with pytest.raises(checks.Difference, match="omission of H1"):
+        _dropped_from_methane([("Zn", [2.1, 0, 0])], [1])
+
+
+@pytest.mark.parametrize("gap", [1.25, 1.6])
+def test_a_hydrogen_leaves_with_its_distant_carbon(gate, gap):
+    """The carbon is too close to another atom. The hydrogen alone is not."""
+    import crystal_checks as checks
+
+    more = [("C", [3, 0, 0]), ("C", [4, 0, 0]), ("H", [4 + gap, 0, 0])]
+    if gap < 1.4:
+        _dropped_from_methane(more, [6, 7])
+    else:
+        with pytest.raises(checks.Difference, match="omission of H7"):
+            _dropped_from_methane(more, [6, 7])
