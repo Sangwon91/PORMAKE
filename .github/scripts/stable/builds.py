@@ -274,6 +274,41 @@ def length(atoms, pair):
     return np.linalg.norm(vector)
 
 
+def averaged(block):
+    """Bound the bonds of atoms that hold three terminal hydrogen atoms.
+
+    `Builder` gives equal groups the mean height of these atoms along the
+    axis and their mean distance from it. So both lie between the smallest
+    and the largest value of the block. In N330 the C-H bonds have 0.81 to
+    1.08 Å.
+    """
+    numbers, xyz = block.atoms.numbers, block.atoms.positions
+    near = defaultdict(set)
+    for i, j in block.bonds.tolist():
+        near[i].add(j)
+        near[j].add(i)
+    groups = defaultdict(list)
+    for atom, others in near.items():
+        light = [k for k in others if numbers[k] == 1 and len(near[k]) == 1]
+        if len(others) != 4 or len(light) != 3:
+            continue
+        [parent] = others - set(light)
+        axis = xyz[atom] - xyz[parent]
+        axis /= np.linalg.norm(axis)
+        arms = xyz[light] - xyz[atom]
+        along = arms @ axis
+        across = np.linalg.norm(arms - np.outer(along, axis), axis=1)
+        for k, *parts in zip(light, along, across, strict=True):
+            groups[numbers[atom]].append((atom, k, parts))
+    bounds = {}
+    for group in groups.values():
+        parts = np.array([p for *_, p in group])
+        ends = np.linalg.norm([parts.min(axis=0), parts.max(axis=0)], axis=1)
+        for atom, k, _ in group:
+            bounds[min(atom, k), max(atom, k)] = tuple(ends)
+    return bounds
+
+
 def check_rigidity(atoms, block, ids, images, real):
     """Compare actual distances with the input block before placement."""
     xyz = atoms.positions[ids[real]]
@@ -285,25 +320,27 @@ def check_rigidity(atoms, block, ids, images, real):
     source = block.bond_vectors if block.periodicity else local[j] - local[i]
     actual = atoms.positions[ids[j[keep]]] - atoms.positions[ids[i[keep]]]
     actual += images[keep] @ atoms.cell.array
-    errors = abs(
-        np.linalg.norm(actual, axis=1) - np.linalg.norm(source[keep], axis=1)
+    lengths = np.linalg.norm(actual, axis=1)
+    usual = np.linalg.norm(source[keep], axis=1)
+    bounds = {} if block.periodicity else averaged(block)
+    low, high = (
+        np.array(
+            [
+                bounds.get(tuple(sorted(pair)), (length, length))
+                for pair, length in zip(
+                    block.bonds[keep].tolist(), usual, strict=True
+                )
+            ]
+        )
+        .reshape(-1, 2)
+        .T
     )
+    errors = np.maximum(low - lengths, lengths - high)
     # 1e-6 Å covers rigid rotations. At a sheet boundary a rotation of a
     # rounded hexagonal lattice changes the period slightly (0.000023 Å
     # in S251). Allow 0.001 Å there, one unit of the CIF distance field.
     crossing = (block.periodicity == 2) & images[keep].any(axis=1)
     tolerances = np.where(crossing, 1e-3, 1e-6)
-    # Finite builds average the lengths of three terminal X-H bonds
-    # (including N-H in E139). The largest pilot change was 0.0172 Å.
-    numbers = block.atoms.numbers
-    if not block.periodicity:
-        degree = np.bincount(block.bonds.ravel(), minlength=len(numbers))
-        center = np.where(numbers[i] == 1, j, i)
-        other = np.where(numbers[i] == 1, i, j)
-        terminal = (numbers[other] == 1) & (degree[other] == 1)
-        counts = np.bincount(center[terminal], minlength=len(numbers))
-        groups = terminal & (degree[center] == 4) & (counts[center] == 3)
-        tolerances[groups[keep]] = 0.05
     wrong = errors > tolerances
     if wrong.any():
         raise Defect(
