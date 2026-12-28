@@ -48,6 +48,7 @@ from ..platform.ase_values import cell_of
 from ..platform.time_limit import TimeIsOver, check_time, until
 from .any_directions import build_any
 from .comparison import (
+    MAX_STRAIN,
     Comparison,
     Effort,
     Periodic,
@@ -164,10 +165,13 @@ class Check:
         """bool: Whether the atoms are close to their positions in the crystal.
 
         Hydrogen atoms do not count. The mirror image of a chiral crystal is not
-        accepted.
+        accepted, and neither is a structure whose cell had to be stretched by
+        more than 12 % to lay it on that of the crystal.
         """
         return (
-            self.max_heavy_displacement <= REPRODUCED and not self.is_mirrored
+            self.max_heavy_displacement <= REPRODUCED
+            and self.cell_change <= MAX_STRAIN
+            and not self.is_mirrored
         )
 
     def explain(self) -> str:
@@ -304,6 +308,9 @@ class Proof:
     def worst(self, kind: CheckKind) -> Check:
         """Return the worst check of one kind among all frameworks.
 
+        A framework that is not reproduced is worse than one that is, even if its
+        atoms are closer.
+
         Parameters
         ----------
         kind : str
@@ -316,7 +323,12 @@ class Proof:
         """
         chosen = [c for checks in self.checks for c in checks if c.kind == kind]
         return max(
-            chosen, key=lambda c: (bool(c.reason), c.max_heavy_displacement)
+            chosen,
+            key=lambda c: (
+                bool(c.reason),
+                not c.is_reproduced,
+                c.max_heavy_displacement,
+            ),
         )
 
     @property
@@ -414,6 +426,11 @@ class Proof:
                 "crystal, with all atoms except hydrogen within "
                 f"{own.max_heavy_displacement:.1f} Å, and no way was found to "
                 "superimpose it on the crystal itself."
+            )
+        elif own.cell_change > MAX_STRAIN:
+            text += (
+                ". What PORMAKE builds from them has another cell than the "
+                f"crystal: lengths change by up to {100 * own.cell_change:.0f} %."
             )
         elif own.without_twist <= REPRODUCED:
             text += (

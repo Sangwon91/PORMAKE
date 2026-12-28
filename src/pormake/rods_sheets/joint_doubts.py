@@ -3,13 +3,12 @@
 from collections.abc import Sequence
 
 import numpy as np
-from ase.data import atomic_numbers
 from numpy.typing import ArrayLike
 
+from ..assembly.bond_lengths import describe_odd_lengths
 from ..assembly.donors import describe_carbon_on_metals
 from ..blocks.metals import needs_donor
 from .block_net import Junction
-from .joint_lengths import is_sound, usual_length
 
 # A bend that relaxes without much strain; larger ones are reported.
 LARGE_BEND = 10.0
@@ -37,7 +36,7 @@ def describe_doubts(
         )
     return [
         *doubts,
-        *_odd_lengths(junctions),
+        *describe_odd_lengths((*j.elements, j.length) for j in junctions),
         *_odd_donors(junctions, symbols, bonds),
     ]
 
@@ -52,25 +51,3 @@ def _odd_donors(
     rows = np.reshape(bonds, (-1, 2))
     doubt = describe_carbon_on_metals(symbols, rows, rows)
     return [doubt] if doubt else []
-
-
-def _odd_lengths(junctions: Sequence[Junction]) -> list[str]:
-    """Name the elements whose bonds between blocks are too short or too long.
-
-    There is one sentence for each two of them, about the worst bond.
-    """
-    worst: dict[tuple[str, ...], tuple[float, str]] = {}
-    for junction in junctions:
-        one, other = (atomic_numbers[symbol] for symbol in junction.elements)
-        if is_sound(one, other, junction.length):
-            continue
-        pair = tuple(sorted(junction.elements))
-        usual = usual_length(one, other)
-        found = (
-            abs(junction.length - usual),
-            f"Bonds between blocks have an unusual length: {'-'.join(pair)} "
-            f"measures {junction.length:.2f} angstrom, whereas about "
-            f"{usual:.2f} angstrom is typical.",
-        )
-        worst[pair] = max(found, worst.get(pair, found))
-    return [sentence for _, sentence in worst.values()]

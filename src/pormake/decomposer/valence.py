@@ -24,8 +24,9 @@ from numpy.typing import NDArray
 from scipy.optimize import Bounds, LinearConstraint, milp
 
 from .elements import CARBON, HYDROGEN, is_metal
+from .elements import OXYGEN as OXYGEN
 
-NITROGEN, OXYGEN = 7, 8
+NITROGEN = 7
 
 # Usual number of bonds of an atom.
 _ELEMENTS_BY_VALENCE = {

@@ -109,11 +109,42 @@ double along both axes if turning the rods through half a turn and
 reversing their axes alternate independently. All these choices use
 only the net and the blocks.
 
+The X atoms of blocks made by `units.py` and `cut_blocks` carry the ends
+of each cut through copying, renumbering and file exchange. The records
+are part of the identity of a block when sharing objects, finding repeats
+of the net and reusing orientations. For several bonds to one point,
+match records by the atom and its neighbors first, then by element.
+
+In a finite build, `partner_orders.py` groups fits by the atoms they put
+next to each neighbor. Only groups close to the best fit compete on bonds.
+The permitted hands of a node take part. If several nodes can turn
+together without changing the score, the ordinary geometric choices take
+precedence. Two images that want the same end of a linker can call for a
+larger cell. Parallel rods and sheets compare the bonds of arrangements
+with similar misfit, including those made by repeating a smaller cell.
+Where every arrangement overlaps, the closest contact takes precedence.
+In mixed nets, the geometric fit decides before the recorded partners.
+
+Both builders use `bond_partners.py` to compare the bonds they made with
+the original cuts. In a stack or a layer of rods the check follows the
+placed ends into their actual periods, after removals and capping.
+Where copies of a unit had different partners, both builders compare
+sets of neighbors at individual atoms. They pool the counts for equivalent
+atoms with the same possible sets, so numbering a symmetric linker from
+the other end cannot cause a warning. The counts cannot establish which
+neighbors occupy cis or trans positions at the same atom.
+
 For finite blocks with several bonds per point, `arranging.py` can retry a
 refused pairing by choosing bond counts for all neighbors together. It
 tries to match each repeated atom to distinct partners, respecting given
-orders. A linker can need its wider end at either node. With the counts
-fixed, the usual choice of orientations and check of atom pairs still apply.
+orders. A linker can need its wider end at either node. If the fits
+selected by partner leave unequal counts, geometry decides where the
+wider ends go. The same holds if at each joint all pairings with matching
+counts keep the same number of partners and surroundings. The builder
+keeps a separate set of fits for each distribution of bonds.
+If no pairing works, it rules out incompatible counts jointly
+before comparing the orientations again. At either stage the first
+assignment that still permits a minimum within tolerance breaks a tie.
 
 Crystals are built again in two ways, for two purposes. `verify` tests whether the parts determine the
 crystal, so it takes as little as possible from it: the bonds are known, `decomposer/any_directions.py`
@@ -330,16 +361,16 @@ needs a place here:
 | `nets/` | 1. Description | `net.py`, `periodic_graph.py`, `space_groups.py`, `neighbor_list.py` | What a net is; graphs that repeat; symmetry operations by symbol; neighbors of slots, and bonds of atoms |
 | | 2. Readers | `cgd.py`, `rcsr_format.py`, `rcsr.py` | Text to `NetDescription`, without symmetry and slots; download and cache |
 | | 3. Slots | `expanded_net.py`, `unit_cell.py`, `missing_edges.py`, `connectivity.py`; `net_slots.py`, `topology.py`; `operations.py`, `group_names.py`, `subgroups.py`, `repeats.py` | Description to a full cell with checked edges, also where the source leaves edges out; slots and types; groups of symmetry operations; their names; lower symmetry; the smallest cell and equal layers |
-| `blocks/` | | `metals.py`, `metal_bonds.py`, `block_file.py`, `block_symmetry.py`, `building_block.py`, `periodic_block.py`, `periodic_index.py`, `single_atoms.py` | What a metal is, and how long its bonds are; files; point groups; molecules, and which caps a block consists of; rods and sheets; finding and loading the bundled ones; nodes of one atom |
+| `blocks/` | | `metals.py`, `metal_bonds.py`, `partners.py`, `block_file.py`, `block_symmetry.py`, `building_block.py`, `periodic_block.py`, `periodic_index.py`, `single_atoms.py` | What a metal is, and how long its bonds are; files; point groups; molecules, and which caps a block consists of; rods and sheets; finding and loading the bundled ones; nodes of one atom |
 | `database/` | | `__init__.py`; `equilibrium.py`, `graph_walk.py`, `edge_matching.py`, `graph_isomorphism.py`, `graph_placement.py`, `net_identity.py`; `net_search.py` | Names to objects; which known net a graph is, with proof, and a `Topology` for any graph; which nets suit blocks with given numbers of connection points. No chemistry |
-| `assembly/` | 1. One block, one choice | `contacts.py`, `choice.py`, `edge_ends.py`, `chirality.py`, `twist.py`, `several_bonds.py`, `laying_linkers.py`, `fits.py`, `locator.py`, `cap_places.py`, `capping.py`, `draws.py` | Which atoms overlap; which costs count as equal, and the best choice for all nodes of a net; which end of a linker goes where; stereocenters; the angle between neighbors; linkers turned by it; good ways to place a node; where a cap has room; what to leave out |
+| `assembly/` | 1. One block, one choice | `contacts.py`, `choice.py`, `edge_ends.py`, `bond_partners.py`, `chirality.py`, `twist.py`, `several_bonds.py`, `laying_linkers.py`, `fits.py`, `locator.py`, `cap_places.py`, `capping.py`, `draws.py` | Which atoms overlap; which costs count as equal, and the best choice for all nodes of a net; which end of a linker goes where; stereocenters; the angle between neighbors; linkers turned by it; good ways to place a node; where a cap has room; what to leave out |
 | | 2. The net | `layers.py`, `scaler.py` | Cell and nodes for the sizes of the blocks |
 | | 3. Joints and symmetry | `block_periods.py`, `moving_vectors.py`, `atom_pairs.py`, `relaxation.py`, `rigid_blocks.py`, `resting_blocks.py`; `group_elements.py`, `block_images.py`, `joint_net.py`, `joint_symmetry.py`, `net_symmetry.py`, `atom_symmetry.py` | The strain between blocks, its derivative and its minimum, also for blocks that are at rest where they are; products of operations, what they do to blocks, and which of them the joints or the net allow, or placed atoms have |
 | | 4. All together | `regular_nodes.py`, `orientation.py`; `linker_states.py`, `linker_images.py`, `equivalence.py`; `methyl.py`, `methyl_choice.py`, `methyl_symmetry.py` | Which of the good ways, for nodes, linkers and methyl groups |
 | | 5. Settling | `strands.py`, `candidates.py`, `leaning_linkers.py`, `settling.py` | Move all blocks with the cell: which nets stay linked, which arrangement is better, and to which sides bent linkers lean |
-| | 6. Input | `typed_blocks.py`, `build_input.py`, `task.py`, `open_ends.py`, `located_nodes.py` | A block for every slot; what cannot be right; what stays the same during a build; ends without a neighbor; what the `Locator` alone would choose |
+| | 6. Input | `typed_blocks.py`, `build_input.py`, `task.py`, `partner_orders.py`, `open_ends.py`, `located_nodes.py` | A block for every slot; what cannot be right; what stays the same during a build; ends without a neighbor; what the `Locator` alone would choose |
 | | 7. Whole structures | `draft.py`, `assembling.py`, `alike.py`, `arranging.py`, `mirroring.py`, `settled_draft.py`, `cells.py`, `exchange.py` | A structure and its strain; put it together; make equivalent linkers and methyl groups alike in it; compare several; with or without mirror images; let it settle; on one or more cells of the net; caps and vacancies |
-| | 8. The result | `owners.py`, `framework.py`, `donors.py`, `doubts.py`, `report.py`, `builder.py` | The slot of every atom; the structure for the user; carbon atoms that do not bind metal atoms; warnings about a finished structure, and which atoms overlap; `info`; run the stages |
+| | 8. The result | `owners.py`, `framework.py`, `donors.py`, `bond_lengths.py`, `doubts.py`, `report.py`, `builder.py` | The slot of every atom; the structure for the user; carbon atoms that do not bind metal atoms; bonds that are too short or too long; warnings about a finished structure, and which atoms overlap; `info`; run the stages |
 | | 9. Finished frameworks | `whole_framework.py`, `defects.py`, `framework_draws.py` | Which bonds end where a block is missing; take blocks out and put caps there; choose blocks at random by name |
 | `rods_sheets/` | 1. Joints | `joint_lengths.py`, `sites.py`, `overlays.py`, `periodic_joints.py`, `pairings.py`, `block_net.py`, `changed_net.py`, `new_block_starts.py`, `joint_doubts.py` | How long a bond between two blocks is; the connection points of a block; linkers laid onto them, thousands at once; how rods and sheets meet a linker; which of their connection points can belong together; the arrangement of least strain for blocks whose bonds are known; the same for some new blocks in a crystal, and from which starts it is looked for; warnings about bonds |
 | | 2. One block, one choice | `given_time.py`, `common_period.py`, `poses.py`, `wiring.py`, `block_framework.py` | Give up after a while; one period for all blocks; good ways to turn a rod; which connection points meet; a `Framework` from the result |
@@ -414,6 +445,7 @@ of a `Topology`.
 | **Without new blocks, a rebuilt crystal is the crystal.** `build` has all of its nets and layers, atom for atom. New blocks move the others only by pushing or pulling them. | The packing, the turn of every ring and the distance of layers follow from no part. Whoever exchanges a linker wants the rest as it was measured. | `src/pormake/decomposer/tests/test_whole_crystal.py`, `src/pormake/assembly/tests/test_resting_blocks.py`, `src/pormake/rods_sheets/tests/test_changed_net.py` |
 | **Chance draws linkers, not types.** Each linker has one lot, which depends only on the seed and its slot, and counts for one type only: its class, if that is drawn from, else its type of edges. A share is rounded for all types that have it together. | The number that is reported is the number that is missing, whatever the symmetry and the order of the choices, and the draws of two types are independent. | `src/pormake/web/tests/test_web_defects.py::test_no_linker_is_drawn_twice`, `src/pormake/web/tests/test_web_defects.py::test_classes_are_drawn_independently`, `src/pormake/web/tests/test_web_defects.py::test_shares_stay_when_the_symmetry_is_lowered` |
 | **Every draw of nodes can be taken out.** A rod or sheet has one lot for all of its periods, and nodes that `remove_nodes` would refuse are passed over. | A draw by chance must not end in an error. | `src/pormake/rods_sheets/tests/test_periodic_defects.py::test_rods_that_can_be_missing_together_are_drawn`, `src/pormake/assembly/tests/test_draws.py::test_the_last_node_is_never_drawn` |
+| **Cut bonds stay with their connection points.** The builder uses the partners on either block, keeps explicit orders and reports changes of element and of the number of bonds. | Reversing a linker or exchanging arms can change the bonds even when the fit is perfect. | `src/pormake/assembly/tests/test_partners.py`, `src/pormake/assembly/tests/test_partner_geometry.py`, `src/pormake/rods_sheets/tests/test_partners_periodic.py`, `src/pormake/web/tests/test_web_decompositions.py` |
 | **One joint joins two copies of units.** With finite blocks a point holds every bond to one neighbor. | The number of neighbors gives the slot. Counting bonds would turn a chelating linker into a node. | `src/pormake/decomposer/tests/test_blocks_by_type.py::test_one_point_per_neighbor`, `src/pormake/assembly/tests/test_several_bonds.py`, `src/pormake/blocks/tests/test_joint_bonds.py`, `src/pormake/assembly/tests/test_crystal_joints.py` |
 | **Each connection point on a rod is used once**, even if several point towards one neighbor. | A turn of the next rod may need a second cell. | `src/pormake/rods_sheets/tests/test_rod_neighbors.py` |
 | **A saved type keeps its slots.** The order of nodes and edges within each list stays fixed. | Exchanging a linker must affect the same edges after reading the file. | `src/pormake/nets/tests/test_topology.py::test_write_cgd`, `src/pormake/decomposer/tests/test_blocks_by_type.py::test_a_linker_and_a_direct_bond_on_one_pair` |

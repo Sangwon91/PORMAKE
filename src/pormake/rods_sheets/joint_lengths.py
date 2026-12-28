@@ -16,9 +16,11 @@ from functools import lru_cache
 from typing import NamedTuple
 
 import numpy as np
-from ase.data import atomic_numbers, covalent_radii
+from ase.data import chemical_symbols, covalent_radii
 from numpy.typing import NDArray
 
+from ..assembly.bond_lengths import METAL_RANGE, usual_length
+from ..assembly.bond_partners import End, points_of
 from ..blocks.building_block import BuildingBlock
 from ..blocks.metals import is_metal
 from ..blocks.periodic_block import PeriodicBlock
@@ -27,40 +29,9 @@ from ..blocks.periodic_block import PeriodicBlock
 # bond. The bond has the sum of both, whatever is joined.
 SAME_ARM = 0.05
 
-# How long a bond is, relative to the sum of the covalent radii. For the bundled rods
-# and sheets, bonds of metal atoms to nitrogen and oxygen measure 0.83 to 1.29 times
-# this sum, as they depend on the charge and the number of neighbors. Those between
-# carbon and phosphorus or sulfur are within 5 %.
-METAL_RANGE = (0.8, 1.3)
+# How long a bond that was cut may be for two other elements, relative to the sum of
+# their covalent radii. Those between carbon and phosphorus or sulfur are within 5 %.
 OTHER_RANGE = (0.95, 1.05)
-
-# The same for a bond that needs no warning: double bonds are shorter by 13 %, and
-# bonds of phosphorus and sulfur to oxygen by 13 %, too.
-SOUND_RANGE = (0.82, 1.18)
-
-OXYGEN = atomic_numbers["O"]
-# These metals form double bonds to oxygen, as in vanadyl, molybdate and uranyl. In the
-# crystals of CoRE MOF 2019 such bonds are as short as 0.67 times the sum of the radii.
-OXO_METALS = frozenset(
-    atomic_numbers[symbol]
-    for symbol in [
-        "V",
-        "Cr",
-        "Mn",
-        "Nb",
-        "Mo",
-        "Tc",
-        "Ru",
-        "Ta",
-        "W",
-        "Re",
-        "Os",
-        "U",
-        "Np",
-        "Pu",
-    ]
-)
-SHORTEST_OXO = 0.66
 
 
 class Arm(NamedTuple):
@@ -79,6 +50,12 @@ class Arm(NamedTuple):
     number: int
     length: float
     is_cut: bool
+    cut: End | None = None
+
+    @property
+    def end(self) -> End:
+        """Return the atom and its former partner if known."""
+        return self.cut or End(chemical_symbols[self.number])
 
 
 def find_arms(block: BuildingBlock | PeriodicBlock) -> list[Arm]:
@@ -90,20 +67,32 @@ def find_arms(block: BuildingBlock | PeriodicBlock) -> list[Arm]:
         case PeriodicBlock():
             is_cut, (anchors, vectors) = True, block.find_anchors()
     return arms_of(
-        block.atoms.numbers[anchors], np.linalg.norm(vectors, axis=1), is_cut
+        block.atoms.numbers[anchors],
+        np.linalg.norm(vectors, axis=1),
+        is_cut,
+        block,
     )
 
 
 def arms_of(
-    numbers: NDArray[np.int64], lengths: NDArray[np.float64], is_cut: bool
+    numbers: NDArray[np.int64],
+    lengths: NDArray[np.float64],
+    is_cut: bool,
+    block: BuildingBlock | PeriodicBlock,
 ) -> list[Arm]:
     """Return arms from the elements and lengths of one block."""
-    return [
+    arms = [
         Arm(number, length, is_cut)
         for number, length in zip(
             numbers.tolist(), lengths.tolist(), strict=True
         )
     ]
+    for i, point in enumerate(points_of(block)):
+        # The parallel search takes one bond per arm. For wider joints
+        # the mixed builder compares the individual bonds when joining.
+        if len(point.ends) == 1:
+            arms[i] = arms[i]._replace(cut=point.ends[0])
+    return arms
 
 
 @lru_cache(maxsize=100_000)
@@ -150,16 +139,13 @@ def strangeness(one: Arm, other: Arm) -> float:
     """Return how little two connection points were made for each other.
 
     The ring of MOF-74 has two ends for carboxylates and two for oxygen atoms. All of
-    them are carbon atoms and can be joined to either, and only the lengths of their
-    arms tell them apart: each should be half of the usual bond to its partner. Bonds
-    of metal atoms differ too much for that. As the length of an arm only counts
-    against the element of its partner, joints between the same elements are all alike.
+    them are carbon atoms. The length of an arm should be half the usual
+    bond length to its partner. Bonds of metal atoms differ too much for that.
 
     Returns
     -------
     float
-        Counts like the squares of two gaps (square angstrom): what the bonds that
-        were cut are off the usual length.
+        Sum of squared deviations from usual lengths (square angstrom).
     """
     if is_metal(one.number) or is_metal(other.number):
         return 0.0
@@ -167,20 +153,23 @@ def strangeness(one: Arm, other: Arm) -> float:
     return (2 * one.length - usual) ** 2 + (2 * other.length - usual) ** 2
 
 
-def usual_length(one: int, other: int) -> float:
-    """Return the sum of the covalent radii of two elements (angstrom)."""
-    return float(covalent_radii[one] + covalent_radii[other])
+@lru_cache(maxsize=100_000)
+def changes(one: Arm, other: Arm) -> tuple[int, int]:
+    """Count changes of element and surroundings, separately from the fit."""
+    a, b = one.end, other.end
+    x, y = a.difference(b)
+    u, v = b.difference(a)
+    return x + u, y + v
 
 
-def is_sound(one: int, other: int, length: float) -> bool:
-    """Return whether two elements form bonds of about this length."""
-    low, high = SOUND_RANGE
-    if is_metal(one) or is_metal(other):
-        low, high = METAL_RANGE
-    if OXYGEN in (one, other) and not OXO_METALS.isdisjoint((one, other)):
-        low = SHORTEST_OXO
-    usual = usual_length(one, other)
-    return low * usual <= length <= high * usual
+def count_changes(pairs: Iterable[tuple[Arm, Arm]]) -> tuple[int, int]:
+    """Count changes over the joints of a linker or an arrangement."""
+    elements = neighbors = 0
+    for a, b in pairs:
+        x, y = changes(a, b)
+        elements += x
+        neighbors += y
+    return elements, neighbors
 
 
 def total_strangeness(pairs: Iterable[tuple[Arm, Arm]]) -> float:

@@ -108,7 +108,8 @@ at the mean of their midpoints. In a [bundled chelate](data-sources.md#two-donor
 the bonds are divided at the covalent radii of the donors before averaging.
 `BuildingBlock.holders` lists the atoms on this side of each point, once per bond.
 One atom facing several takes them all. With several on both sides, the counts must
-agree. The builder pairs the entries to minimise the sum of squared bond lengths.
+agree. Among pairings that preserve the same number of partners, the builder
+prefers the one with the smallest sum of squared bond lengths.
 Each pair can occur only once. The [file format](data-sources.md#building-block-files)
 records every entry.
 
@@ -329,9 +330,32 @@ saves with the blocks, so reading it needs no catalogue of nets.
 
 Parallel linkers become nodes of degree two. A chain of linkers gets a separate
 topology for the recipe, with a node for each linker in the chain. This leaves
-the slot of the whole chain in `parts.net.topology` intact. A build by type
-recovers neighbors, but the net alone leaves the assignment of connection
-points to neighbors open.
+the slot of the whole chain in `parts.net.topology` intact.
+
+The net says who is next to whom. To choose which end of a cyanide faces a
+metal, the builder first looks for orientations that fit the net about
+equally well. If the metal was bonded to N, it prefers the N end even on
+a new linker. Among N atoms, it prefers one with the same neighbors inside
+the linker. An explicit permutation takes precedence. The log and
+`find_doubts` list changes of partner element. A cap or a change of
+surroundings alone needs no warning. The comparison counts the elements
+bonded to each atom. A metal with two N and two O neighbors has the same
+counts whether the N atoms are cis or trans, so an exchange of these
+positions can go unreported.
+
+The number of bonds at a joint can change too. An oxygen that was bonded to
+one metal atom at a connection point can meet a node with two metal atoms
+there and bond to both. Each metal atom then has one neighbor more than in
+the crystal, even if all are the same element. A separate message names the
+bonds of such joints. Caps and blocks without records are not compared.
+
+The representative copy guides the choice of orientation. Other copies of
+the same unit can have different partners. Where the same metal had two C
+neighbors in half the copies and two N neighbors in the rest, the builder
+checks those proportions. One C and one N at every metal would change bonds
+in both directions. If a different net has too few copies to keep the
+proportions, any recorded set of neighbors is accepted. Use `parts.build()`
+to keep the assignment of every bond in the crystal.
 
 A **proof** consists of five **checks**. The first two say whether the decomposition is
 right. The blocks are laid back into the crystal, where they have to hold every atom and bond

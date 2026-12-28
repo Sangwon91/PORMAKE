@@ -285,7 +285,8 @@ the older decomposer. Please check these points:
 - A warning if a linker that ends in carbon is bonded to a metal atom, such as `E14` on
   `N_octahedral_Fe`. Cyanide, carbonyl, alkynyl and carbene groups are known to bind there and
   give no warning.
-- Warnings about bonds between blocks that are longer than 3.5 Å, nets that can fold up, and cells
+- Warnings about bonds between blocks that are longer than 3.5 Å or unusual for their elements,
+  nets that can fold up, and cells
   that are too small for their atoms.
 - `maximal_subgroups`, `lower_symmetry` and `to_p1` split node and edge types by removing
   symmetry. They also work in a web browser (Pyodide), as does
@@ -393,7 +394,7 @@ the older decomposer. Please check these points:
   were not used in the development, 407 are built with the right bonds, and 378 with all atoms but
   hydrogen within 0.5 Å. `verify` begins with nothing but the bonds between the blocks, and says
   so if it had to start from the atomic positions in the crystal (`Check.start`), as does the web
-  page.
+  page. A structure whose cell differs by more than 12 % does not count as the crystal.
 - `Decomposition.replace(...).build()` changes the crystal itself. All interpenetrating nets and
   layers are kept, each unit that stays keeps its shape and its orientation, and nothing moves
   unless a new block pushes or pulls it. A new block is oriented like the one that it replaces,
@@ -534,6 +535,14 @@ the older decomposer. Please check these points:
 
 ### Fixed
 
+- `decompose` keeps both metal–carbon bonds when a metal binds the face of a ring or the
+  side of an alkyne. It distinguishes split oxygen sites from dioxygen and water, rules out
+  impossible metal–oxygen contacts while preserving short terminal oxo bonds, and
+  keeps hydrides beside disordered solvent. A shared proton no longer makes a peroxide
+  look like water.
+  It warns about oxygen pairs still closer than 1.2 Å. Files that list
+  incompatible positions at full occupancy can now raise
+  `DecompositionError`. Check the named sites before using `ambiguous="accept"`.
 - On a layer with six equally near neighbors, roundoff could exchange
   linker slots or make `PeriodicBuilder` choose a more bent arrangement of
   rods. The same input now keeps the order of the inferred edges.
@@ -545,8 +554,20 @@ the older decomposer. Please check these points:
   Copies can sit at different heights, and a mixed layer can double along one or both axes.
   `max_enlarged_atoms=0` keeps one cell. `mirror=False` also preserves the handedness of each
   finite block.
+- CIF files of some rods, such as R417 on `sql`, showed the mirror image, because `PeriodicBuilder`
+  returned left-handed cell vectors.
 - `Builder` can pair two bonds from one atom with two different atoms even
   when that requires reversing a linker.
+- Building by type could turn a linker around or exchange arms of a node
+  without warning. Blocks cut from a crystal now keep the partners at each
+  connection point in the XYZ comment. The builder uses them to choose
+  between orientations that fit about equally well, including in larger
+  cells and nets with rods or sheets. Blocks with different records stay
+  distinct. The log and `find_doubts` compare the bonds made after removals
+  with the partner elements of all copies of a unit. They also name joints
+  with more or fewer bonds than at the cut. Exchanging positions
+  around the same atom can leave these counts unchanged. To keep every bond
+  of the original crystal, use `parts.build()`.
 - 40 bundled nets that could not be loaded, for example `ddy`, `roa` and `tcb`. Two of
   them, `llw-z` and `mhq`, had wrong coordinates in their files. ([#27])
 - CIF files lost bonds when two atoms were bonded through several cell boundaries, as

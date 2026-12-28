@@ -44,6 +44,7 @@ from ..platform.cif import Bond
 from .block_file import read_building_block_xyz, write_building_block_xyz
 from .building_block import BuildingBlock, Caps, number_caps
 from .metals import METAL_LIKE
+from .partners import PARTNERS, remember, surroundings
 
 # Atoms closer than this multiple of their covalent radii are bonded, unless
 # the bonds are given.
@@ -129,7 +130,7 @@ class PeriodicBlock:
         atoms.info = {
             key: value
             for key, value in header.items()
-            if key not in ("Lattice", "pbc", "Properties")
+            if key not in ("Lattice", "pbc", "Properties", PARTNERS)
         }
         # The extended XYZ format stores the lattice vectors as columns.
         atoms.set_cell(np.asarray(header["Lattice"]).T)
@@ -479,6 +480,10 @@ class PeriodicBlock:
             pbc=self.atoms.pbc,
             info=self.atoms.info,
         )
+        if PARTNERS in self.atoms.arrays:
+            atoms.new_array(
+                PARTNERS, np.tile(self.atoms.arrays[PARTNERS], copies)
+            )
         cell = np.zeros((3, 3))
         cell[self.atoms.pbc] = lattice
         atoms.set_cell(cell)
@@ -757,12 +762,19 @@ def cut_blocks(
         list
     )
     ends: defaultdict[int, list[NDArray[np.float64]]] = defaultdict(list)
+    partners: defaultdict[int, list[int]] = defaultdict(list)
     for i, j, shift, vector in neighbors:
         if frozenset((i, j)) in separated:
             ends[i].append(vector)
+            partners[i].append(j)
         else:
             kept[i].append((j, shift))
 
+    symbols = crystal.get_chemical_symbols()
+    kinds = [
+        surroundings(s, (symbols[j] for j, _ in kept[i]))
+        for i, s in enumerate(symbols)
+    ]
     units: list[PeriodicBlock | BuildingBlock] = []
     seen: set[int] = set()
     for start in range(len(crystal)):
@@ -771,7 +783,12 @@ def cut_blocks(
         cells, periods = _unfold(start, kept)
         seen |= set(cells)
         name = names[len(units)] if names else f"block{len(units)}"
-        units.append(_unit(name, crystal, cells, periods, kept, ends))
+        block = _unit(name, crystal, cells, periods, kept, ends)
+        pairs = (
+            (kinds[i], kinds[j]) for i in sorted(cells) for j in partners[i]
+        )
+        remember(block.atoms, ((p, a, b) for p, (a, b) in enumerate(pairs)))
+        units.append(block)
     return units
 
 

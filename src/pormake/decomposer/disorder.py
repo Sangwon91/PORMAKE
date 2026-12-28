@@ -30,24 +30,24 @@ from collections.abc import Collection, Hashable, Iterator, Sequence
 from dataclasses import dataclass
 
 import numpy as np
-from ase.data import chemical_symbols, covalent_radii
+from ase.data import chemical_symbols
 from numpy.typing import ArrayLike, NDArray
 from scipy.sparse import csr_array
 
 from ..assembly.contacts import touching_pairs
 from .common_symmetry import Place, PositionSymmetry, arrange
 from .connecting import connect, repeats
-from .elements import BORON, HYDROGEN, is_metal
+from .elements import BORON, HYDROGEN, OXYGEN, is_metal
 from .equal_parts import find_equal_atoms
 from .graph import Copy, add
 from .positions import (
-    COUNT_METALS,
     MAX_BOND,
     MIN_BOND,
     MIN_BOND_DISORDERED,
     MOST_NEIGHBORS,
     Positions,
 )
+from .positions import count_impossible as count_impossible
 from .puzzle import Puzzle
 from .selection import Problem, select
 
@@ -55,6 +55,8 @@ from .selection import Problem, select
 _SAME_PLACE = 0.1
 # Two full atoms this close (angstrom) can only be one atom listed twice.
 _SAME_ATOM = 0.5
+# Below the length of dioxygen (angstrom), check even retained positions.
+_SHORT_OXYGEN = 1.2
 
 # Those of all alternatives for one place add up to 1 up to this.
 _ALL_SHARES = 0.05
@@ -160,8 +162,12 @@ def choose_arrangement(
     ):
         work = original
     work.report()
+    short_oxygen = work.report_short_oxygen()
     return Choice(
-        work.kept, work.reasons, work.warnings, work.describe_conflicts()
+        work.kept,
+        work.reasons,
+        work.warnings,
+        work.describe_conflicts(short_oxygen),
     )
 
 
@@ -207,6 +213,7 @@ class _Arrangement(Positions):
 
     def finish(self) -> None:
         """Correct what the choice of positions leaves behind."""
+        self.choose_oxygen()
         self.thin_out_crowds()
         self.drop_lone_hydrogen()
 
@@ -377,7 +384,9 @@ class _Arrangement(Positions):
             i
             for i in opened
             if any(
-                j in opened and ratio < MIN_BOND and self.numbers[j] != HYDROGEN
+                j in opened
+                and self.too_short(i, j, ratio)
+                and self.numbers[j] != HYDROGEN
                 for j, _, _, ratio in self.near[i]
             )
         }
@@ -417,10 +426,10 @@ class _Arrangement(Positions):
         return any(
             not self.is_partial(i)
             and not self.is_partial(j)
-            and ratio < MIN_BOND
+            and self.too_short(i, j, ratio)
             and HYDROGEN not in (self.numbers[i], self.numbers[j])
             and not any(
-                k in chosen and close < MIN_BOND
+                k in chosen and self.too_short(m, k, close)
                 for m in (i, j)
                 for k, _, _, close in self.near[m]
             )
@@ -435,10 +444,27 @@ class _Arrangement(Positions):
         open_atoms = {
             i for i in np.flatnonzero(self.kept).tolist() if self.is_partial(i)
         }
+        # A partly occupied site and two positions of one oxygen can
+        # look like a ring of three. Choose the sites together before
+        # such a ring would force us to leave the partial atom out.
+        for i in list(open_atoms):
+            if is_metal(self.numbers[i]) or self.numbers[i] == HYDROGEN:
+                continue
+            around = set(self._full_neighbors(i, MIN_BOND))
+            for j, image in around:
+                if self.numbers[j] != OXYGEN:
+                    continue
+                for k, step, _, ratio in self.near[j]:
+                    if (
+                        self.numbers[k] == OXYGEN
+                        and ratio < MIN_BOND_DISORDERED
+                        and (k, add(image, step)) in around
+                    ):
+                        open_atoms.update((j, k))
         # Full atoms can only be in doubt if they are too close to others.
         for i in np.flatnonzero(self.kept).tolist():
             for j, _, _, ratio in self.near[i]:
-                if self.kept[j] and ratio < MIN_BOND:
+                if self.kept[j] and self.too_short(i, j, ratio):
                     open_atoms |= {i, j}
         return open_atoms
 
@@ -618,6 +644,7 @@ class _Arrangement(Positions):
             if self.numbers[j] == HYDROGEN
             and self.kept[j]
             and ratio <= MAX_BOND
+            and self.follows(j, i)
         }
         return self.regions(set(self.open), lambda i, j: True)
 
@@ -695,6 +722,38 @@ class _Arrangement(Positions):
         self.twins |= twins
         self.surplus.update(i for i in region if i not in chosen)
         return True
+
+    def choose_oxygen(self) -> None:
+        """Check apparent O-O bonds after the sites around them are settled.
+
+        A split metal site can determine which oxygen position fits, and
+        which hydrogen atoms remain determines whether an oxygen is water.
+        """
+        atoms = {
+            i
+            for i, j, _, ratio in self.oxygen_pairs()
+            if self.oxygen_alternatives(i, j, ratio)
+        }
+        if not atoms:
+            return
+        # Report earlier choices separately, so the example in the next
+        # warning names the oxygen sites even in a disordered cluster.
+        self.report_twins()
+        self.twins.clear()
+        for region in self._open(atoms):
+            # A split hydrogen was already chosen. Its position now
+            # counts once if the oxygen carrying it stays.
+            for i in region:
+                if self.numbers[i] == HYDROGEN:
+                    self.shares[i] = 1.0
+            if self.copies is None:
+                # ASE has no site labels to settle ties independently
+                # of input order. Retain the original atom indices.
+                region.sort(key=lambda i: tuple(self.fractional[i] % 1))
+            chosen, best = self._settle(region)
+            # Name the oxygen sites before their hydrogens in the warning.
+            region.sort(key=lambda i: self.numbers[i] == HYDROGEN)
+            self._compare(region, chosen, best)
 
     def thin_out_crowds(self) -> None:
         """Look for second positions where atoms have too many neighbors.
@@ -781,7 +840,28 @@ class _Arrangement(Positions):
             "may agree better with the file."
         )
 
-    def describe_conflicts(self) -> list[tuple[list[int], str]]:
+    def report_short_oxygen(self) -> set[int]:
+        """Name unusually close oxygen pairs that could still be bonded."""
+        pairs = [
+            (i, j, distance)
+            for i, j, distance, _ in self.oxygen_pairs()
+            if i < j and distance < _SHORT_OXYGEN
+        ]
+        if pairs:
+            i, j, distance = min(pairs, key=lambda pair: pair[2])
+            text = (
+                f"{self.labels[i]} and {self.labels[j]} are only {distance:.2f} Å "
+                "apart, shorter than a bond in dioxygen. Both positions were "
+                "kept, but they may be alternatives."
+            )
+            if len(pairs) > 1:
+                text += f" There are {len(pairs)} such pairs."
+            self.warnings.append(text)
+        return {atom for i, j, _ in pairs for atom in (i, j)}
+
+    def describe_conflicts(
+        self, short_oxygen: set[int]
+    ) -> list[tuple[list[int], str]]:
         """Return the conflicts with a sentence or two for each kind."""
         described = []
         if self.reconnected:
@@ -798,17 +878,20 @@ class _Arrangement(Positions):
                 f"{kept} {symbol} instead of {wanted:.1f}"
                 for symbol, kept, wanted in surplus
             )
+            atoms = [i for _, chosen in places for i in chosen if self.kept[i]]
+            compatible = (
+                "are compatible and " if short_oxygen.isdisjoint(atoms) else ""
+            )
             text = (
                 "The file does not say which of the positions "
                 f"{self.names_of(places[0][0])} occur together. The positions "
-                f"that were kept are compatible and contain {counts} "
+                f"that were kept {compatible}contain {counts} "
                 "according to the occupancies."
             )
             if len(places) > 1:
                 text += f" There are {len(places)} such places."
             if not is_best and not self.reconnected:
                 text += " The search for a better selection stopped early."
-            atoms = [i for _, chosen in places for i in chosen if self.kept[i]]
             described.append((atoms, text))
         if self.crowded:
             i = max(self.crowded, key=self.crowded.__getitem__)
@@ -859,7 +942,9 @@ class _Arrangement(Positions):
             carriers = [
                 j
                 for j, _, _, ratio in self.near[i]
-                if self.numbers[j] != HYDROGEN and ratio <= MAX_BOND
+                if self.numbers[j] != HYDROGEN
+                and ratio <= MAX_BOND
+                and self.follows(i, j)
             ]
             if carriers and not self.kept[carriers].any():
                 self.drop(i, "belongs to a position that was left out")
@@ -901,41 +986,3 @@ def _unite(
                 united[here] += moved
                 number.update(dict.fromkeys(moved, here))
     return [sorted(region) for region in united.values()]
-
-
-def count_impossible(
-    numbers: NDArray[np.int64],
-    positions: NDArray[np.float64],
-    cell: NDArray[np.float64],
-) -> int:
-    """Return how much of a structure cannot exist.
-
-    Parameters
-    ----------
-    numbers : numpy.ndarray of int
-        Atomic numbers.
-    positions : numpy.ndarray of shape (n, 3)
-        Cartesian coordinates in angstrom.
-    cell : numpy.ndarray of shape (3, 3)
-        Lattice vectors as rows.
-
-    Returns
-    -------
-    int
-        Number of atoms that overlap with others or have more neighbors than
-        their element can have.
-    """
-    radii = covalent_radii[numbers]
-    first, second, distances, _ = touching_pairs(
-        positions, cell, MAX_BOND * radii
-    )
-    metal = np.array([is_metal(n) for n in numbers.tolist()], dtype=bool)
-    counted = ~metal[second] | np.isin(numbers[first], COUNT_METALS)
-    neighbors = np.bincount(first[counted], minlength=len(numbers))
-    limits = np.array(
-        [MOST_NEIGHBORS.get(n, len(numbers)) for n in numbers.tolist()]
-    )
-    overlaps = distances < MIN_BOND * (radii[first] + radii[second])
-    wrong = neighbors > limits
-    wrong[first[overlaps]] = True
-    return int(wrong.sum())

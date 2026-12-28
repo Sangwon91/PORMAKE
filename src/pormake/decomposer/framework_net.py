@@ -341,9 +341,10 @@ class FrameworkNet(NamedNet):
         """BlocksByType: A net and the units assigned to its slot types.
 
         With them, :meth:`Builder.build_by_type` builds a framework of the same
-        kind. Its blocks may be oriented differently than in the crystal,
-        because the types do not determine which connection point belongs to
-        which neighbor; :meth:`Decomposition.build` preserves that.
+        kind. It uses the partners recorded on the blocks to orient them.
+        Copies of one unit can have different partners. Check
+        :func:`~pormake.find_doubts` for changes of partner element or use
+        :meth:`Decomposition.build` to preserve each bond of the crystal.
 
         Raises
         ------

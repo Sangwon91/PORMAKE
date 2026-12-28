@@ -109,18 +109,29 @@ def _match(expected, actual, cell, tolerance):
     return indices
 
 
+def _is_metal(symbol):
+    """Count Sb and Te, whose lone pair makes some of their bonds long.
+
+    In YAQKEI the sixth donor of Sb is 2.54 Å away, the radii add up to
+    2.05 Å.
+    """
+    return Element(symbol).is_metal or symbol in ("Sb", "Te")
+
+
 def _crowded(near, symbols, radii):
-    """Return the neighbors of every C or F that has too many of them.
+    """Return the neighbors of every C, N or F that has too many of them.
 
     The hydrogens of two alternative groups can share one carbon. It then
     has a fifth neighbor: S at 1.98 Å in 19170N2, Cl at 2.01 Å in 20441N3.
     A fluorine has a second one beside phosphorus, another F at 1.30 Å in
-    GIWCOF. So allow 0.3 Å more than the radii, except for metals.
+    GIWCOF. So allow 0.3 Å more than the radii, except for metals. In
+    OPAHIY two positions of dimethylformamide share O and N, which then has
+    six carbon atoms, and none of these is too close to another.
     """
-    most = {"C": 4, "F": 1}
+    most = {"C": 4, "N": 4, "F": 1}
     around = defaultdict(set)
     for i, j, _, length in near:
-        margin = 0 if Element(symbols[j]).is_metal else 0.3
+        margin = 0 if _is_metal(symbols[j]) else 0.3
         if symbols[i] in most and length < radii[i] + radii[j] + margin:
             around[i].add(j)
     crowded = [
@@ -133,12 +144,14 @@ def _closest(one, other, total):
     """Return the length below which two atoms cannot both be there.
 
     Multiple bonds between C, N and O are as short as 80% of the radii.
-    Two atoms of any other element have no such bond. In DACSEI two
-    positions of Se are 1.95 Å apart, while a Se-Se bond has 2.3 Å.
+    The bond in dioxygen has 1.21 Å, though. In OLANIA two positions of a
+    carboxylate oxygen are 1.08 Å apart. Two atoms of any other element
+    have no multiple bond. In DACSEI two positions of Se are 1.95 Å
+    apart, while a Se-Se bond has 2.3 Å.
     """
     if one != other:
         return 0.8 * total
-    return {"H": 1.2, "C": 0.8 * total, "N": 0.8 * total, "O": 0.8 * total}.get(
+    return {"H": 1.2, "C": 0.8 * total, "N": 0.8 * total, "O": 1.1}.get(
         one, 0.9 * total
     )
 
@@ -149,7 +162,9 @@ def _alternatives(structure, symbols, missing):
     Two hydrogens on alternative groups can be just 1.17 Å apart
     (ASANAL). In AQEGUY a hydrogen is 0.84 Å from O and 0.97 Å from C.
     A hydrogen belongs to the nearest other atom even if that is 1.25 Å
-    away (21192N2).
+    away (21192N2). The next atom but one is at least 1.7 Å away. In
+    XILDUT a hydroxyl hydrogen is 1.41 Å from C24 and 1.85 Å from C37,
+    which was left out, so it belongs to that position of methanol.
     """
     graph = nx.Graph()
     graph.add_nodes_from(missing)
@@ -167,7 +182,10 @@ def _alternatives(structure, symbols, missing):
             graph.add_edge(i, j)
         if symbols[i] == "H" != symbols[j]:
             nearest[i] = min(nearest.get(i, (1.4, i)), (length, j))
-            if length < total + 0.12:
+            limit = total + 0.12
+            if not _is_metal(symbols[j]):
+                limit = max(limit, 1.5)
+            if length < limit:
                 owners[i].append(j)
     for h, (_, owner) in nearest.items():
         if h in missing and owner in missing:
@@ -314,7 +332,7 @@ def distances(structure, crystal):
     """
     symbols = [s.specie.symbol for s in structure]
     radii = np.array([CovalentRadius.radius[s] for s in symbols])
-    metals = np.array([Element(s).is_metal for s in symbols])
+    metals = np.array([_is_metal(s) for s in symbols])
     actual = Counter(bond(*ij, step) for ij, step in pairs(crystal))
     require(all(n == 1 for n in actual.values()), "duplicate bond")
     donors = _donors(actual, symbols)
@@ -678,14 +696,20 @@ def _periodicity(chosen, edges, connected=True):
     return np.linalg.matrix_rank(cycles) if cycles else 0
 
 
-def _warned_change(before, after, metals):
-    """Allow only exchanges of a donor for carbon at a named metal."""
+def _warned_change(before, after, metals, named, counted):
+    """Allow a donor for carbon at a named metal, and bonds named in pairs.
+
+    Only pairs in ``counted`` may give an atom more or fewer neighbors.
+    """
     atom, old = before
     symbol, new = after
     if atom != symbol:
         return False
     lost = Counter(old) - Counter(new)
     gained = Counter(new) - Counter(old)
+    pairs = {frozenset((atom, other)) for other in (*lost, *gained)}
+    if pairs <= named | counted and (len(old) == len(new) or pairs & counted):
+        return True
     if atom in metals:
         return len(old) == len(new) and set(gained) <= {"C"}
     if atom == "C":
@@ -693,7 +717,7 @@ def _warned_change(before, after, metals):
     return not gained and set(lost) <= metals
 
 
-def _neighbors_match(before, after, metals):
+def _neighbors_match(before, after, *allowed):
     """Pair all changed neighborhoods with allowed replacements.
 
     Several different donor environments may become the same environment.
@@ -701,14 +725,14 @@ def _neighbors_match(before, after, metals):
     """
     if before == after:
         return True
-    if not metals:
+    if not any(allowed):
         return False
     graph = nx.DiGraph()
     old, new = before - after, after - before
     for a, count in old.items():
         graph.add_edge("start", (0, a), capacity=count)
         for b in new:
-            if _warned_change(a, b, metals):
+            if _warned_change(a, b, *allowed):
                 graph.add_edge((0, a), (1, b), capacity=count)
     for b, count in new.items():
         graph.add_edge((1, b), "end", capacity=count)
@@ -737,16 +761,28 @@ def by_type(built, net, warnings, edges=None):
         for text in warnings
         for names in re.findall(r"\bjoin ([A-Za-z, ]+) to carbon atoms", text)
         for symbol in names.split(", ")
-        if symbol in before and Element(symbol).is_metal
+        if symbol in before and _is_metal(symbol)
     }
+    # "8 Ag-N (formerly Ag-C)" tells which bonds to look at, in both directions.
+    named, counted = (
+        {
+            frozenset(pair.split("-"))
+            for text in warnings
+            if words in text
+            for pair in re.findall(r"\b[A-Z][a-z]?-[A-Z][a-z]?\b", text)
+        }
+        for words in ("changes in bond partners", "number of bonds changes")
+    )
     changes = [f"{a}-{b}" for a, b in sorted(new - old)]
     missing = [f"{a}-{b}" for a, b in sorted(old - new)]
     require(
-        old.total() == new.total()
+        (counted or old.total() == new.total())
         and _neighbors_match(
             Counter({k: n * len(built.atoms) for k, n in expected.items()}),
             Counter({k: n * len(chosen) for k, n in actual.items()}),
             metals if old != new else set(),
+            named,
+            counted,
         ),
         f"different bonded neighbors, surplus bonds {changes}, fewer {missing}",
     )
@@ -852,7 +888,7 @@ def _lengths(atoms, edges, warnings):
         distance = np.linalg.norm(positions[j] + image @ cell - positions[i])
         pair = sorted((symbols[i], symbols[j]))
         radius = sum(CovalentRadius.radius[s] for s in pair)
-        margin = 0.85 if any(Element(s).is_metal for s in pair) else 0.45
+        margin = 0.85 if any(_is_metal(s) for s in pair) else 0.45
         short = distance < 0.60 * radius
         require(
             (not short and distance <= radius + margin)

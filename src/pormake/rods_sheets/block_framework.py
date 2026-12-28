@@ -17,10 +17,18 @@ import numpy as np
 from numpy.typing import ArrayLike, NDArray
 
 from ..assembly.block_periods import bond_steps
+from ..assembly.bond_partners import (
+    describe_changes,
+    describe_counts,
+    paired_ends,
+    points_of,
+    recounted,
+)
 from ..assembly.contacts import closest_contact, number_parts
 from ..assembly.edge_ends import Image
 from ..assembly.framework import Framework
 from ..assembly.several_bonds import join
+from ..blocks.partners import PARTNERS
 from ..blocks.periodic_block import Block
 from ..nets.net import plain_net
 from ..nets.periodic_graph import lattice_basis
@@ -105,6 +113,7 @@ class _Met(NamedTuple):
     q: int
     elements: tuple[str, str]
     length: float
+    atoms: tuple[int, int]
 
 
 @dataclass(frozen=True)
@@ -603,6 +612,7 @@ def merge(
                         q,
                         (atoms[i].symbol, atoms[j].symbol),
                         float(np.linalg.norm(reach + cell @ atoms.cell.array)),
+                        (left, right),
                     )
                 )
     pairs = np.array(bonds, dtype=int).reshape(-1, 2)
@@ -614,7 +624,29 @@ def merge(
     info = _describe(
         solution, pieces, topology, met, joined, contact, set(mirrored)
     )
+    info["doubts"].extend(_changed_bonds(pieces, met, known is None))
     return Framework(atoms, pairs, types, dict(info), wrap, crossed)
+
+
+def _changed_bonds(
+    pieces: Sequence[Piece], met: Sequence[_Met], searched: bool
+) -> list[str]:
+    """Compare joints made by the search with the original cuts."""
+    if searched and any(PARTNERS in p.block.atoms.arrays for p in pieces):
+        points = [
+            points_of(piece.block, slot=i) for i, piece in enumerate(pieces)
+        ]
+        joints = defaultdict(list)
+        for m in met:
+            joints[m.one, m.p, m.two, m.q].append(m.atoms)
+        ends, counts = [], []
+        for (i, p, j, q), bonds in joints.items():
+            one, other = pieces[i].block, pieces[j].block
+            first, second = points[i][p], points[j][q]
+            ends += paired_ends(one, first, p, other, second, q, bonds)
+            counts.append(recounted(one, first, other, second, bonds))
+        return describe_changes(ends, periodic=True) + describe_counts(counts)
+    return []
 
 
 def _bonds_between(
@@ -685,7 +717,7 @@ def _describe(
     sites = [block_sites(block) for block in solution.blocks]
     junctions: list[Junction] = []
     gaps = defaultdict(list)
-    for number, edge, one, p, two, q, elements, length in met:
+    for number, edge, one, p, two, q, elements, length, _ in met:
         a, b = pieces[one].body, pieces[two].body
         twist = _twist(sites[a], p, sites[b], q)
         for k, point, order in ((one, p, 1), (two, q, -1)):

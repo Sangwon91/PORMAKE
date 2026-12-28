@@ -13,15 +13,25 @@ from numpy.typing import NDArray
 from ..blocks.building_block import BuildingBlock
 from ..nets.topology import Topology
 from ..platform.log import logger
+from .bond_lengths import describe_odd_lengths
+from .bond_partners import (
+    End,
+    describe_changes,
+    describe_counts,
+    paired_ends,
+    points_of,
+    recounted,
+)
 from .cells import Structure
 from .donors import describe_carbon_on_metals
 from .doubts import NO_ROOM
 from .draft import Draft
-from .edge_ends import Blocks, Image, filled
+from .edge_ends import Blocks, Image, filled, list_joints
 from .fits import GOOD_FIT, is_achiral
 from .framework import MAX_BOND_LENGTH
 from .locator import Locator
 from .scaler import LooseCell
+from .several_bonds import join
 from .twist import BEND_WEIGHT
 
 # Blocks do not suit a net if the bonds between them stay more strained than
@@ -109,14 +119,18 @@ def describe_doubts(
         :func:`~pormake.assembly.build_input.check_permutations`.
     """
     topology, options = structure.task.topology, structure.task.options
+    changes = _changes(structure, draft) if structure.task.points else []
     if not draft.has_room:
         return [
+            *changes,
             _describe_missing_room(options.locator, topology, draft),
             *_describe_loose_cell(topology, structure.before, draft),
         ]
     return [
+        *changes,
         *_describe_poor_fits(topology, draft, suited),
         *_describe_long_joints(topology, draft.joint_lengths),
+        *_describe_odd_lengths(draft),
         *_describe_lonely_atoms(topology, draft),
         *_describe_carbon_on_metals(draft),
         *(
@@ -126,6 +140,28 @@ def describe_doubts(
         ),
         *_describe_loose_cell(topology, structure.before, draft),
     ]
+
+
+def _changes(structure: Structure, draft: Draft) -> list[str]:
+    """Compare both ends of the bonds actually made, after exchanges."""
+    blocks = draft.located_bbs
+    points = {
+        i: points_of(b, slot=i) for i, b in enumerate(blocks) if b is not None
+    }
+    bonds: list[tuple[End, End]] = []
+    counts: list[str] = []
+    for i, p, j, q, image in list_joints(
+        structure.task.edges, blocks, draft.permutations
+    ):
+        one, other = filled(blocks, i), filled(blocks, j)
+        if not points[i][p].ends or not points[j][q].ends:
+            continue
+        pairs = join(one, p, other, q, image @ draft.atoms.cell.array)
+        bonds.extend(
+            paired_ends(one, points[i][p], p, other, points[j][q], q, pairs)
+        )
+        counts.append(recounted(one, points[i][p], other, points[j][q], pairs))
+    return describe_changes(bonds) + describe_counts(counts)
 
 
 def describe(
@@ -231,6 +267,19 @@ def _describe_long_joints(
         f"longest is {lengths.max():.2f} angstrom. The blocks do not suit the "
         "net and the structure is not usable."
     ]
+
+
+def _describe_odd_lengths(draft: Draft) -> list[str]:
+    """Name bonds between blocks that are too short or too long for them."""
+    symbols = draft.atoms.get_chemical_symbols()
+    # The bonds between blocks are the last ones.
+    joints = draft.bonds[len(draft.bonds) - len(draft.joint_lengths) :]
+    return describe_odd_lengths(
+        (symbols[i], symbols[j], length)
+        for (i, j), length in zip(
+            joints.tolist(), draft.joint_lengths.tolist(), strict=True
+        )
+    )
 
 
 def _describe_lonely_atoms(topology: Topology, draft: Draft) -> list[str]:

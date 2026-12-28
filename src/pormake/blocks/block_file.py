@@ -8,6 +8,7 @@ import numpy as np
 from numpy.typing import NDArray
 
 from ..platform.log import logger
+from .partners import read_partners, with_partners
 
 # Older blocks may list all close atoms, even when just one is wanted.
 JOINT_BONDS = "pormake=joint-bonds"
@@ -96,6 +97,7 @@ def read_building_block_xyz(bb_file: str | Path) -> ase.Atoms:
         symbols=symbols, positions=positions, charges=charges, info=info
     )
 
+    read_partners(atoms, lines[1], bonds, bool(info.get("joint_bonds")))
     return atoms
 
 
@@ -124,7 +126,11 @@ def write_building_block_xyz(
     """
     charges = atoms.get_initial_charges()
     suffixes = [f" {q:9.6f}" if charges.any() else "" for q in charges]
-    lines = [str(len(atoms)), comment]
+    bonds = list(bonds)
+    header = with_partners(
+        atoms, comment, bonds, JOINT_BONDS in comment.split()
+    )
+    lines = [str(len(atoms)), header]
     lines += [
         f"{symbol:<2} {x:12.6f} {y:12.6f} {z:12.6f}{suffix}"
         for symbol, (x, y, z), suffix in zip(

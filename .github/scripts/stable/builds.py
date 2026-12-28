@@ -274,8 +274,58 @@ def length(atoms, pair):
     return np.linalg.norm(vector)
 
 
-def check_rigidity(atoms, block, ids, images, real):
-    """Compare actual distances with the input block before placement."""
+def threes(block):
+    """Find atoms with three terminal hydrogen atoms, and their shape.
+
+    Return for each element the pairs of atoms, and how far the hydrogen
+    atom is along the axis of its group and from it.
+    """
+    found = defaultdict(list)
+    if block.periodicity:
+        return found
+    numbers, xyz = block.atoms.numbers, block.atoms.positions
+    near = defaultdict(set)
+    for i, j in block.bonds.tolist():
+        near[i].add(j)
+        near[j].add(i)
+    for atom, others in near.items():
+        light = [k for k in others if numbers[k] == 1 and len(near[k]) == 1]
+        if len(others) != 4 or len(light) != 3:
+            continue
+        [parent] = others - set(light)
+        axis = xyz[atom] - xyz[parent]
+        axis /= np.linalg.norm(axis)
+        arms = xyz[light] - xyz[atom]
+        along = arms @ axis
+        across = np.linalg.norm(arms - np.outer(along, axis), axis=1)
+        for k, *shape in zip(light, along, across, strict=True):
+            pair = min(atom, k), max(atom, k)
+            found[numbers[atom]].append((pair, shape))
+    return found
+
+
+def averaged(blocks):
+    """Bound the lengths of these bonds in a structure from the blocks.
+
+    `Builder` gives equal groups the mean shape that they have in all
+    blocks together. So it lies between the smallest and the largest
+    values. In N330 the C-H bonds have 0.81 to 1.08 Å.
+    """
+    shapes = defaultdict(list)
+    for block in blocks:
+        for element, group in threes(block).items():
+            shapes[element] += [shape for _, shape in group]
+    return {
+        element: tuple(np.linalg.norm([np.min(x, 0), np.max(x, 0)], axis=1))
+        for element, x in shapes.items()
+    }
+
+
+def check_rigidity(atoms, block, ids, images, real, bounds):
+    """Compare actual distances with the input block before placement.
+
+    Only the bonds of :func:`averaged` may have another length.
+    """
     xyz = atoms.positions[ids[real]]
     if cKDTree(xyz).query_pairs(1e-5):
         raise Defect(f"coincident atoms in {block.name}")
@@ -285,25 +335,31 @@ def check_rigidity(atoms, block, ids, images, real):
     source = block.bond_vectors if block.periodicity else local[j] - local[i]
     actual = atoms.positions[ids[j[keep]]] - atoms.positions[ids[i[keep]]]
     actual += images[keep] @ atoms.cell.array
-    errors = abs(
-        np.linalg.norm(actual, axis=1) - np.linalg.norm(source[keep], axis=1)
+    lengths = np.linalg.norm(actual, axis=1)
+    usual = np.linalg.norm(source[keep], axis=1)
+    limits = {
+        pair: bounds[element]
+        for element, group in threes(block).items()
+        for pair, _ in group
+    }
+    low, high = (
+        np.array(
+            [
+                limits.get(tuple(sorted(pair)), (length, length))
+                for pair, length in zip(
+                    block.bonds[keep].tolist(), usual, strict=True
+                )
+            ]
+        )
+        .reshape(-1, 2)
+        .T
     )
+    errors = np.maximum(low - lengths, lengths - high)
     # 1e-6 Å covers rigid rotations. At a sheet boundary a rotation of a
     # rounded hexagonal lattice changes the period slightly (0.000023 Å
     # in S251). Allow 0.001 Å there, one unit of the CIF distance field.
     crossing = (block.periodicity == 2) & images[keep].any(axis=1)
     tolerances = np.where(crossing, 1e-3, 1e-6)
-    # Finite builds average the lengths of three terminal X-H bonds
-    # (including N-H in E139). The largest pilot change was 0.0172 Å.
-    numbers = block.atoms.numbers
-    if not block.periodicity:
-        degree = np.bincount(block.bonds.ravel(), minlength=len(numbers))
-        center = np.where(numbers[i] == 1, j, i)
-        other = np.where(numbers[i] == 1, i, j)
-        terminal = (numbers[other] == 1) & (degree[other] == 1)
-        counts = np.bincount(center[terminal], minlength=len(numbers))
-        groups = terminal & (degree[center] == 4) & (counts[center] == 3)
-        tolerances[groups[keep]] = 0.05
     wrong = errors > tolerances
     if wrong.any():
         raise Defect(
@@ -312,7 +368,7 @@ def check_rigidity(atoms, block, ids, images, real):
         )
 
 
-def internal(block, placed, atoms, start, periodic):
+def internal(block, placed, atoms, start, periodic, bounds):
     """Translate input atom indices and internal bond images into the cell."""
     real = block.atoms.numbers != 0
     indices = start + np.cumsum(real) - 1
@@ -326,7 +382,7 @@ def internal(block, placed, atoms, start, periodic):
         images = np.rint(
             steps @ placed.lattice @ np.linalg.inv(atoms.cell.array)
         ).astype(int)
-    check_rigidity(atoms, block, indices, images, real)
+    check_rigidity(atoms, block, indices, images, real, bounds)
     bonds = {}
     for (i, j), image, kind in zip(
         block.bonds, images, block.bond_types, strict=True
@@ -531,6 +587,7 @@ def check_bonds(net, nodes, linker, framework, periodic):
         remaining[bond(a, b, shift), kind] += 1
     blocks, indices, owners, parts, axes = {}, {}, [], [], []
     expected, anchors = Counter(), Counter()
+    bounds = averaged(b for b in (*nodes.values(), linker) if b is not None)
     for number, (slot, block, placed) in enumerate(
         pieces(net, nodes, linker, framework, periodic)
     ):
@@ -541,7 +598,7 @@ def check_bonds(net, nodes, linker, framework, periodic):
             atoms.numbers[start:end], block.atoms.numbers[real]
         ):
             raise Defect(f"wrong atoms in slot {slot}")
-        ids, inside = internal(block, placed, atoms, start, periodic)
+        ids, inside = internal(block, placed, atoms, start, periodic, bounds)
         for key, types in inside.items():
             for kind in types:
                 remaining[key, kind] -= 1

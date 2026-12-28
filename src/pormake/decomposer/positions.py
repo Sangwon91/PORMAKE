@@ -5,7 +5,7 @@ elements and their occupancies.
 """
 
 from collections import defaultdict
-from collections.abc import Callable, Collection, Sequence
+from collections.abc import Callable, Collection, Iterator, Sequence
 from typing import Literal, NamedTuple
 
 import numpy as np
@@ -13,19 +13,21 @@ from ase.data import covalent_radii
 from numpy.typing import ArrayLike, NDArray
 
 from ..assembly.contacts import touching_pairs
-from .elements import CARBON, HYDROGEN, is_metal
+from .elements import CARBON, HYDROGEN, OXYGEN, is_metal
 from .graph import Cell
 
 # An atom with at least this occupancy is always there.
 FULL = 0.99
 
 # Bonds are between these multiples of the sum of the covalent radii. The
-# shortest real ones (0.77 in cyanide, 0.67 in uranyl) are accepted between
+# shortest real ones (0.77 in cyanide, 0.64 in uranyl) are accepted between
 # atoms that are always there, but two positions of a disordered ring can be as
 # close as that.
 MIN_BOND = 0.6
 MIN_BOND_DISORDERED = 0.82
 MAX_BOND = 1.2
+# Even the short axial bonds in uranyl are longer than this.
+MIN_METAL_OXYGEN = 0.63
 
 # Atoms at least this far apart (angstrom) need not be bonded, unless their
 # bonds are longer: any two elements, carbon and hydrogen, two hydrogen atoms.
@@ -175,6 +177,81 @@ class Positions:
             regions.append(sorted(region))
         return regions
 
+    def metal_oxygen(self, i: int, j: int) -> bool:
+        """Return whether one site is oxygen and the other a metal."""
+        a, b = int(self.numbers[i]), int(self.numbers[j])
+        return (a == OXYGEN and is_metal(b)) or (b == OXYGEN and is_metal(a))
+
+    def too_short(self, i: int, j: int, ratio: float) -> bool:
+        """Return whether two sites overlap even for a multiple bond."""
+        return ratio < MIN_BOND or (
+            ratio < MIN_METAL_OXYGEN and self.metal_oxygen(i, j)
+        )
+
+    def oxygen_pairs(self) -> Iterator[tuple[int, int, float, float]]:
+        """Yield retained O–O pairs within bonding distance in both directions."""
+        oxygen = self.kept & (self.numbers == OXYGEN)
+        for i in np.flatnonzero(oxygen).tolist():
+            for j, _, distance, ratio in self.near[i]:
+                if oxygen[j] and ratio <= MAX_BOND:
+                    yield i, j, distance, ratio
+
+    def oxygen_alternatives(self, i: int, j: int, ratio: float) -> bool:
+        """Return whether two oxygens within bonding distance cannot coexist."""
+        return (
+            ratio < MIN_BOND_DISORDERED
+            or self._is_water(i)
+            or self._is_water(j)
+        )
+
+    def _is_water(self, i: int) -> bool:
+        """Return whether two hydrogens belong to this oxygen.
+
+        A proton shared equally between two oxygens does not establish
+        water at either one. For a split hydrogen, count the surviving
+        position once and include its alternatives in the occupancy.
+        """
+        hydrogens = [
+            j
+            for j, _, _, ratio in self.near[i]
+            if self.numbers[j] == HYDROGEN
+            and MIN_BOND <= ratio <= MAX_BOND
+            and not any(
+                k != i and round(other, 4) <= round(ratio, 4)
+                for k, other in self._nonmetal_carriers(j)
+            )
+        ]
+        return (
+            sum(bool(self.kept[j]) for j in hydrogens) >= 2
+            and sum(self.occupancies[j] for j in hydrogens) >= 2 * FULL
+        )
+
+    def _nonmetal_carriers(self, hydrogen: int) -> Iterator[tuple[int, float]]:
+        """Yield possible nonmetal carriers and relative bond lengths."""
+        for j, _, _, ratio in self.near[hydrogen]:
+            if (
+                self.kept[j]
+                and self.numbers[j] != HYDROGEN
+                and not is_metal(self.numbers[j])
+                and MIN_BOND <= ratio <= MAX_BOND
+            ):
+                yield j, ratio
+
+    def follows(self, hydrogen: int, i: int) -> bool:
+        """Return whether a hydrogen may belong to position i.
+
+        As when choosing bonds, a metal can hold a hydride, but a nearby
+        hydrogen on a nonmetal goes with that atom instead. A full
+        hydrogen cannot depend on a carrier that is only sometimes
+        present. Keep the metal as a possibility until that choice is made.
+        """
+        return not is_metal(self.numbers[i]) or not any(
+            j not in self.open
+            or not self.is_partial(j)
+            or self.is_partial(hydrogen)
+            for j, _ in self._nonmetal_carriers(hydrogen)
+        )
+
     def relation(
         self, i: int, j: int, distance: float, ratio: float
     ) -> Relation:
@@ -195,11 +272,22 @@ class Positions:
         shortest = MIN_BOND
         if partial and metals != 1:
             shortest = _METALS_APART if metals else MIN_BOND_DISORDERED
-        if ratio < shortest:
+        if ratio < shortest or self.too_short(i, j, ratio):
             return "excluded", 1.0
         if ratio <= MAX_BOND:
-            if self._are_separate_copies(i, j):
+            # Until either oxygen is up for selection, both still count
+            # when testing a third site for a ring of three. Otherwise a
+            # carbon between two oxygen positions can fit next to both.
+            if self._are_separate_copies(i, j) or (
+                pair == {OXYGEN}
+                and (i in self.open or j in self.open)
+                and self.oxygen_alternatives(i, j, ratio)
+            ):
                 return "excluded", 1.0
+            if metals and HYDROGEN in pair:
+                h, m = (i, j) if self.numbers[i] == HYDROGEN else (j, i)
+                if not self.follows(h, m):
+                    return "apart", 0.0
             if metals == 2 and partial:
                 return "apart", max(0.0, (1.0 - ratio) / (1.0 - shortest))
             return "bonded", 0.0
@@ -231,7 +319,8 @@ class Positions:
         return [
             j
             for j, _, _, ratio in self.near[i]
-            if MIN_BOND <= ratio <= MAX_BOND
+            if ratio <= MAX_BOND
+            and not self.too_short(i, j, ratio)
             and (self.kept[j] or j in others)
             and self.numbers[j] != HYDROGEN
         ]
@@ -243,3 +332,41 @@ def _if_closer(distance: float, limit: float) -> Relation:
         return "apart", 0.0
     cost = (1.0 - distance / limit) / (1.0 - _AVERAGED)
     return ("excluded", 1.0) if cost > 1.0 else ("apart", cost)
+
+
+def count_impossible(
+    numbers: NDArray[np.int64],
+    positions: NDArray[np.float64],
+    cell: NDArray[np.float64],
+) -> int:
+    """Return how much of a structure cannot exist.
+
+    Parameters
+    ----------
+    numbers : numpy.ndarray of int
+        Atomic numbers.
+    positions : numpy.ndarray of shape (n, 3)
+        Cartesian coordinates in angstrom.
+    cell : numpy.ndarray of shape (3, 3)
+        Lattice vectors as rows.
+
+    Returns
+    -------
+    int
+        Number of atoms that overlap with others or have more neighbors than
+        their element can have.
+    """
+    radii = covalent_radii[numbers]
+    first, second, distances, _ = touching_pairs(
+        positions, cell, MAX_BOND * radii
+    )
+    metal = np.array([is_metal(n) for n in numbers.tolist()], dtype=bool)
+    counted = ~metal[second] | np.isin(numbers[first], COUNT_METALS)
+    neighbors = np.bincount(first[counted], minlength=len(numbers))
+    limits = np.array(
+        [MOST_NEIGHBORS.get(n, len(numbers)) for n in numbers.tolist()]
+    )
+    overlaps = distances < MIN_BOND * (radii[first] + radii[second])
+    wrong = neighbors > limits
+    wrong[first[overlaps]] = True
+    return int(wrong.sum())

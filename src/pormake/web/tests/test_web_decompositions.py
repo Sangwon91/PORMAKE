@@ -614,6 +614,7 @@ def test_a_downloaded_linker_keeps_three_bonds_at_each_end(ask):
     [linker] = [u for u in parts["units"] if u["name"] == "linker1"]
     assert linker["has_several_bonds"]
     assert "pormake=joint-bonds" in linker["text"].splitlines()[1]
+    assert "pormake_partners=" in linker["text"].splitlines()[1]
     body = crystal | {
         "blocks": {"linker1": "mine.xyz"},
         "uploads": {"mine.xyz": linker["text"]},

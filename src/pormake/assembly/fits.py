@@ -31,8 +31,8 @@ ABSOLUTE_RMSD_TOLERANCE = 1e-3
 # atoms can have changed places.
 MAX_MIRROR_DISPLACEMENT = 1.0
 
-# The mirror image of a chiral block has to lower the RMSD by this much to
-# take its place, on the regular net and in the finished structure. It is a
+# To win by fit alone a mirror image must lower the RMSD by this much,
+# on the regular net and in the finished structure. It is a
 # tenth of what makes a block unsuitable for a slot, and turns the connections
 # by about 2 degrees.
 MIN_MIRROR_GAIN = 0.03
@@ -78,8 +78,8 @@ def mirror_gain(bb: BuildingBlock, mirror: bool | None = None) -> float:
 
     A chiral block and its mirror image are different molecules, or at least
     different conformations. The hand that was asked for is kept unless the
-    other one fits clearly better. If the block has a stereocenter it is kept
-    in any case, since only breaking bonds could change it.
+    other fits better or keeps more cut bonds at a similar fit. A block with
+    a stereocenter keeps its hand unless mirroring is explicitly allowed.
 
     Parameters
     ----------
@@ -114,6 +114,7 @@ def good_fits(
     permutation: NDArray[np.int64] | None = None,
     *,
     widths: NDArray[np.int64] | None = None,
+    changes: NDArray[np.float64] | None = None,
 ) -> list[Fit]:
     """Find every way to fit connection points that is as good as the best.
 
@@ -133,8 +134,11 @@ def good_fits(
     permutation : numpy.ndarray of int, optional
         The only order of the points to consider.
     widths : numpy.ndarray of int, optional
-        Bond counts of the points. Keep good fits for each way of
-        distributing these counts among the neighbours.
+        Bond counts or kinds of points. Keep good fits for each way of
+        distributing them among the neighbors.
+    changes : numpy.ndarray of shape (n, n), optional
+        Least cost in changed bonds for each direction and point. When
+        only some orders are tried, try those that keep the bonds too.
 
     Returns
     -------
@@ -150,25 +154,23 @@ def good_fits(
         elif len(points) <= MAX_POINTS_FOR_ALL_ORDERS:
             matches = np.array([*permutations(range(len(points)))])
         else:
-            matches = _match_by_pairs(unit(target), unit(hand))
+            matches = _match_by_pairs(unit(target), unit(hand), changes)
         _, rmsds = superimpose(target, hand[matches])
         hands[mirrored] = [
             Fit(match, mirrored, float(rmsd))
             for match, rmsd in zip(matches, rmsds, strict=True)
         ]
 
-    if 0 < gain < math.inf:
+    if 0 < gain < math.inf and changes is None:
         own, other = (min(f.rmsd for f in hands[m]) for m in (False, True))
         del hands[other >= own - gain]
     fits = [fit for hand in hands.values() for fit in hand]
 
-    return _good_orders(fits, widths)
+    return good_orders(fits, widths)
 
 
-def _good_orders(
-    fits: list[Fit], widths: NDArray[np.int64] | None
-) -> list[Fit]:
-    """A good geometric fit may put two bonds where only one can go."""
+def good_orders(fits: list[Fit], widths: NDArray[np.int64] | None) -> list[Fit]:
+    """Keep near ties by fit for each assignment of point kinds."""
     groups: dict[tuple[int, ...], list[Fit]] = {}
     for fit in fits:
         order = (
@@ -277,7 +279,9 @@ def _shortest_turn(
 
 
 def _match_by_pairs(
-    slot: NDArray[np.float64], directions: NDArray[np.float64]
+    slot: NDArray[np.float64],
+    directions: NDArray[np.float64],
+    changes: NDArray[np.float64] | None = None,
 ) -> NDArray[np.int64]:
     """Return the permutations that superimposing pairs of directions gives.
 
@@ -303,7 +307,11 @@ def _match_by_pairs(
     for i, j in pairs:
         frame = _pair_frames(directions[i], directions[j])
         turned = directions @ frame.T @ slot_frames
-        found.append(_match(-slot @ np.swapaxes(turned, 1, 2)))
+        costs = -slot @ np.swapaxes(turned, 1, 2)
+        found.append(_match(costs))
+        if changes is not None:
+            # The sum of n cosines can differ by at most 2n.
+            found.append(_match(costs + (2 * len(slot) + 1) * changes))
     return np.unique(np.concatenate(found), axis=0)
 
 

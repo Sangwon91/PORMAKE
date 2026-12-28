@@ -113,7 +113,9 @@ def block_sites(block: Block) -> Sites:
                 connection_normals(block),
                 held,
                 lengths,
-                tuple(arms_of(block.atoms.numbers[held], lengths, False)),
+                tuple(
+                    arms_of(block.atoms.numbers[held], lengths, False, block)
+                ),
             )
         case BuildingBlock():
             is_cut, (bonds, _) = False, distinct_bonds(block)
@@ -145,7 +147,9 @@ def block_sites(block: Block) -> Sites:
         np.array(normals).reshape(-1, 3),
         held,
         np.array(lengths),
-        tuple(arms_of(block.atoms.numbers[held], np.array(lengths), is_cut)),
+        tuple(
+            arms_of(block.atoms.numbers[held], np.array(lengths), is_cut, block)
+        ),
     )
 
 
