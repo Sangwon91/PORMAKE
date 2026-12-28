@@ -129,7 +129,8 @@ def _trial_rotations(n_slices: int) -> "list[Rotation]":
 
 def _n_slices(n_points: int, max_n_slices: int) -> int:
     """Return the slices per angle. Few points need few trial orientations."""
-    if max_n_slices < 1:
+    # Written so that not a number is refused as well.
+    if not max_n_slices >= 1:
         raise ValueError(
             "The search for the best fit needs at least one value for every "
             f"angle, not {max_n_slices}"

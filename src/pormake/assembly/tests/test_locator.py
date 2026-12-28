@@ -231,7 +231,7 @@ def test_the_coarsest_search_tries_one_orientation(
     assert together == pytest.approx([rmsd])
 
 
-@pytest.mark.parametrize("n_slices", [0, -1])
+@pytest.mark.parametrize("n_slices", [0, -1, np.nan])
 def test_a_search_without_orientations_is_refused(database, locator, n_slices):
     target = make_topology(database, "pcu").unique_local_structures[0]
     bb = database.get_bb("N16")
