@@ -89,11 +89,11 @@ from numpy.typing import ArrayLike, NDArray
 from ..blocks.building_block import BuildingBlock
 from .block_images import Action, Comparison
 from .candidates import (
-    LAST_STEPS,
     TURN_LIMITS,
     Candidate,
     Given,
     choose_candidate,
+    last_steps,
     make_candidate,
     relaxed_to_the_end,
     tolerated,
@@ -691,7 +691,7 @@ def _in_given_lattice(
     action = symmetry.action(candidate.members, start.cell)
     motions = _motions(given, action, kept_strains(lattice, symmetry.layers))
     with given.symmetric_shapes(action, start):
-        start, cost = model.relax(start, motions[0], LAST_STEPS)
+        start, cost = model.relax(start, motions[0], last_steps(motions[0]))
     held = candidate._replace(arrangement=start, strain=cost)
     own = _Relaxed(*_with_own_shapes(model, held, motions[-1], same), motions)
     return own if own.strain < tolerated(strain, same) else found
@@ -767,7 +767,7 @@ def _with_own_shapes(
     strain = model.strain(candidate.arrangement)
     if strain <= candidate.strain + same:
         return candidate.arrangement, strain
-    return model.relax(candidate.arrangement, motions, LAST_STEPS)
+    return model.relax(candidate.arrangement, motions, last_steps(motions))
 
 
 def _settle_as_placed(given: Given, freely: bool) -> list[Candidate]:
