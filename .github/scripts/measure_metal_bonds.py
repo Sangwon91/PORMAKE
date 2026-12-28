@@ -3,7 +3,7 @@
 It prints the table of src/pormake/blocks/metal_bonds.py from the CIF files of a folder:
 
     make data-metal-bonds \\
-        ARGS="core-mof-2019-asr --leave-out tests/data/samples/*.txt"
+        ARGS="core-mof-2019-asr --leave-out tests/data/samples/*-{first,second,test}.txt"
 
 A bond counts if the metal atom has only nitrogen and oxygen atoms around it, in about one of
 the coordinations of pormake.single_atom, and if the nitrogen or oxygen atom belongs to a

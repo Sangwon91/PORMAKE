@@ -29,7 +29,7 @@ PYTEST := uv run pytest
 	test test-browser test-network test-page browsers coverage coverage-table \
 	web notebook data-nets data-rods data-combinations check-combinations \
 	data-metal-bonds data-space-groups picture data-interface \
-	build check-wheel version changelog release-check ci
+	build check-wheel version changelog stable stable-report release-check ci
 
 help: ## List the targets
 	@awk 'BEGIN {FS = ":.*## "} \
@@ -150,12 +150,19 @@ version: ## Set the version: make version VERSION=X.Y.Z
 changelog: ## Print the changelog of a version: make changelog VERSION=X.Y.Z
 	@python3 $(SCRIPTS)/changelog_section.py $(VERSION)
 
-release-check: ## Tell whether a tag fits the version and the changelog: TAG=vX.Y.Z
+stable: ## Measure a limit that a stable version has to reach: ARGS="builds --out FOLDER"
+	uv run python $(SCRIPTS)/stable $(ARGS)
+
+stable-report: ## Write docs/releases from what was measured: VERSION=X.Y.Z OUT=FOLDER
+	python3 $(SCRIPTS)/stable/release.py report $(VERSION) $(OUT)
+
+release-check: ## Tell whether a tag may be released: TAG=vX.Y.Z
 	@version=$$(uv version --short) && if [ "$(TAG)" != "v$$version" ]; then \
 		echo "error: the tag $(TAG) is not v$$version, the version in pyproject.toml" >&2; \
 		exit 1; \
 	fi
 	@$(MAKE) --no-print-directory changelog VERSION=$(TAG:v%=%)
+	@python3 $(SCRIPTS)/stable/release.py check $(TAG)
 
 ci: ## Start all checks on GitHub by hand, macOS included: make ci BRANCH=name
 	gh workflow run test.yaml --ref $(BRANCH)

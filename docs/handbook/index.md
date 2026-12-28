@@ -30,6 +30,7 @@ your change.
 |  | [data-sources.md](data-sources.md) | Bundled files, RCSR and its corrections, the cache, the block formats, and how to add a net source, a net or a block | A reader, a data file, a download or a correction changes |
 |  | [numerics.md](numerics.md) | Numerical tolerances, search limits and weights: value, place and reason | A threshold changes, or a result differs in the last digits |
 | verification | [verification.md](verification.md) | Which check proves which kind of change, and what the tests do not show | A test, a reference file or a check changes, and before every pull request |
+|  | [stable.md](stable.md) | The ten limits that a version has to reach before it is released, how they are measured, and the procedure | A version is about to be released, or a program that measures a limit changes |
 |  | [operations.md](operations.md) | Development setup, change recipes, continuous integration and release | A workflow, a dependency, the packaging or the release process changes |
 
 <!-- handbook-catalog:end -->
@@ -52,6 +53,7 @@ your change.
 | `skills/pormake/` | What AI agents have to know to use PORMAKE | A name, an option or a number that it mentions changes, or an agent went wrong | The author of the change |
 | `.github/` | Checks, weekly jobs, release | The checks or the release process change | The maintainer |
 | `docs/adr/` | Why large decisions were made | A decision is made or replaced | The maintainer accepts by merging |
+| `docs/releases/` | What was measured for each version | `make stable-report` writes it before a release | The maintainer |
 | `docs/superpowers/specs/` | Design notes of finished and running work | The design they describe changes | The author of the design |
 | `docs/handbook/` | This Handbook | The code no longer matches a statement here | The author of the change |
 
