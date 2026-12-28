@@ -1,5 +1,7 @@
 """Building with blocks whose place and hand are known."""
 
+from dataclasses import replace
+
 import numpy as np
 import pytest
 from scipy.spatial.transform import Rotation
@@ -112,6 +114,23 @@ def test_a_proof_shows_where_the_net_puts_the_blocks_and_where_they_settle(
     assert "with the blocks settled" in outcome.conclusion
     same = zif8.build(net="ideal").atoms.positions
     np.testing.assert_allclose(settled.framework.atoms.positions, same)
+
+
+def test_a_crystal_is_not_reproduced_with_another_cell(zif8):
+    """Atoms can be in place only because the cell was stretched before."""
+    outcome = zif8.verify()
+    settled = outcome.worst(SETTLED)
+    right = replace(settled, kind="own net")
+    folded = replace(right, max_heavy_displacement=0.01, cell_change=0.186)
+    assert right.is_reproduced and not folded.is_reproduced
+
+    parts, net = outcome.checks[0][:2]
+    # One of two frameworks is folded. Its atoms are the closer ones.
+    both = replace(outcome, checks=[[parts, net, right], [parts, net, folded]])
+    assert both.worst("own net") is folded
+    assert not both.is_reproduced
+    assert "another cell than the crystal" in both.conclusion
+    assert "lengths change by up to 19 %" in both.conclusion
 
 
 @pytest.mark.parametrize("angle", [25, 60])

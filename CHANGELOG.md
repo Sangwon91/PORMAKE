@@ -393,7 +393,7 @@ the older decomposer. Please check these points:
   were not used in the development, 407 are built with the right bonds, and 378 with all atoms but
   hydrogen within 0.5 Å. `verify` begins with nothing but the bonds between the blocks, and says
   so if it had to start from the atomic positions in the crystal (`Check.start`), as does the web
-  page.
+  page. A structure whose cell differs by more than 12 % does not count as the crystal.
 - `Decomposition.replace(...).build()` changes the crystal itself. All interpenetrating nets and
   layers are kept, each unit that stays keeps its shape and its orientation, and nothing moves
   unless a new block pushes or pulls it. A new block is oriented like the one that it replaces,
@@ -536,6 +536,8 @@ the older decomposer. Please check these points:
   Copies can sit at different heights, and a mixed layer can double along one or both axes.
   `max_enlarged_atoms=0` keeps one cell. `mirror=False` also preserves the handedness of each
   finite block.
+- CIF files of some rods, such as R417 on `sql`, showed the mirror image, because `PeriodicBuilder`
+  returned left-handed cell vectors.
 - `Builder` can pair two bonds from one atom with two different atoms even
   when that requires reversing a linker.
 - 40 bundled nets that could not be loaded, for example `ddy`, `roa` and `tcb`. Two of
