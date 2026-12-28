@@ -31,6 +31,15 @@ def molecule(text, positions, bonds):
     )
 
 
+def test_a_bond_with_no_direction_cannot_decide_an_angle():
+    """A site coinciding with its neighbor carries no angular information."""
+    bonds = [(0, 1), (0, 2)]
+    one = molecule("Zn N O", [[0, 0, 0], [2, 0, 0], [0, 2, 0]], bonds)
+    other = molecule("Zn N O", [[0, 0, 0], [2, 0, 0], [0, 0, 0]], bonds)
+    a, b = painted(one, other)
+    assert compare_forms(a, b) == compare_forms(b, a) == "same"
+
+
 def turned(shape, atoms, axis, angle):
     """Turn some atoms of a shape about the bond between two of them."""
     a, b = shape.positions[list(axis)]

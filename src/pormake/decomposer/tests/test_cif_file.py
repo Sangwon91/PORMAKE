@@ -372,8 +372,10 @@ def test_no_symmetry_at_all_is_noted(tmp_path):
     assert "symmetry" in crystal.notes[0]
 
 
-def test_unknown_space_group_is_refused(tmp_path):
-    header = "_symmetry_space_group_name_H-M 'P 7 7 7'"
+@pytest.mark.parametrize("name", ["P 7 7 7", "R", "H", "Z", "S"])
+def test_unknown_space_group_is_refused(tmp_path, name):
+    """A setting or centering letter by itself specifies no space group."""
+    header = f"_symmetry_space_group_name_H-M '{name}'"
     path = write(tmp_path / "a.cif", ["C1 0.1 0.2 0.3"], header=header)
 
     with pytest.raises(DecompositionError, match="only by name"):

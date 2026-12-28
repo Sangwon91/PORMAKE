@@ -10,10 +10,27 @@ from ase.data import covalent_radii
 
 import pormake as pm
 from pormake.decomposer import DecompositionError, disorder
+from pormake.decomposer.connecting import repeats
 from pormake.decomposer.crystal import read_crystal
 from pormake.decomposer.positions import Positions
 from pormake.decomposer.puzzle import Puzzle
 from pormake.decomposer.selection import select
+
+
+@pytest.mark.parametrize("kept", [(False, False), (False, True), (True, True)])
+def test_missing_either_site_breaks_a_carbon_chain(kept):
+    """Two carbon sites 1.5 Å apart span one period along a."""
+    sites = Positions(
+        [6, 6],
+        [[0, 0, 0], [0.5, 0, 0]],
+        np.diag([3, 10, 10]),
+        [1, 1],
+        [None, None],
+        ["C1", "C2"],
+        None,
+    )
+    sites.kept[:] = kept
+    assert repeats(sites) == all(kept)
 
 
 def ring(turn, start=(1.4, 0.0, 0.0), axis_only=False):

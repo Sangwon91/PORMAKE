@@ -1,6 +1,7 @@
 """Which blocks suit the place of a unit, told from their shapes and by building."""
 
 import logging
+from dataclasses import replace
 
 import numpy as np
 import pytest
@@ -12,6 +13,22 @@ from pormake.blocks.periodic_index import load_periodic_block
 from pormake.decomposer import exchanges
 
 from .reference_crystals import taken_apart
+
+
+def test_an_overlap_outweighs_bending_a_bond(database):
+    """A less strained bond cannot compensate for two atoms sharing space."""
+    fit = exchanges.BlockFit("E14", database.get_bb("E14"), 0, 1, True)
+    bent = replace(fit, strain=0.1, contact=CLASH_FRACTION)
+    clash = replace(fit, strain=0, contact=CLASH_FRACTION - 0.01)
+    coincident = replace(fit, strain=np.inf, contact=0)
+    refused = replace(fit, refusal="No arrangement fits")
+    assert (
+        exchanges._order(bent)
+        < exchanges._order(clash)
+        < exchanges._order(coincident)
+        < exchanges._order(fit)
+        < exchanges._order(refused)
+    )
 
 
 def angle_between_bonds(block):

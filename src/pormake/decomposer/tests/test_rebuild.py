@@ -20,6 +20,19 @@ from pormake.decomposer.rebuild import (
 from pormake.platform.time_limit import TimeIsOver
 
 
+@pytest.mark.parametrize("residual", [0, 0.49, 0.5, 1])
+def test_twist_must_explain_more_than_half_the_displacement(residual):
+    """Only a large gain for heavy atoms justifies blaming a linker twist."""
+    check = proof.Check(
+        "own net",
+        max_displacement=2,
+        max_heavy_displacement=1,
+        without_twist=residual,
+        cell_change=0,
+    )
+    assert ("turned about their axes" in check.explain()) == (residual < 0.5)
+
+
 @pytest.fixture(scope="module")
 def nearly_achiral():
     """Return a net and its slots, with a node close to its mirror image."""

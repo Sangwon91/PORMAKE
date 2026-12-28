@@ -1,14 +1,21 @@
 """Frameworks whose nets are unusual, made by hand or from layer nets."""
 
 from collections import Counter
+from types import SimpleNamespace
 
 import ase
 import numpy as np
 import pytest
 
 import pormake as pm
+from pormake.database.net_identity import (
+    Correspondence,
+    SlotMap,
+    graph_from_topology,
+)
 from pormake.decomposer import DecompositionError
-from pormake.decomposer.rebuild import drawn_net
+from pormake.decomposer.rebuild import drawn_net, ideal_net
+from pormake.decomposer.whole_crystal import _choose_cell
 
 # Distances (angstrom) of a carboxylate that holds a metal atom with both oxygen
 # atoms, along its axis: to carbon, and to the oxygen atoms and across.
@@ -147,6 +154,41 @@ def test_two_linkers_are_exchanged_together():
     again = pm.decompose(built)
     assert again.linkers[0].known_as == "E34"
     assert again.linkers[0].count == 4 * again.nodes[0].count
+
+
+@pytest.mark.parametrize("name", ["hcb", "sql"])
+def test_a_larger_layer_keeps_the_spacing_of_its_net(layer, name):
+    """Doubling along a and tripling along b changes only the area."""
+    net = layer(name) * (2, 3, 1)
+    graph = graph_from_topology(net)
+    nodes = net.node_indices
+    network = SimpleNamespace(rank=2, graph=graph, vertices=nodes)
+
+    def identity(slots):
+        """The same vertex or edge in the same cell of either net."""
+        cells = np.zeros((len(slots), 3), int)
+        return SlotMap(np.arange(len(slots)), cells, slots, cells)
+
+    vertices, edges = identity(nodes), identity(net.edge_indices)
+    periods = np.eye(3, dtype=int)[:2]
+    same = Correspondence(vertices, edges, vertices, edges, periods, periods)
+    result = ideal_net(network, net, same, name)
+    np.testing.assert_allclose(result.atoms.cell, net.atoms.cell, atol=1e-9)
+
+
+@pytest.mark.parametrize("axis", [0, 1, 2])
+@pytest.mark.parametrize("period", [1, 2, 3])
+def test_a_chain_always_repeats_along_the_last_axis(axis, period):
+    """One of several interleaved chains needs its own period."""
+    step = period * np.eye(3, dtype=int)[axis]
+    piece = SimpleNamespace(lattice=[tuple(step)])
+    network = SimpleNamespace(part=SimpleNamespace(piece=piece))
+    basis, rank = _choose_cell(
+        [SimpleNamespace(network=network)], np.eye(3), False
+    )
+    assert rank == 1
+    np.testing.assert_array_equal(abs(basis[-1]), step)
+    assert np.linalg.det(basis) == pytest.approx(period)
 
 
 @pytest.mark.parametrize("net", ["hcb", "sql"])

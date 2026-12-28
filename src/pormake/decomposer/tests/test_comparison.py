@@ -6,10 +6,21 @@ import pormake
 from pormake.decomposer.comparison import (
     Periodic,
     _assign,
+    _short_basis,
     compare,
     composition_difference,
     equals_mirror_image,
 )
+
+
+@pytest.mark.parametrize("rank", [2, 3])
+def test_short_vectors_of_a_sheared_square_or_cube(rank):
+    """Adding whole copies of a shorter axis preserves the unit lattice."""
+    basis = np.eye(rank, 3)
+    basis[-1] += 7 * basis[0]
+    reduced = _short_basis(basis)
+    np.testing.assert_allclose(reduced @ reduced.T, np.eye(rank))
+    np.testing.assert_array_equal(reduced, np.rint(reduced))
 
 
 def build(net, node, linker=None):
