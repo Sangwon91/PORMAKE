@@ -7,7 +7,7 @@ import numpy as np
 import pytest
 
 import pormake as pm
-from pormake.assembly.bond_partners import End, Point, points_of
+from pormake.assembly.bond_partners import End, Point, on_bonds, points_of
 from pormake.assembly.partner_orders import _score
 from pormake.nets.net import NetDescription, NetNode
 
@@ -469,3 +469,13 @@ def test_partners_count_missing_bonds_before_elements_and_neighbors(
     zinc = Point((End("Zn", "O.C"),), (1,))
     other = Point(tuple(End(s) for s in ends), (1,) * len(ends))
     assert _score(zinc, other) == _score(other, zinc) == changes
+
+
+@pytest.mark.parametrize("neighbors", [("O", "N"), ("N", "O")])
+def test_a_repeated_holder_matches_by_element_within_its_own_bonds(neighbors):
+    """Two donors on one metal can trade order, never their metal."""
+    ends = (End("Zn", "N"), End("Zn", "O"), End("Cu", "N"))
+    point = Point(ends, (2, 1))
+    found = on_bonds(point, [3, 3, 5], [5, 3, 3], ["O", *neighbors])
+    assert found[0] == ends[2]
+    assert tuple(end.partner for end in found[1:]) == neighbors

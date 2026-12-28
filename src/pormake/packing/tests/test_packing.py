@@ -12,8 +12,10 @@ import pytest
 from net_tools import HEXAGONAL, TETRAGONAL, layer_net
 
 import pormake as pm
+from pormake.assembly.capping import cap_ends
 from pormake.assembly.contacts import CLASH_FRACTION, clash_radii
 from pormake.assembly.framework import Framework
+from pormake.packing.copying import _move_blocks
 from pormake.packing.interpenetration import Nets
 from pormake.packing.stacked_layers import (
     _cut_between,
@@ -887,3 +889,32 @@ def test_partial_contact_search_bounds_the_nearest_pair(n):
             assert np.all(row.room(shifts, sample, sign) >= full)
         assert full[0] == pytest.approx(0.5 / (2 * row.radii[0]))
         np.testing.assert_allclose(full[1:], 0)
+
+
+@pytest.mark.parametrize("distance", [0.0, 0.25, 0.5, 1.0, 2.0, 8.0, 10.0])
+def test_contact_of_two_carbon_atoms(distance):
+    """Pressure falls as the twelfth power and is bounded at half an angstrom."""
+    around = Surroundings(np.array([6]), np.zeros((1, 3)), np.eye(3) * 30)
+    expected = (
+        (2 * around.radii[0] / max(distance, 0.5)) ** 12 if distance < 9 else 0
+    )
+    for image in (-30, 0, 30):
+        assert around.contact(
+            np.array([distance + image, 0.0, 0.0])
+        ) == pytest.approx(expected)
+
+
+@pytest.mark.parametrize("sign", [-1, 1])
+def test_the_missing_linker_moves_with_its_caps(database, sign):
+    """First move to the chosen image, then invert, then pack the copy."""
+    capped = cap_ends(database.get_bb("E14"))
+    move, shift = np.array([2.0, -3.0, 4.0]), np.array([0.25, 1.5, -0.1])
+    original = capped.replaces.atoms.positions.copy()
+    placed = _move_blocks(capped, sign, move, shift)
+    np.testing.assert_allclose(
+        placed.replaces.atoms.positions, shift + sign * (original + move)
+    )
+    np.testing.assert_allclose(
+        placed.connection_points, placed.replaces.connection_points
+    )
+    np.testing.assert_array_equal(capped.replaces.atoms.positions, original)

@@ -12,7 +12,10 @@ import pytest
 
 import pormake
 from pormake.assembly import cells, mirroring
-from pormake.assembly.build_input import report_unused_mirror_images
+from pormake.assembly.build_input import (
+    check_permutations,
+    report_unused_mirror_images,
+)
 from pormake.assembly.fits import superimpose
 from pormake.assembly.several_bonds import IncompatibleJoint
 
@@ -454,4 +457,25 @@ class TestGivenPermutations:
         assert any(
             "its stereocenters forbid that" in message
             for message in messages(caplog, logging.WARNING)
+        )
+
+
+@pytest.mark.parametrize("slot", [0, 1, 2])
+def test_an_inverted_permutation_is_refused_at_any_given_slot(conformer, slot):
+    """Leaving the order free elsewhere cannot excuse an inverted node."""
+    points = conformer.local_structure().positions
+    net = SimpleNamespace(
+        name="inverted",
+        node_indices=np.arange(3),
+        local_structure=lambda i: SimpleNamespace(positions=-points),
+    )
+    with pytest.raises(
+        ValueError, match=f"slot {slot} .*only fits the mirror image"
+    ):
+        check_permutations(
+            net,
+            [conformer] * 3,
+            {slot: np.arange(len(points))},
+            {id(conformer): np.inf},
+            False,
         )

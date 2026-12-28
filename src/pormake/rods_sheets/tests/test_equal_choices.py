@@ -10,6 +10,7 @@ from pormake.nets.net import NetDescription, NetNode
 from pormake.rods_sheets import (
     arranger,
     block_net,
+    junctions,
     larger_cells,
     making_room,
     overlays,
@@ -257,3 +258,36 @@ def test_a_squashed_cell_loses_to_a_similar_one(axis):
     squashed = state(np.roll([1, 2, 2], axis))
     similar = state(4 ** (1 / 3))
     assert wiring.Puzzle._best(task, [squashed, similar])[0] is similar
+
+
+@pytest.mark.parametrize(("excess", "worst"), [(1.5, 2), (2.5, 1)])
+def test_report_the_joint_farthest_beyond_its_own_limit(
+    excess, worst, monkeypatch
+):
+    """Compare the gap and bend as fractions of the respective limits."""
+    task = SimpleNamespace(
+        blocks={0: SimpleNamespace(name="rod")},
+        topology=SimpleNamespace(name="sql"),
+        linker_bbs={1: None, 2: None},
+    )
+    ends = [
+        SimpleNamespace(
+            edge=1,
+            node=0,
+            connection_point=0,
+            gap=excess * junctions.MAX_GAP,
+            bend=0.0,
+        ),
+        SimpleNamespace(
+            edge=2,
+            node=0,
+            connection_point=1,
+            gap=0.0,
+            bend=2 * junctions.MAX_BEND,
+        ),
+    ]
+    monkeypatch.setattr(junctions, "measure", lambda task, solution: ends)
+    with pytest.raises(
+        block_net.PeriodicBuildError, match=f"edge slot {worst} "
+    ):
+        junctions.refuse(task, None)

@@ -7,7 +7,13 @@ from pormake.assembly import linker_states
 from pormake.assembly.contacts import total_overlap
 from pormake.assembly.draft import connect
 from pormake.assembly.edge_ends import resolve_edge_ends
-from pormake.assembly.linker_images import LinkerImages, Step
+from pormake.assembly.linker_images import (
+    LinkerImages,
+    LinkerSet,
+    LinkerStates,
+    SetImages,
+    Step,
+)
 from pormake.assembly.linker_states import Linkers, Shape, distinct_angles
 from pormake.assembly.twist import axis_frame, groups_by_slot
 
@@ -258,3 +264,23 @@ def test_close_twists_across_zero_share_one_state(turn):
     # A separate orientation just before the wrap comes last.
     angles = np.radians([-1.1, 10, 120])
     np.testing.assert_allclose(distinct_angles(angles), angles[[1, 2, 0]])
+
+
+@pytest.mark.parametrize("sense", [1, -1])
+def test_linker_images_depend_on_phase_modulo_a_turn(sense):
+    """The second linker follows the first with a quarter turn of offset."""
+    states = LinkerStates(np.array([0]), np.zeros(1))
+
+    def pair(angle):
+        """Map two linkers to the outer slots of an array."""
+        image = SetImages(
+            np.array([0, 1]), np.array([1, sense]), np.radians([0, angle])
+        )
+        return LinkerSet(np.array([0, 2]), {0: image}, states, False)
+
+    assert pair(90).key == pair(-270).key == pair(450).key
+    assert pair(90).key != pair(-90).key
+    orders, twists = np.full(3, -1), np.zeros(3)
+    pair(90).apply(0, np.radians(30), orders, twists)
+    np.testing.assert_array_equal(orders, [0, -1, 1])
+    np.testing.assert_allclose(np.degrees(twists), [30, 0, 90 + sense * 30])

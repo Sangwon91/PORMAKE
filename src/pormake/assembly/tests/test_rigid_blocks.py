@@ -3,8 +3,10 @@ import pytest
 import scipy.sparse
 
 from pormake.assembly import relaxation
-from pormake.assembly.contacts import CLASH_FRACTION, total_overlap
+from pormake.assembly.atom_pairs import SKIN, AtomPairs
+from pormake.assembly.contacts import CLASH_FRACTION, clash_radii, total_overlap
 from pormake.assembly.edge_ends import resolve_edge_ends
+from pormake.assembly.moving_vectors import Arrangement, Ends
 from pormake.assembly.relaxation import PACE_STEPS
 from pormake.assembly.rigid_blocks import MIN_BEND, RigidBlocks
 from pormake.assembly.twist import (
@@ -524,3 +526,25 @@ class TestDescent:
         hopeless = self.descend(model, goal=-1e9)
         assert hopeless.is_done
         assert PACE_STEPS < len(hopeless.strains) < len(rough.strains)
+
+
+@pytest.mark.parametrize("clearance", [1.0, 1.08, 1.15])
+def test_motion_and_clearance_share_the_neighbor_list_margin(clearance):
+    """Two carbons approach by the sum of their individual displacements."""
+    numbers = np.array([6, 6])
+    atoms = Ends(np.arange(2), np.zeros((2, 3)))
+    pairs = AtomPairs(
+        atoms, numbers, np.empty((0, 5), int), [np.empty((0, 3), int)] * 2
+    )
+    start = Arrangement(
+        np.array([[0.0, 0, 0], [4, 0, 0]]),
+        np.tile(np.eye(3), (2, 1, 1)),
+        20 * np.eye(3),
+    )
+    assert pairs.find(start, clearance)
+    remaining = SKIN - (clearance - 1) * clash_radii(numbers).sum()
+    for extra in (-0.01, 0.01):
+        move = (remaining + extra) / 2 * np.array([[1, 0, 0], [-1, 0, 0]])
+        for shift in (0.0, 2.0):
+            moved = start._replace(centers=start.centers + move + shift)
+            assert pairs.is_outdated(moved, clearance) == (extra > 0)
