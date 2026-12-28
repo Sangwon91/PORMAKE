@@ -110,14 +110,16 @@ def _match(expected, actual, cell, tolerance):
 
 
 def _crowded(near, symbols, radii):
-    """Return the neighbors of every C or F that has too many of them.
+    """Return the neighbors of every C, N or F that has too many of them.
 
     The hydrogens of two alternative groups can share one carbon. It then
     has a fifth neighbor: S at 1.98 Å in 19170N2, Cl at 2.01 Å in 20441N3.
     A fluorine has a second one beside phosphorus, another F at 1.30 Å in
-    GIWCOF. So allow 0.3 Å more than the radii, except for metals.
+    GIWCOF. So allow 0.3 Å more than the radii, except for metals. In
+    OPAHIY two positions of dimethylformamide share O and N, which then has
+    six carbon atoms, and none of these is too close to another.
     """
-    most = {"C": 4, "F": 1}
+    most = {"C": 4, "N": 4, "F": 1}
     around = defaultdict(set)
     for i, j, _, length in near:
         margin = 0 if Element(symbols[j]).is_metal else 0.3

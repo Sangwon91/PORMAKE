@@ -738,6 +738,26 @@ def test_a_fifth_neighbor_of_carbon_can_be_left_out(gate):
         _dropped_from_methane([("Zn", [2.1, 0, 0])], [1])
 
 
+@pytest.mark.parametrize(("arms", "is_known"), [(3, True), (2, False)])
+def test_a_nitrogen_can_hold_two_positions_of_a_molecule(gate, arms, is_known):
+    """Its carbon atoms are 1.8 Å apart, so only their number is evidence."""
+    import crystal_checks as checks
+
+    turns = np.pi / 3 * np.arange(6)
+    ring = np.c_[np.cos(turns), np.sin(turns), 0.5 * (-1.0) ** np.arange(6)]
+    ring *= 1.45 / np.linalg.norm(ring[0])
+    ring = [ring[k] for k in (0, 2, 4, 1, 3, 5)[: 2 * arms]]
+    sites = [("N0", "N", np.zeros(3))] + [
+        (f"C{i}", "C", point / 10) for i, point in enumerate(ring, 1)
+    ]
+    kept = [0, *range(1, arms + 1)]
+    if is_known:
+        checks._omissions(checks.Lattice.cubic(10), sites, {}, kept)
+    else:
+        with pytest.raises(checks.Difference, match="omission"):
+            checks._omissions(checks.Lattice.cubic(10), sites, {}, kept)
+
+
 @pytest.mark.parametrize("gap", [1.25, 1.6])
 def test_a_hydrogen_leaves_with_its_distant_carbon(gate, gap):
     """The carbon is too close to another atom. The hydrogen alone is not."""
