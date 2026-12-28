@@ -35,6 +35,21 @@ _CROSSED = np.array(
     dtype=float,
 )
 
+# The six symmetric strains, as an orthonormal basis.
+STRAINS = np.array(
+    [
+        [[1.0, 0, 0], [0, 0, 0], [0, 0, 0]],
+        [[0, 0, 0], [0, 1.0, 0], [0, 0, 0]],
+        [[0, 0, 0], [0, 0, 0], [0, 0, 1.0]],
+        [[0, 0, 0], [0, 0, 0.5**0.5], [0, 0.5**0.5, 0]],
+        [[0, 0, 0.5**0.5], [0, 0, 0], [0.5**0.5, 0, 0]],
+        [[0, 0.5**0.5, 0], [0.5**0.5, 0, 0], [0, 0, 0]],
+    ]
+)
+
+# What each of them adds to the parts of a vector, for vectors as rows.
+STRAINED = STRAINS.transpose(1, 2, 0).reshape(3, 18)
+
 _STEPS = np.arange(6)
 
 

@@ -329,3 +329,21 @@ def test_empty_places_at_a_joint_do_not_repel_each_other():
         numbers=np.array([6, 0]),
     )
     assert joint_energy(tip, tip) == 0
+
+
+def test_rounding_does_not_choose_the_side_of_a_normal(database):
+    """Neither do the last digits choose the atoms that define a frame."""
+    rng = np.random.default_rng(1)
+    for name in ("E14", "E_bromanilate", "N16", "N79", "N163", "N651"):
+        block = database.get_bb(name)
+        expected = connection_groups(block)
+        for _ in range(5):
+            other = block.copy()
+            other.atoms.positions += 1e-12 * rng.normal(
+                size=block.atoms.positions.shape
+            )
+            found = connection_groups(other)
+            assert found.corners == expected.corners
+            np.testing.assert_allclose(
+                found.normals, expected.normals, atol=1e-6
+            )

@@ -29,6 +29,7 @@ from .twist import (
     bend,
     coplanar_twist,
     groups_by_slot,
+    half_angle,
     hook,
     joint_energy,
     preferred_twist,
@@ -66,6 +67,10 @@ NO_CLASH = 1e-4
 # are the same. With it, a step of the scan has to gain about SAME_COST.
 STAY_WEIGHT = 0.1
 
+# A linker is the same after half a turn about its axis if one side is not heavier
+# by more than this (angstrom). Rounding errors are smaller, those of files larger.
+NO_SIDE = 1e-9
+
 
 #: Returns the overlap of a linker with others at each of some twists.
 type Clash = Callable[[ArrayLike], NDArray[np.float64]]
@@ -83,8 +88,8 @@ def stand_up(linker: BuildingBlock) -> BuildingBlock:
     spread, side = weights @ across**2, _heavier_side(linker)
     turn = 0.0
     if abs(spread) > SAME_SIDE:
-        turn = -np.angle(spread) / 2
-        if (side * np.exp(1j * turn)).real < 0:
+        turn = -half_angle(spread)
+        if (side * np.exp(1j * turn)).real < -NO_SIDE:
             turn += np.pi
     elif abs(side) > SAME_SIDE:
         turn = -np.angle(side)

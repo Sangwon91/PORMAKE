@@ -39,6 +39,10 @@ SAME_PLACE = 1e-6
 # Two atoms closer than this (angstrom) have no direction between them.
 MIN_DISTANCE = 1e-3
 
+# Two atoms are equally far from a connection point if their distances, in units of
+# the covalent radii, differ by less than this. Then the first bond counts.
+SAME_DISTANCE = 1e-3
+
 
 class BuildingBlock:
     """Represent a molecular fragment placed onto a topology slot.
@@ -432,7 +436,8 @@ class BuildingBlock:
                 steps = self.atoms.positions[near] - self.atoms.positions[point]
                 distances = np.linalg.norm(steps, axis=1)
                 distances /= covalent_radii[self.atoms.numbers[near]]
-                near = near[[np.argmin(distances)]]
+                # Rounding decides which of two equal distances is shorter.
+                near = near[distances < distances.min() + SAME_DISTANCE]
             if len(near):
                 anchors[k] = near[0]
         return anchors

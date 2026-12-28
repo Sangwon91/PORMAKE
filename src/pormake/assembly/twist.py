@@ -317,9 +317,17 @@ def _find_corners(positions: NDArray[np.float64]) -> tuple[int, int, int]:
     """Return three atoms that span a large triangle, if there are any."""
     first = 0
     arms = positions - positions[first]
-    second = int(np.argmax(np.sum(arms**2, axis=1)))
+    second = _first_of_largest(np.sum(arms**2, axis=1))
     heights = cross_rows(arms, arms[second])
-    return first, second, int(np.argmax(np.sum(heights**2, axis=1)))
+    return first, second, _first_of_largest(np.sum(heights**2, axis=1))
+
+
+def _first_of_largest(values: NDArray[np.float64]) -> int:
+    """Return the first of the values that are almost as large as any.
+
+    Rounding decides which of several equal ones is the largest.
+    """
+    return int(np.argmax(values >= 0.999 * values.max()))
 
 
 def _frame_of(
@@ -419,7 +427,13 @@ def _normal_beside(
     # The first one is that of the axis, along which nothing is left.
     if spread[2] < SAME_SIDE or spread[1] > MAX_OUT_OF_PLANE_SPREAD * spread[2]:
         return np.zeros(3)
-    return cross(axis, directions[:, 2])
+    return _to_one_side(cross(axis, directions[:, 2]))
+
+
+def _to_one_side(normal: NDArray[np.float64]) -> NDArray[np.float64]:
+    """Return a unit normal or its opposite, whatever the rounding errors."""
+    # At least one component is above 0.57. None is likely to be just 0.55.
+    return normal * np.sign(normal[np.argmax(np.abs(normal) > 0.55)])
 
 
 def _bonded(bb: BuildingBlock) -> list[list[int]]:
@@ -464,7 +478,7 @@ def _group_normal(
         spread, directions = np.linalg.eigh(bonds.T @ bonds)
         if spread[0] > MAX_OUT_OF_PLANE_SPREAD * spread[1]:
             break
-        return directions[:, 0]
+        return _to_one_side(directions[:, 0])
     return np.zeros(3)
 
 
@@ -565,9 +579,16 @@ def coplanar_twist(first: Tips, second: Tips) -> float | None:
     positive one, whatever the rounding errors.
     """
     turn = np.conj(second.planes) * first.planes
-    if np.abs(turn) < 1e-6:
-        return None
-    angle = float(np.angle(turn))
+    return None if np.abs(turn) < 1e-6 else half_angle(complex(turn))
+
+
+def half_angle(number: complex) -> float:
+    """Return half the angle of a complex number.
+
+    Of the two halves of a straight angle, it is the positive one, whatever the
+    rounding errors.
+    """
+    angle = float(np.angle(number))
     return (angle + 2 * np.pi if angle < SAME_SIDE - np.pi else angle) / 2
 
 
