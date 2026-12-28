@@ -1,0 +1,588 @@
+"""Measure jobs, line coverage and the share of deliberate errors found."""
+
+import argparse
+import datetime
+import hashlib
+import json
+import os
+import platform
+import random
+import shutil
+import subprocess
+import sys
+import tempfile
+import time
+from collections import defaultdict
+from collections.abc import Sequence
+from concurrent.futures import ThreadPoolExecutor, as_completed
+from contextlib import ExitStack
+from dataclasses import asdict, dataclass
+from pathlib import Path
+from queue import Queue
+
+import coverage
+import record
+from _changes import Change, Source
+from coverage.parser import PythonParser
+from limits import LIMITS
+
+from pormake.platform.bounded import memory_of
+
+PACKAGE = Path("src/pormake")
+SEED = 628019
+PARTS = 24
+WORKER = Path(__file__).with_name("_check_tests.py")
+
+
+def github(endpoint):
+    """Read all pages, including jobs that never got a runner."""
+    return json.loads(
+        subprocess.check_output(
+            [
+                "gh",
+                "api",
+                "--paginate",
+                "--slurp",
+                f"repos/Sangwon91/PORMAKE/actions/{endpoint}",
+            ]
+        )
+    )
+
+
+def jobs(commit):
+    """Take the newest run for this commit that requested macOS."""
+    pages = github(f"workflows/test.yaml/runs?head_sha={commit}&per_page=100")
+    eligible = [
+        run
+        for page in pages
+        for run in page["workflow_runs"]
+        if run["head_sha"] == commit
+        and (
+            run["event"] == "workflow_dispatch"
+            or (run["event"] == "push" and run["head_branch"] == "main")
+        )
+    ]
+    if not eligible:
+        sys.exit(f"No test.yaml run with macOS for {commit}. Start make ci.")
+    run = max(eligible, key=lambda r: r["run_number"])
+    pages = github(f"runs/{run['id']}/jobs?filter=latest&per_page=100")
+    results = [job for page in pages for job in page["jobs"]]
+    passed = sum(job["conclusion"] == "success" for job in results)
+    count = max(len(results), LIMITS[6]["jobs that passed"].bound)
+    notes = [f"GitHub run {run['id']}"]
+    notes += [
+        f"{j['name']} {j['conclusion'] or j['status']}"
+        for j in results
+        if j["conclusion"] != "success"
+    ]
+    if count > len(results):
+        notes.append(f"{count - len(results)} jobs missing")
+    return passed, count - passed, notes
+
+
+def digest(path):
+    """Bind stored measurements to the bytes that produced them."""
+    with path.open("rb") as stream:
+        return hashlib.file_digest(stream, "sha256").hexdigest()
+
+
+def identity(folders):
+    """Identify the package, tests, program and scope before doing any work."""
+    if record.git(
+        "status",
+        "--porcelain",
+        "--",
+        "src",
+        "tests",
+        "conftest.py",
+        "pyproject.toml",
+        "uv.lock",
+    ):
+        sys.exit("Commit changes to the package and tests first.")
+    return {
+        "commit": record.git("rev-parse", "HEAD"),
+        "sources": record.hash_sources(),
+        "folders": folders,
+        "program": [
+            digest(path)
+            for path in (
+                Path(__file__),
+                WORKER,
+                WORKER.with_name("_changes.py"),
+            )
+        ],
+        "python": sys.version,
+        "coverage": coverage.__version__,
+    }
+
+
+def save(path, value):
+    """Replace a complete file only after writing its last byte."""
+    temp = path.with_suffix(".tmp")
+    temp.write_text(json.dumps(value, indent=2) + "\n", encoding="utf-8")
+    temp.replace(path)
+
+
+def copies(stack, count):
+    """Make one private source tree per slot, with the test data and docs."""
+    pool = Queue()
+    files = record.git("ls-files", "-z").strip("\0").split("\0")
+    for _ in range(count):
+        folder = Path(
+            stack.enter_context(tempfile.TemporaryDirectory())
+        ).resolve()
+        for name in files:
+            source = record.ROOT / name
+            target = folder / name
+            target.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(source, target, follow_symlinks=False)
+        pool.put(folder)
+    return pool
+
+
+def parallel(pool, tasks, function):
+    """Run at most one child in each copy. Return results as they finish."""
+
+    def run(task):
+        """Return a slot even when its child fails."""
+        folder = pool.get()
+        try:
+            return function(folder, task)
+        finally:
+            pool.put(folder)
+
+    with ThreadPoolExecutor(pool.qsize()) as executor:
+        work = {executor.submit(run, task): task for task in tasks}
+        try:
+            for future in as_completed(work):
+                yield work[future], future.result()
+        finally:
+            for future in work:
+                future.cancel()
+
+
+def watch(child, progress, times):
+    """Bound collection and each test separately. Return why the child ended."""
+    deadline = time.monotonic() + 120
+    last = ""
+    with progress.open(encoding="utf-8") as stream:
+        while child.poll() is None:
+            for line in stream:
+                last = json.loads(line)
+                normal = times.get(last, 120)
+                deadline = time.monotonic() + 5 + 10 * normal
+            if time.monotonic() > deadline:
+                return f"timeout {last}"
+            if memory_of(child.pid) > 2 * 2**30:
+                return f"memory limit {last}"
+            time.sleep(0.05)
+    if child.returncode:
+        # A fast failure can finish between polls.
+        lines = progress.read_text("utf-8").splitlines()
+        last = json.loads(lines[-1]) if lines else ""
+        return f"exit {child.returncode} {last or 'during collection'}"
+    return ""
+
+
+def execute(folder, paths, times):
+    """Run pytest with the private package ahead of the editable install."""
+    progress = folder / "progress"
+    progress.write_text("")
+    save(folder / "selection", list(times))
+    result = folder / "times.json"
+    result.unlink(missing_ok=True)
+    env = dict(
+        os.environ,
+        PYTHONPATH=str(folder / "src"),
+        COVERAGE_FILE=str(folder / ".coverage"),
+        # The monitoring core ignores changes of context on Python 3.12.
+        COVERAGE_CORE="ctrace",
+        PORMAKE_OFFLINE="1",
+        OPENBLAS_NUM_THREADS="1",
+        PYTHONDONTWRITEBYTECODE="1",
+    )
+    log = folder / "worker.log"
+    with (
+        log.open("w") as output,
+        subprocess.Popen(
+            [sys.executable, str(WORKER), *paths],
+            cwd=folder,
+            env=env,
+            stdout=output,
+            stderr=subprocess.STDOUT,
+        ) as child,
+    ):
+        try:
+            error = watch(child, progress, times)
+        finally:
+            if child.poll() is None:
+                child.kill()
+    # A broken package import in conftest is also reported as a usage error.
+    if child.returncode in (3, 5) or (
+        child.returncode == 4 and "loading conftest" not in log.read_text()
+    ):
+        raise RuntimeError(log.read_text()[-3000:])
+    if error:
+        return error, {}
+    return "", json.loads(result.read_text("utf-8"))
+
+
+def baseline(folder, paths):
+    """A single failure or an empty part invalidates the measurement."""
+    error, times = execute(folder, paths, {})
+    if error or not times:
+        raise RuntimeError(
+            f"Unchanged copy failed ({error})\n"
+            + (folder / "worker.log").read_text()[-3000:]
+        )
+    return times
+
+
+def collect(folder, task):
+    """Save one independent, restartable part of the ordinary coverage run."""
+    path, paths, origin = task
+    times = baseline(folder, paths)
+    data = path.with_suffix(".coverage")
+    shutil.copyfile(folder / ".coverage", data)
+    save(
+        path,
+        {
+            "origin": origin,
+            "times": times,
+            "root": str(folder),
+            "sha256": digest(data),
+        },
+    )
+
+
+def read_part(path, origin):
+    """Reject a stale or incomplete pair of timings and coverage contexts."""
+    part = json.loads(path.read_text("utf-8"))
+    if part["origin"] != origin:
+        raise ValueError(f"{path} belongs to another commit, program or scope")
+    data = path.with_suffix(".coverage")
+    if digest(data) != part["sha256"]:
+        raise ValueError(f"Coverage data changed for {path}")
+    return part
+
+
+def context_files(pool, directory, origin, supplied):
+    """Return only parts of a complete run, reusing finished parts on restart."""
+    folders = origin["folders"]
+    count = 6 if folders else PARTS
+    paths = [str(PACKAGE / f) for f in folders]
+    manifest = supplied or directory / "coverage.json"
+    if (supplied or manifest.exists()) and json.loads(
+        manifest.read_text("utf-8")
+    ) != origin:
+        raise ValueError("Coverage is from another commit, program or scope")
+    parts = [manifest.parent / f"part-{i}.json" for i in range(1, count + 1)]
+    if not supplied:
+        todo = [
+            (
+                p,
+                ["--part", f"{i}/{count}", *(paths or ["src", "tests"])],
+                origin,
+            )
+            for i, p in enumerate(parts, 1)
+            if not p.exists()
+        ]
+        for task, _ in parallel(pool, todo, collect):
+            print(f"Completed {task[0].name}", flush=True)
+    results = {p: read_part(p, origin) for p in parts}
+    if not supplied:
+        save(manifest, origin)
+    return results
+
+
+@dataclass
+class Tests:
+    """Tests of the unchanged package and the lines they exercised."""
+
+    times: dict[str, float]
+    reached: dict
+    percent: float
+
+    def selection(self, change):
+        """An import can affect any test. Unexecuted lines have no witnesses."""
+        names = self.reached.get((change.file, change.line), set())
+        if "" in names:
+            names = self.times.keys()
+        names = names & self.times.keys()
+        return {
+            k: self.times[k]
+            for k in sorted(names, key=lambda k: (self.times[k], k))
+        }
+
+
+def contexts(parts, files, changes):
+    """Merge physical lines of multiline statements using coverage's rules."""
+    analysis = coverage.Coverage(data_file=None, config_file=False)
+    wanted = defaultdict(set)
+    for change in changes:
+        wanted[change.file].add(change.line)
+    parsers = {}
+    for file in files:
+        parser = PythonParser(filename=str(record.ROOT / file))
+        parser.parse_source()
+        parsers[file] = parser
+    times = {}
+    reached = defaultdict(set)
+    for path, part in parts.items():
+        if times.keys() & part["times"].keys():
+            raise ValueError("Test repeated across parts")
+        times.update(part["times"])
+        data = coverage.CoverageData(
+            basename=str(path.with_suffix(".coverage"))
+        )
+        data.read()
+        if not any("|" in name for name in data.measured_contexts()):
+            raise ValueError(f"No per-test coverage contexts in {path}")
+        for file, parser in parsers.items():
+            name = str(Path(part["root"]) / file)
+            lines = data.lines(name) or []
+            analysis.get_data().add_lines({str(record.ROOT / file): set(lines)})
+            if wanted[file] and lines:
+                add_names(data, name, file, parser, wanted[file], reached)
+    if not times:
+        raise ValueError("No test contexts for the selected package")
+    total = missed = 0
+    for file in files:
+        _, statements, _, missing, _ = analysis.analysis2(
+            str(record.ROOT / file)
+        )
+        total += len(statements)
+        missed += len(missing)
+    return Tests(times, reached, 100 * (total - missed) / total)
+
+
+def add_names(data, name, file, parser, wanted, reached):
+    """Match test setup, body and teardown to the same test."""
+    by_line = defaultdict(set)
+    for line, names in data.contexts_by_lineno(name).items():
+        by_line[parser.first_line(line)].update(
+            n.rpartition("|")[0] for n in names
+        )
+    for line in wanted:
+        reached[file, line].update(by_line[parser.first_line(line)])
+
+
+def try_change(folder, task):
+    """Only a failure that the same tests avoid on clean code counts."""
+    change, times = task
+    if not times:
+        return "unreached"
+    target = folder / change.file
+    source = target.read_bytes()
+    try:
+        target.write_bytes(change.apply(source))
+        error, passed = execute(folder, [], times)
+    finally:
+        target.write_bytes(source)
+    if error:
+        # Reproduce the order and fixtures up to the first failing test.
+        ran = [
+            json.loads(line)
+            for line in (folder / "progress").read_text().splitlines()
+        ]
+        prefix = ran or [next(iter(times))]
+        check = {name: times[name] for name in prefix}
+        problem, clean = execute(folder, [], check)
+        if problem or list(clean) != prefix:
+            raise RuntimeError(
+                f"Unchanged copy failed ({problem})\n"
+                + (folder / "worker.log").read_text()[-3000:]
+            )
+    elif list(passed) != list(times):
+        raise RuntimeError(f"Tests skipped or missing for {change}")
+    return error
+
+
+def measure(pool, directory, changes, tests):
+    """Append completed cases immediately, including crashes and timeouts."""
+    log = directory / "results.jsonl"
+    done = {}
+    if log.exists():
+        with log.open("rb+") as stream:
+            while line := stream.readline():
+                if not line.endswith(b"\n"):
+                    # The process stopped in the middle of its last write.
+                    stream.truncate(stream.tell() - len(line))
+                    break
+                row = json.loads(line)
+                done[Change(**row["change"])] = row["result"]
+    todo = [(c, tests.selection(c)) for c in changes if c not in done]
+    # Start broad changes (especially at import) while all slots are free.
+    todo.sort(key=lambda task: -sum(task[1].values()))
+    with log.open("a", encoding="utf-8") as stream:
+        for (change, _), result in parallel(pool, todo, try_change):
+            done[change] = result
+            row = {"change": asdict(change), "result": result}
+            stream.write(json.dumps(row) + "\n")
+            stream.flush()
+            print(change.file, change.line, result or "survived", flush=True)
+    return {c: done[c] for c in changes}
+
+
+def survivors(results, tests, root):
+    """Give the reviewer a stable ID and the evidence for each miss."""
+    return [
+        {
+            "id": hashlib.sha256(repr(change).encode()).hexdigest(),
+            "file": change.file,
+            "line": change.line,
+            "diff": change.diff(root),
+            "tests": list(tests.selection(change)),
+        }
+        for change, result in results.items()
+        if result in ("", "unreached")
+    ]
+
+
+def reviewed(path, origin):
+    """Read the reviewer's copy of survivors.json with reasons added."""
+    if not path:
+        return {}
+    review = json.loads(path.read_text("utf-8"))
+    if review["origin"] != origin:
+        raise ValueError("Review is for another measurement")
+    reasons = {}
+    for row in review["survivors"]:
+        if "reason" in row:
+            reason = row["reason"]
+            if not isinstance(reason, str) or not reason.strip():
+                raise ValueError("An equivalent change needs a reason")
+            reasons[row["id"]] = reason
+    return reasons
+
+
+def scores(results, misses, reasons):
+    """Exclude only reviewed equivalents. Show both denominators."""
+    if reasons.keys() - {row["id"] for row in misses}:
+        raise ValueError("Review contains an unknown survivor")
+    raw = len(results)
+    count = raw - len(reasons)
+    if not count:
+        raise ValueError("No errors left to count")
+    found = raw - len(misses)
+    notes = [
+        f"Found {found}/{raw} ({100 * found / raw:.2f} %) before review and "
+        f"{found}/{count} ({100 * found / count:.2f} %) after review.",
+        f"{len(reasons)} equivalent, {len(misses) - len(reasons)} missed, "
+        f"{sum(not row['tests'] for row in misses)} unreached before review.",
+    ]
+    notes += [
+        f"{r['file']} line {r['line']} excluded. {reasons[r['id']]}"
+        for r in misses
+        if r["id"] in reasons
+    ]
+    notes += [
+        f"{c.file} line {c.line} {why}"
+        for c, why in results.items()
+        if why.startswith(("memory", "timeout", "exit -"))
+    ]
+    return count, 100 * found / count, notes
+
+
+def sample(folders, seed, count):
+    """Sample uniformly without replacement over the eligible edits."""
+    roots = [PACKAGE / f for f in folders] or [PACKAGE]
+    files = sorted(
+        str(p.relative_to(record.ROOT))
+        for root in roots
+        for p in (record.ROOT / root).rglob("*.py")
+        if "tests" not in p.relative_to(record.ROOT).parts
+    )
+    choices = [c for file in files for c in Source(record.ROOT, file).changes()]
+    random.Random(seed).shuffle(choices)
+    if count > len(choices):
+        raise ValueError(f"Only {len(choices)} changes available")
+    chosen = choices[:count]
+    for change in chosen:
+        data = (record.ROOT / change.file).read_bytes()
+        compile(change.apply(data), change.file, "exec")
+    return files, chosen
+
+
+def trial_outcome(scope, arguments, values, notes):
+    """Use the report format without ever creating a release measurement."""
+    return record.Outcome(
+        limit=6,
+        values=values,
+        commit=scope["commit"],
+        sources=scope["sources"],
+        command=f'make stable ARGS="checks {" ".join(arguments)}"',
+        python=platform.python_version(),
+        platform=platform.platform(),
+        date=datetime.datetime.now(datetime.UTC).date().isoformat(),
+        notes=notes,
+    )
+
+
+def main(arguments: Sequence[str]) -> None:
+    """Run limit six. A smaller sample, other seed or folder is a trial."""
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--out", type=Path, required=True)
+    parser.add_argument("--errors", type=int, default=200)
+    parser.add_argument("--processes", type=int, default=2)
+    parser.add_argument("--seed", type=int, default=SEED)
+    parser.add_argument("--folders", nargs="+", default=[], help="trial only")
+    parser.add_argument(
+        "--coverage", type=Path, help="saved coverage.json beside its parts"
+    )
+    parser.add_argument(
+        "--reviewed", type=Path, help="annotated survivors.json"
+    )
+    args = parser.parse_args(arguments)
+    if min(args.processes, args.errors) < 1:
+        parser.error("Give positive numbers for processes and errors")
+    folders = sorted(set(args.folders))
+    if any(
+        not f.isidentifier() or not (record.ROOT / PACKAGE / f).is_dir()
+        for f in folders
+    ):
+        parser.error("Give folder names under src/pormake")
+    trial = bool(folders or args.seed != SEED or args.errors < 200)
+    origin = identity(folders)
+    commit = origin["commit"]
+    passed, failed, notes = (
+        (0, 0, ["Trial without GitHub"]) if trial else jobs(commit)
+    )
+    scope = dict(**origin, seed=args.seed, errors=args.errors)
+    reasons = reviewed(args.reviewed, scope)
+    files, changes = sample(folders, args.seed, args.errors + len(reasons))
+    key = hashlib.sha256(json.dumps(origin).encode()).hexdigest()
+    directory = args.out / f"checks-{key}"
+    directory.mkdir(parents=True, exist_ok=True)
+    with ExitStack() as stack:
+        pool = copies(stack, args.processes)
+        parts = context_files(pool, directory, origin, args.coverage)
+        tests = contexts(parts, files, changes)
+        # A different coverage run can select different tests or a new order.
+        inputs = [scope, *(digest(path) for path in parts)]
+        cases = (
+            directory / hashlib.sha256(json.dumps(inputs).encode()).hexdigest()
+        )
+        cases.mkdir(exist_ok=True)
+        results = measure(pool, cases, changes, tests)
+    misses = survivors(results, tests, record.ROOT)
+    count, percent, summary = scores(results, misses, reasons)
+    if identity(folders) != origin:
+        sys.exit("Commit or files changed during measurement")
+    for miss in misses:
+        if miss["id"] in reasons:
+            miss["reason"] = reasons[miss["id"]]
+    save(args.out / "survivors.json", {"origin": scope, "survivors": misses})
+    values = {
+        "jobs that passed": passed,
+        "jobs that did not": failed,
+        "coverage in %": tests.percent,
+        "errors put in": count,
+        "errors found in %": percent,
+    }
+    notes += [f"{len(tests.times)} tests passed on unchanged code.", *summary]
+    if trial:
+        result = trial_outcome(scope, arguments, values, notes)
+        save(args.out / "trial-6.json", asdict(result))
+    else:
+        record.write_outcome(args.out, 6, values, notes)
