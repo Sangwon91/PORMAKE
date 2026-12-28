@@ -37,6 +37,7 @@ from itertools import product
 
 import numpy as np
 from numpy.typing import NDArray
+from scipy.spatial import cKDTree
 
 from ..blocks.building_block import BuildingBlock
 from ..nets.topology import Topology
@@ -64,6 +65,9 @@ SAME_ORIENTATION = 0.02
 
 # Parts of a net whose vectors differ by less than this (angstrom) are equal.
 SAME_VECTORS = 1e-4
+
+# Each pair needs several real and complex arrays in joint_energy.
+MAX_ATOM_PAIRS = 500_000
 
 # How many choices each estimate of the shape contributes. They ignore atoms
 # that overlap far from the joints, so the best one is not always the first.
@@ -614,9 +618,13 @@ def _rate_edge(
                 (first, second), order, (-1, 1), strict=True
             ):
                 own = groups.tips(point, own_frame, side).turned(TWISTS)
-                both.append(joint_energy(tips[:, np.newaxis], own))
+                both.append(_joint_table(tips, own, 0.0))
             best = both[0].min() + both[1].min()
-            energies = np.min(both[0][:, np.newaxis] + both[1], axis=-1)
+            energies = np.empty((len(both[0]), len(both[1])))
+            batch = max(1, MAX_ATOM_PAIRS // both[1].size)
+            for i in range(0, len(energies), batch):
+                part = slice(i, i + batch)
+                energies[part] = np.min(both[0][part, None] + both[1], axis=-1)
 
     starts, stops = (
         view.arms[:, connection]
@@ -679,6 +687,43 @@ def _count_lonely(
     return costs
 
 
+def _by_size(tips: Tips) -> list[tuple[NDArray[np.int64], Tips]]:
+    """Group orientations by the number of atoms at the joint, without padding."""
+    sizes = np.count_nonzero(tips.bonds, axis=1)
+    groups = []
+    for size in np.unique(sizes):
+        rows = np.flatnonzero(sizes == size)
+        groups.append(
+            (
+                rows,
+                Tips(
+                    tips.planes[rows],
+                    tips.depths[rows, :size],
+                    tips.offsets[rows, :size],
+                    tips.bonds[rows, :size],
+                    tips.numbers[rows, :size],
+                ),
+            )
+        )
+    return groups
+
+
+def _joint_table(
+    first: Tips, second: Tips, length: float
+) -> NDArray[np.float64]:
+    """Compare orientations with other orientations or twists of a linker."""
+    # Turning a linker repeats its offsets at each angle but shares depths.
+    per_row = first.depths.shape[1] * second.offsets.size
+    batch = max(1, MAX_ATOM_PAIRS // max(1, per_row))
+    if len(first.planes) <= batch:
+        return joint_energy(first[:, None], second, length)
+    table = np.empty((len(first.planes), len(second.planes)))
+    for i in range(0, len(table), batch):
+        part = slice(i, i + batch)
+        table[part] = joint_energy(first[part, None], second, length)
+    return table
+
+
 def _face_each_other(
     first: Tips, second: Tips, length: float
 ) -> tuple[NDArray[np.float64], float]:
@@ -686,7 +731,14 @@ def _face_each_other(
 
     ``length`` is that of a straight linker between them.
     """
-    energies = joint_energy(first[:, np.newaxis], second[np.newaxis], length)
+    if first.depths.size * second.depths.size <= MAX_ATOM_PAIRS:
+        energies = joint_energy(first[:, None], second, length)
+    else:
+        energies = np.empty((len(first.planes), len(second.planes)))
+        for (rows, a), (columns, b) in product(
+            _by_size(first), _by_size(second)
+        ):
+            energies[np.ix_(rows, columns)] = _joint_table(a, b, length)
     best = joint_energy(first[:1], second[0].turned(TWISTS), length).min()
     return energies, best
 
@@ -704,6 +756,24 @@ def _overlap(ends: Sequence[_Placed], edge: EdgeEnds) -> NDArray[np.float64]:
         )
     ]
     (here, radii, bonds), (there, other_radii, other_bonds) = sides
+    if bonds.size * other_bonds.size > MAX_ATOM_PAIRS:
+        # The second block in all orientations is one cloud of atoms.
+        # Only atoms within the largest contact distance can contribute.
+        cloud = cKDTree(there.reshape(-1, 3))
+        reach = radii.max() + other_radii.max()
+        table = np.zeros((len(here), len(there)))
+        for s, atoms in enumerate(here):
+            pairs = cKDTree(atoms).sparse_distance_matrix(
+                cloud, reach, output_type="ndarray"
+            )
+            i = pairs["i"]
+            t, j = np.divmod(pairs["j"], len(other_radii))
+            counted = bonds[s, i] + other_bonds[t, j] > 1
+            depth = 1 - pairs["v"] / (radii[i] + other_radii[j])
+            table[s] = np.bincount(
+                t, np.maximum(depth, 0.0) ** 2 * counted, minlength=len(there)
+            )
+        return table
     limits = radii[:, np.newaxis] + other_radii
     table = np.zeros((len(here), len(there)))
     for s, atoms in enumerate(here):

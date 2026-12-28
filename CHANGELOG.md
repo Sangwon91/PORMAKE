@@ -476,6 +476,11 @@ the older decomposer. Please check these points:
 
 ### Changed
 
+- Large nets need less work to scale and settle. Nodes with hundreds of possible
+  orientations are compared in batches. When only a mirrored arrangement can
+  pair all bonds at a joint, the builder keeps it even if a later attempt to
+  use the original blocks fails.
+
 - `parts.net.blocks_by_type` also works on unnamed nets, with different units on one type of a
   known net, and with finite nodes between parallel rods or sheets. `is_own` tells when it uses
   the crystal's net. Linkers can have negative edge classes or their own two-connected nodes. The

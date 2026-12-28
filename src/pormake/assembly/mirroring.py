@@ -17,6 +17,7 @@ from .fits import MIN_MIRROR_GAIN
 from .located_nodes import locate_nodes
 from .open_ends import turn_to_open_ends
 from .orientation import NodeOrientations
+from .several_bonds import IncompatibleJoint
 from .task import Task
 
 
@@ -99,7 +100,12 @@ def _prefer_own_hand(task: Task, found: Found, built: Built) -> Found:
     # The net adapts to its blocks, so what a mirror image gains is only
     # known in the end.
     gains = {key: gain and np.inf for key, gain in task.gains.items()}
-    own, draft = _find_draft(task, gains, built), found.draft
+    try:
+        own = _find_draft(task, gains, built)
+    except IncompatibleJoint:
+        # Only the mirrored arrangement may pair all bonds of a joint.
+        return found
+    draft = found.draft
     if own.draft.has_room >= draft.has_room and (
         own.draft.rmsds.max() < draft.rmsds.max() + MIN_MIRROR_GAIN
     ):

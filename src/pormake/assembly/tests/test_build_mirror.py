@@ -10,7 +10,9 @@ import numpy as np
 import pytest
 
 import pormake
+from pormake.assembly import mirroring
 from pormake.assembly.fits import superimpose
+from pormake.assembly.several_bonds import IncompatibleJoint
 
 
 @pytest.fixture(params=[True, False], ids=["optimized", "first fit"])
@@ -87,6 +89,25 @@ def test_mirror_image_replaces_a_block_that_fits_clearly_worse(
         "the mirror image of N346" in message
         for message in messages(caplog, logging.INFO)
     )
+
+
+def test_an_impossible_retry_does_not_lose_the_mirrored_build(
+    builder, database, conformer, monkeypatch
+):
+    """The first arrangement can join every bond even if a retry cannot."""
+    arrange = mirroring.arrange_nodes
+    tried = []
+
+    def with_restriction(task, gains, built, net):
+        if all(np.isinf(gain) for gain in gains.values()):
+            tried.append(True)
+            raise IncompatibleJoint("unequal bond counts")
+        return arrange(task, gains, built, net)
+
+    monkeypatch.setattr(mirroring, "arrange_nodes", with_restriction)
+    framework = builder.build_by_type(database.get_topo("uov"), {0: conformer})
+    assert tried
+    assert len(mirrored_nodes(framework, conformer)) == 4
 
 
 def test_hand_is_kept_if_there_is_little_to_gain(builder, database):

@@ -146,6 +146,18 @@ class Problem:
             ):
                 self.tables[n][m] = self.tables[n].get(m, 0.0) + table
 
+        # Rate every joint of a choice in one lookup, even when the
+        # tables have different numbers of rows and columns.
+        self._firsts = np.array([joint.first for joint in joints])
+        self._seconds = np.array([joint.second for joint in joints])
+        self._widths = np.array([joint.energies.shape[1] for joint in joints])
+        self._offsets = _offsets([joint.energies.size for joint in joints])
+        self._energies = np.concatenate(
+            [joint.energies.ravel() for joint in joints]
+        )
+        if not shape_weight:
+            return
+
         # Wanted vectors of the edges of a node for each of its orientations,
         # as far as the node itself contributes to them.
         self.shares = []
@@ -162,11 +174,8 @@ class Problem:
         # projection removes from the wanted vectors what such a net can have.
         design = np.zeros((len(joints), len(sizes) + 3))
         rows = np.arange(len(joints))
-        firsts = np.array([joint.first for joint in joints])
-        seconds = np.array([joint.second for joint in joints])
-        np.add.at(design, (rows, seconds), 1.0)
-        np.add.at(design, (rows, firsts), -1.0)
-        self._firsts, self._seconds = firsts, seconds
+        np.add.at(design, (rows, self._seconds), 1.0)
+        np.add.at(design, (rows, self._firsts), -1.0)
         # What all joints want, one below the other, and where each begins.
         self._starts = np.concatenate([joint.starts for joint in joints])
         self._stops = np.concatenate([joint.stops for joint in joints])
@@ -284,10 +293,14 @@ class Problem:
         numpy.ndarray of shape (m,)
         """
         states = np.transpose(choices)
-        energies = sum(
-            joint.energies[states[joint.first], states[joint.second]]
-            for joint in self.joints
+        indices = (
+            self._offsets[:, None]
+            + states[self._firsts] * self._widths[:, None]
+            + states[self._seconds]
         )
+        energies = np.cumsum(self._energies[indices], axis=0)[-1]
+        if not self.shape_weight:
+            return energies
         residuals = self._residuals(self._wanted(choices))
         return energies + self.shape_weight * np.sum(residuals**2, axis=(1, 2))
 
@@ -423,7 +436,11 @@ class Problem:
         node ``first``.
         """
         states = list(states)
-        (residuals,) = self._residuals(self._wanted([states]))
+        residuals = (
+            self._residuals(self._wanted([states]))[0]
+            if self.shape_weight
+            else np.empty((0, 3))
+        )
         nodes = deque(
             n for n, size in enumerate(self.sizes) if size > 1 and n != fixed
         )
@@ -438,8 +455,9 @@ class Problem:
             best = first_lowest(costs)
             if costs[best] < costs[now] - SAME_COST:
                 states[node] = best
-                shares = self.shares[node]
-                residuals += self._change(node, shares[best] - shares[now])
+                if self.shape_weight:
+                    shares = self.shares[node]
+                    residuals += self._change(node, shares[best] - shares[now])
                 unchanged = 0
         return tuple(states)
 

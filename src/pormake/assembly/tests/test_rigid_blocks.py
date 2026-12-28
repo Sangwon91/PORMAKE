@@ -237,6 +237,24 @@ def test_how_motions_are_stored_does_not_matter(monkeypatch):
     np.testing.assert_allclose(sparse.strains, full.strains, rtol=1e-6)
 
 
+def test_block_order_solves_the_same_damped_equations(monkeypatch):
+    """Every step, including a shorter retry, balances the forces."""
+    model = model_of(ZIF8)
+    start = disturbed(model, 0.1)
+    model.find_pairs(start)
+    residuals, jacobian = model.residuals(start)
+    normal = jacobian.T @ jacobian
+    gradient = jacobian.T @ residuals
+    monkeypatch.setattr(relaxation, "MAX_DENSE", 0)
+    monkeypatch.setattr(relaxation, "MIN_BLOCKS_FOR_ORDER", 0)
+    solve = relaxation._damped_solver(normal, gradient, model.n_motions)
+    for damping in (0.01, 0.06):
+        step = solve(damping)
+        np.testing.assert_allclose(
+            normal @ step + damping * step, gradient, rtol=1e-9, atol=1e-9
+        )
+
+
 def test_a_cell_is_held_at_its_smallest_volume():
     model = model_of(MOF5)
     volume = abs(np.linalg.det(model.placed.cell))

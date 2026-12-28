@@ -170,6 +170,22 @@ def test_each_contact_can_be_listed_once(seed):
     assert sorted(once + back) == sorted(pairs())
 
 
+def test_contacts_in_a_large_cell_include_neighbors_across_a_face():
+    """One pair lies inside, another straddles a periodic face."""
+    cell = 50 * np.eye(3)
+    positions = np.array(
+        [[10, 10, 10], [11, 10, 10], [0.5, 20, 25], [49.5, 20, 25]]
+    )
+    i, j, distances, images = touching_pairs(
+        positions, cell, np.ones(4), once=True
+    )
+    assert sorted(zip(i, j, strict=True)) == [(0, 1), (3, 2)]
+    np.testing.assert_allclose(distances, 1.0)
+    np.testing.assert_allclose(
+        positions[j] - positions[i] + images @ cell, [[1, 0, 0], [1, 0, 0]]
+    )
+
+
 def test_empty_space_costs_no_memory():
     """Large frameworks have few atoms in much space."""
     pair = ase.Atoms("C2", [[0, 0, 0], [0, 0, 2]], cell=[300] * 3, pbc=True)
