@@ -6,6 +6,7 @@ from copy import deepcopy
 from dataclasses import replace
 
 import ase
+import ase.io
 import ase.neighborlist
 import networkx as nx
 import numpy as np
@@ -481,6 +482,22 @@ def test_a_hydrogen_bond_inside_a_linker_is_no_overlap(sql, caplog, tmp_path):
     # Nor is the linker turned out of the plane of the carboxylates.
     assert framework.info["max_twist"] < 1.0
     assert "overlap" not in caplog.text
+
+
+def test_a_file_shows_a_net_laid_on_its_face_and_no_mirror_image(sql, tmp_path):
+    """The cell vectors that follow from this rod are left-handed."""
+    framework = build(sql, load("R417"), max_enlarged_atoms=0)
+    atoms, net = framework.atoms, framework.info["topology"].atoms
+    np.testing.assert_allclose(net.cell.array, atoms.cell.array)
+    assert np.linalg.det(atoms.cell.array) > 0
+    first, second = atoms.positions[framework.bonds.T]
+    there = second + framework.bond_images @ atoms.cell.array
+    assert np.linalg.norm(there - first, axis=1).max() < 3
+
+    framework.write_cif(tmp_path / "written.cif")
+    written = ase.io.read(tmp_path / "written.cif")
+    turn = np.linalg.solve(atoms.cell.array, written.cell.array)
+    assert np.linalg.det(turn) == pytest.approx(1, abs=1e-3)
 
 
 def test_images_of_one_linker_can_overlap(sql, tmp_path):
