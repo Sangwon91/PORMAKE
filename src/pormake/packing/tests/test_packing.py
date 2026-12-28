@@ -699,3 +699,17 @@ def assert_owned(framework):
         else block.atoms.numbers[block.atoms.numbers != 0].tolist()
         for block in framework.info["located_bbs"]
     ]
+
+
+def test_a_layer_with_a_net_but_no_atom_assignments_can_be_stacked(hcb):
+    """The topology alone gives no atom positions for aligning the nodes."""
+    layer = Framework(
+        hcb.atoms,
+        hcb.bonds,
+        hcb.bond_types,
+        {"topology": hcb.info["topology"]},
+        wrap=True,
+        bond_images=hcb.bond_images,
+    )
+    packed = pm.stack_layers(layer, "serrated")
+    assert len(packed.atoms) == 2 * len(hcb.atoms)
