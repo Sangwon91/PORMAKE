@@ -43,8 +43,8 @@ from ..assembly.contacts import CLASH_FRACTION
 from ..assembly.locator import Locator
 from ..assembly.twist import STRETCH_WEIGHT
 from ..blocks.building_block import BuildingBlock, refuse_defects
-from ..blocks.periodic_block import Block, PeriodicBlock
-from ..database import Database
+from ..blocks.periodic_block import Block, PeriodicBlock, check_block
+from ..database import Database, check_database
 from ..database.net_identity import graph_from_topology
 from ..nets.net import NetConnectivityError
 from ..nets.periodic_graph import components
@@ -203,13 +203,20 @@ def rank_nets(
             raise ValueError("a rod or sheet does not go on an edge")
         case BuildingBlock() | None:
             pass
+    if min(n_stretched, n_built or 0) < 0:
+        raise ValueError(
+            "n_stretched and n_built must not be negative: "
+            f"{n_stretched}, {n_built}"
+        )
+    database = database if database is not None else Database()
+    check_database(database)
     checked = check_blocks(blocks, linker)
     match checked:
         case PeriodicBlock():
             return _periodic(
                 checked,
                 linker,
-                database or Database(),
+                database,
                 periodicity,
                 max_slots,
                 _PERIODIC_BUILDS if n_built is None else n_built,
@@ -218,7 +225,7 @@ def rank_nets(
             blocks = checked
     if n_built is None:
         n_built = _FINITE_BUILDS
-    nets = _load(database or Database(), blocks, periodicity, max_slots)
+    nets = _load(database, blocks, periodicity, max_slots)
     # The faults of the structures are what they are compared by.
     with only_messages_from(logging.ERROR):
         freedom = _freedom(linker)
@@ -249,6 +256,8 @@ def check_blocks(
     """
     if not blocks:
         raise ValueError("there is no building block to find nets for")
+    for each in [*blocks, linker] if linker is not None else blocks:
+        check_block(each)
     finite = []
     for block in blocks:
         match block:

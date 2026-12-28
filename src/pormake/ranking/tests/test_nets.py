@@ -205,6 +205,13 @@ def test_blocks_that_cannot_be_used(database, nodes, linker, message):
         pm.rank_nets([database.get_bb(node) for node in nodes], linker)
 
 
+@pytest.mark.parametrize("option", ["n_built", "n_stretched"])
+def test_a_negative_number_of_nets_is_refused(database, option):
+    """Counted from the end, it stood for all nets but a few."""
+    with pytest.raises(ValueError, match="must not be negative"):
+        pm.rank_nets(database.get_bb("N16"), **{option: -1})
+
+
 def test_a_linker_without_a_length_is_refused(database):
     """No net was to blame, but all of them would have been tried."""
     atoms = Atoms("CX2", [(0, 0, 0), (1, 0, 0), (1, 0, 0)])

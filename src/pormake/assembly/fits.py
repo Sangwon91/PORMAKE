@@ -88,7 +88,11 @@ def mirror_gain(bb: BuildingBlock, mirror: bool | None = None) -> float:
     mirror : bool, optional
         ``True`` allows the mirror image wherever it fits as well as the
         block, ``False`` forbids it. The mirror image of an achiral block is
-        the block itself and always allowed.
+        the block itself and always allowed. By default a block with a slight
+        twist is one, see :func:`is_achiral`; with ``False`` only one that has
+        an improper symmetry operation, see
+        :meth:`BuildingBlock.find_symmetry
+        <pormake.blocks.building_block.BuildingBlock.find_symmetry>`.
 
     Returns
     -------
@@ -96,9 +100,14 @@ def mirror_gain(bb: BuildingBlock, mirror: bool | None = None) -> float:
         Smallest difference of the RMSDs, infinite if the mirror image must
         not be used at all.
     """
+    if mirror is False:
+        # Whoever forbids it does not want the other hand of a block that is only
+        # slightly twisted either.
+        is_own_image = np.linalg.det(bb.find_symmetry().turns) < 0
+        return 0.0 if is_own_image.any() else math.inf
     if mirror or is_achiral(bb):
         return 0.0
-    if mirror is False or len(
+    if len(
         find_stereocenters(
             bb.atoms.numbers, bb.bonds, joint_bonds=bb.has_several_bonds
         )

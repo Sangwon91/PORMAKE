@@ -18,7 +18,7 @@ import numpy as np
 
 from ..assembly.framework import Framework
 from ..blocks.periodic_block import Block
-from ..database import Database
+from ..database import Database, check_database
 from ..database.net_identity import default_database
 from .contents import Content, Inventory, take_stock, without
 from .crystal import Crystal, SetAside, read_crystal
@@ -259,6 +259,7 @@ def _take_apart(
             owners[member.part][member.fragment] = (unit, member)
     if database is None:
         database = default_database()
+    check_database(database)
     frameworks = []
     for part, owner in zip(parts, owners, strict=True):
         owned = [owner[i] for i in range(len(part.fragments))]

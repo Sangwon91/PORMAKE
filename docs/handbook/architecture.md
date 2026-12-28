@@ -357,7 +357,7 @@ needs a place here:
 
 | Folder | Group | Modules | Responsibility |
 | --- | --- | --- | --- |
-| `platform/` | | `log.py`; `version.py`; `bounded.py`, `time_limit.py`; `cif.py`; `ase_values.py`; `local_structure.py` | Messages; the version of the package; tasks with limits on time and memory; CIF files; cells and symbols of ASE with a type; the directions around a point, as slots and blocks have them |
+| `platform/` | | `log.py`; `version.py`; `bounded.py`, `time_limit.py`; `cif.py`; `ase_values.py`; `input_checks.py`; `local_structure.py` | Messages; the version of the package; tasks with limits on time and memory; CIF files; cells and symbols of ASE with a type; refusing atoms, bonds and objects that no function can work with; the directions around a point, as slots and blocks have them |
 | `nets/` | 1. Description | `net.py`, `periodic_graph.py`, `space_groups.py`, `neighbor_list.py` | What a net is; graphs that repeat; symmetry operations by symbol; neighbors of slots, and bonds of atoms |
 | | 2. Readers | `cgd.py`, `rcsr_format.py`, `rcsr.py` | Text to `NetDescription`, without symmetry and slots; download and cache |
 | | 3. Slots | `expanded_net.py`, `unit_cell.py`, `missing_edges.py`, `connectivity.py`; `net_slots.py`, `topology.py`; `operations.py`, `group_names.py`, `subgroups.py`, `repeats.py` | Description to a full cell with checked edges, also where the source leaves edges out; slots and types; groups of symmetry operations; their names; lower symmetry; the smallest cell and equal layers |

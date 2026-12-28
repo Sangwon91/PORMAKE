@@ -6,7 +6,11 @@ from typing import Any
 import numpy as np
 from numpy.typing import NDArray
 
-from ..assembly.framework import Framework, bond_images_of
+from ..assembly.framework import (
+    Framework,
+    bond_images_of,
+    check_framework,
+)
 from ..platform.ase_values import cell_of
 from .copying import Placement, carry_info, order_atoms, summarize_layers, whole
 from .packing import PackingKind
@@ -43,6 +47,7 @@ def make_supercell(
     ValueError
         If ``repeats`` does not specify one or three positive integers.
     """
+    check_framework(framework)
     numbers = _read(repeats)
     old = cell_of(framework.atoms)
     steps = np.array([*np.ndindex(*numbers.tolist())])

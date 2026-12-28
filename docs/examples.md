@@ -39,7 +39,7 @@ the function for a task, look at [what PORMAKE can do, and why](features.md).
 | `supercell` | How often the cell of the net is repeated along a, b, and c, `(1, 1, 1)` unless the blocks arrange better in a supercell. See [example 9](#9-orientation-of-linkers-and-nodes-mof-5) |
 | `before_settling` | The scaled `topology` and the `located_bbs` before the blocks moved, in the same frame as the result |
 | `loose_cell` | `"volume"` or `"shape"` if the blocks do not determine this property of the cell, otherwise `None`. The real material may then have a different cell |
-| `mirrored` | Nodes that hold the mirror image of a chiral block. `mirror=False` in `build` prevents this |
+| `mirrored` | Nodes that hold the mirror image of a chiral block. `mirror=False` in `build` prevents this. Blocks with a slight twist, whose atoms are within 1 Å of those of their mirror image, are not listed, but `mirror=False` keeps their handedness as well |
 
 `pm.find_doubts(framework)` says in words what is suspicious in a structure, for example which two atoms overlap. An empty list means that nothing was found.
 
@@ -777,6 +777,8 @@ sql_ww = database.get_topo("sql-ww", copies=2)
 ```text
 net sql-ww (2dall.txt): its edges are ambiguous: they fit 2 or 4 interpenetrating nets; choose with copies=2 or copies=4
 ```
+
+In the terminal, `--copies 2` does the same.
 
 14 other records of RCSR contradict themselves and cannot be used. The [Handbook](handbook/purpose.md#known-limits) lists them.
 

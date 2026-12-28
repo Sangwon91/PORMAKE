@@ -171,7 +171,8 @@ the older decomposer. Please check these points:
   explicit `None` there says that this is intended.
 - The option `copies` of `Database.get_topology`, `Topology` and `Topology.from_net`: the number
   of interpenetrating nets. 12 woven nets of RCSR require it, because their records are consistent
-  with two numbers, for example `database.get_topo("sql-ww", copies=2)`.
+  with two numbers, for example `database.get_topo("sql-ww", copies=2)`. In the terminal it is
+  `--copies` of `pormake build` and `pormake topology`.
 - The `.cgd` syntax that Systre accepts for crystals: synonyms of the keywords, fractions, old and
   short space group symbols, and node labels at both ends of an edge. If a line starts with the
   label of a node, the label must be quoted. If a file lists no edges, PORMAKE connects nearest
@@ -594,6 +595,13 @@ the older decomposer. Please check these points:
   those with four if it was 1, because no trial orientation was left. The same happened in
   `Builder.build` with such an `accuracy` when the locator chose the orientation. One orientation
   is always tried now, and numbers below 1 are refused with a message that says why.
+- An argument of the wrong kind stopped with an `AttributeError` from inside the package, for example
+  the name of a building block or net in place of the object, as in `{0: "N16"}`. The error now says
+  what is needed and how to get it.
+- `write_cif` stopped with an `IndexError` if atoms had been removed from a framework but not their
+  bonds, and wrote files that no program can read if an atom had no position or the cell no volume.
+  It now raises a `ValueError` that names the bond or atom and says what to do. A negative number
+  of an atom in `bonds` is refused as well; before, it counted from the end.
 
 ### Removed
 

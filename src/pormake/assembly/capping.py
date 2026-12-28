@@ -36,13 +36,13 @@ from scipy.sparse.csgraph import connected_components
 
 from ..blocks.building_block import BuildingBlock, Caps, number_caps
 from ..blocks.metals import is_metal, needs_donor
-from ..blocks.periodic_block import Block, PeriodicBlock
+from ..blocks.periodic_block import Block, PeriodicBlock, check_block
 from ..nets.repeats import find_all_layers
 from ..nets.topology import Topology
 from ..platform.ase_values import symbols_of
 from ..platform.log import logger
 from .cap_places import place_caps, usual_radius
-from .edge_ends import filled, read_slots
+from .edge_ends import check_slots, filled, read_slots
 
 # Atoms closer than this many times the sum of their covalent radii are bonded.
 BOND_SCALE = 1.2
@@ -127,6 +127,7 @@ def cap_ends[Kind: Block](
         If the cap or an end does not exist, or if there is no room for the
         caps.
     """
+    check_block(linker)
     n = linker.n_connection_points
     ends = range(n) if ends is None else sorted(set(ends))
     metal_ends = sorted(set(metal_ends))
@@ -576,15 +577,9 @@ def _check_slots(
     kind: Literal["node", "edge"],
 ) -> list[int]:
     """Return slot numbers without repetition, all of the given kind."""
-    if len(bbs) != topology.n_slots:
-        raise ValueError(
-            f"{len(bbs)} building blocks were given for the "
-            f"{topology.n_slots} slots of {topology.name}"
-        )
+    check_slots(topology, bbs)
     slots = read_slots(given)
     nodes = set(topology.node_indices.tolist())
-    if missing := [i for i in nodes if bbs[i] is None]:
-        raise ValueError(f"No building block for node slot {missing[0]}")
     for slot in slots:
         if not 0 <= slot < topology.n_slots:
             raise ValueError(

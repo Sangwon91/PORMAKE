@@ -173,6 +173,8 @@ def test_wrong_choices_are_errors_and_not_refusals(blocks):
         parts.rank_blocks("linker7")
     with pytest.raises(ValueError, match="net must be"):
         parts.rank_blocks("linker1", blocks("E14"), net="regular")
+    with pytest.raises(ValueError, match="n_built must not be negative"):
+        parts.rank_blocks("linker1", blocks("E14"), n_built=-1)
     assert parts.rank_blocks("linker1", blocks("N16")) == []
 
 

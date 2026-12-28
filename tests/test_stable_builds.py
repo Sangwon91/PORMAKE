@@ -160,6 +160,31 @@ def test_worker_limits(gate, tmp_path):
     assert values["longest build in minutes"] >= stopped.seconds / 60
 
 
+def test_a_late_build_is_tried_again_alone(gate, monkeypatch):
+    """A busy computer does not decide, but what is slow alone stays slow."""
+    quick, busy, slow = (gate.Case("nets", name) for name in ("a", "b", "c"))
+    asked = []
+
+    def run(cases, processes):
+        cases = [*cases]
+        asked.append((cases, processes))
+        for case in cases:
+            is_late = case == slow or (case == busy and processes > 1)
+            yield gate.Result(
+                case,
+                state="stopped" if is_late else "built",
+                reason="time" if is_late else "",
+            )
+
+    monkeypatch.setattr(gate, "run", run)
+    results = {r.case: r for r in gate.run_twice([quick, busy, slow], 5)}
+    assert asked == [([quick, busy, slow], 5), ([busy, slow], 1)]
+    assert results[busy].state == "built"
+    assert results[slow].state == "stopped"
+    assert results[slow].reason == "time, also alone"
+    assert len([*gate.run_twice([slow], 1)]) == 1
+
+
 def test_a_dead_worker_is_seen_before_reading(gate, tmp_path, monkeypatch):
     """On Windows, looking for a result already fails if nobody writes one."""
     worker = gate.Worker(tmp_path / "build.cif", hang)

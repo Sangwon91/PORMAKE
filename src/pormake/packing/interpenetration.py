@@ -16,7 +16,7 @@ from scipy.sparse.csgraph import connected_components
 from scipy.sparse.linalg import splu
 
 from ..assembly.contacts import CLASH_FRACTION
-from ..assembly.framework import Framework
+from ..assembly.framework import Framework, check_framework
 from ..assembly.owners import find_owners, find_translations
 from ..nets.periodic_graph import lattice_basis, reduce_modulo
 from ..nets.topology import Topology
@@ -60,6 +60,7 @@ class Nets:
     """
 
     def __init__(self, framework: Framework) -> None:
+        check_framework(framework)
         owners = find_owners(framework)
         found = [p.periodicity for p in find_pieces(framework, owners)]
         # Molecules in the pores go along with their framework.
@@ -222,6 +223,10 @@ class Nets:
         room : float
             ``None`` instead of both if there is no room.
         """
+        # Without this, a slip of the finger asks for more copies than fit into
+        # the memory of any computer.
+        if copies > self._most():
+            return None
         if not inverted:
             found = self._translations(copies)
             if found is None:

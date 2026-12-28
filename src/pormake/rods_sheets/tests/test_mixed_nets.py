@@ -360,6 +360,9 @@ def test_al_mil_53_on_sra(builder, database):
     found = builder.build_by_type(sra, {0: al}, {-3: linker, -1: al, -2: al})
 
     assert find_strands(sra)[-1, -2] == (4,)
+    for periodicity in (0, 3, "rod"):
+        with pytest.raises(ValueError, match="1 for rods or 2 for sheets"):
+            find_strands(sra, periodicity=periodicity)
     ratio = len(found.atoms) / len(known.atoms)
     assert found.atoms.cell.volume == pytest.approx(
         ratio * known.atoms.cell.volume, rel=0.02

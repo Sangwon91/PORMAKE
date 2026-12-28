@@ -32,6 +32,7 @@ from ..nets.rcsr import (
     did_you_mean,
 )
 from ..nets.topology import Topology
+from ..platform.input_checks import check_type
 from ..platform.log import logger
 from .net_search import NetFiles, NetSummary, search
 
@@ -39,6 +40,7 @@ from .net_search import NetFiles, NetSummary, search
 __all__ = [
     "BuildingBlockNotFoundError",
     "Database",
+    "check_database",
     "graph_placement",
     "net_identity",
 ]
@@ -464,3 +466,14 @@ class Database:
     def get_bb(self, name: str) -> BuildingBlock | PeriodicBlock:
         """Convenience alias for :meth:`get_building_block`."""
         return self.get_building_block(name)
+
+
+def check_database(given: object) -> None:
+    """Refuse what is no database, such as the name of a folder.
+
+    Raises
+    ------
+    TypeError
+        If it is something else than a :class:`Database`.
+    """
+    check_type(given, Database, 'a Database, such as Database(topo_dir="nets")')

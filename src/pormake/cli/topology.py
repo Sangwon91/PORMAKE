@@ -4,7 +4,7 @@ import argparse
 import sys
 from typing import TYPE_CHECKING
 
-from .arguments import Commands, count
+from .arguments import Commands, add_copies, count
 from .messages import explain, show_only_warnings
 
 if TYPE_CHECKING:
@@ -33,6 +33,7 @@ def add_to(commands: Commands) -> None:
         help="number of building blocks to list per node type; 0 skips the "
         "comparison, which can take a minute (default: %(default)s)",
     )
+    add_copies(topology)
     topology.set_defaults(run=run)
 
 
@@ -45,7 +46,8 @@ def run(args: argparse.Namespace) -> None:
     show_only_warnings()
     database = Database()
     try:
-        topology = nets.load_base(database, nets.Net(args.topology))
+        net = nets.Net(args.topology, copies=args.copies)
+        topology = nets.load_base(database, net)
     except SelectionError as error:
         raise explain(error) from error
     topology.describe(file=sys.stdout)

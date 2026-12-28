@@ -243,6 +243,9 @@ def test_cutting_checks_what_it_is_given(crystal):
     """Atoms without a bond cannot be cut apart, nor is a network a block."""
     with pytest.raises(ValueError, match=r"not bonded: \[\[1, 2\]\]"):
         cut_blocks(crystal, [(1, 2)])
+    for names in ("N16", ["rod"], ["rod", "linker", "guest"], []):
+        with pytest.raises(ValueError, match="a list of 2 names"):
+            cut_blocks(crystal, [(0, 2), (3, 0)], names)
     crystal.set_cell([5.4, 4.0, 4.0])
     crystal += ase.Atoms("O", [[0, 2, 0]])
     with pytest.raises(ValueError, match="in all three directions"):

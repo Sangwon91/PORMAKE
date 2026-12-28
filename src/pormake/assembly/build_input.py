@@ -5,6 +5,7 @@ user is told, and so about blocks that would fit better as their mirror images.
 """
 
 from collections.abc import Mapping, Sequence
+from numbers import Real
 
 import numpy as np
 from numpy.typing import ArrayLike, NDArray
@@ -14,9 +15,10 @@ from ..blocks.building_block import BuildingBlock, refuse_defects
 from ..blocks.periodic_block import Block, PeriodicBlock
 from ..nets.topology import Topology
 from ..platform.ase_values import partner_key
+from ..platform.input_checks import check_type
 from ..platform.log import logger
 from .chirality import find_stereocenters
-from .edge_ends import Blocks, filled
+from .edge_ends import Blocks, check_slots, filled
 from .fits import GOOD_FIT, MIN_MIRROR_GAIN, good_fits
 
 # A given permutation is reported when its fit exceeds the best one by this
@@ -67,11 +69,7 @@ def check_input(
     list of BuildingBlock or None
         The blocks. None of them is a rod or a sheet.
     """
-    if len(bbs) != topology.n_slots:
-        raise ValueError(
-            f"{len(bbs)} building blocks were given for the "
-            f"{topology.n_slots} slots of {topology.name}"
-        )
+    check_slots(topology, bbs)
     for slot in given:
         if not 0 <= slot < topology.n_slots:
             raise ValueError(
@@ -84,8 +82,6 @@ def check_input(
     finite: list[BuildingBlock | None] = []
     for i, given_block in enumerate(bbs):
         if given_block is None:
-            if i in nodes:
-                raise ValueError(f"No building block for node slot {i}")
             finite.append(None)
             continue
         bb = _refuse_endless(given_block)
@@ -166,6 +162,11 @@ def symmetrize_blocks(
     changed: dict[str, tuple[str, float]] = {}
     if not max_shift:
         return bbs, changed
+    check_type(
+        max_shift,
+        (Real, np.bool_),
+        "True, False or a length in angstrom as symmetrize",
+    )
     match max_shift:
         case bool() | np.bool_():
             limit = MAX_SHIFT

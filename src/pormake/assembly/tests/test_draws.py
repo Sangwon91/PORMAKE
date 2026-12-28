@@ -2,7 +2,6 @@
 
 import functools
 import itertools
-from types import SimpleNamespace
 
 import numpy as np
 import pytest
@@ -12,16 +11,25 @@ import pormake as pm
 from pormake.assembly.capping import remove_nodes
 from pormake.assembly.draws import draw_linkers, draw_nodes
 from pormake.assembly.framework_draws import draw_among_blocks, draw_blocks
+from pormake.nets.topology import Topology
+
+
+class EdgesOnly(Topology):
+    """As much of a net as is needed, with types (0, 0), (0, 1), ..."""
+
+    edge_types = node_types = edge_indices = None
+
+    def __init__(self, sizes):
+        """Take the number of edges of each type."""
+        types = [(0, t) for t, size in enumerate(sizes) for _ in range(size)]
+        self.edge_types = np.array(types)
+        self.node_types = np.array([-1 - t for _, t in types])
+        self.edge_indices = np.arange(len(types))
 
 
 def net_of(sizes):
-    """Return as much of a net as is needed, with types (0, 0), (0, 1), ..."""
-    types = [(0, t) for t, size in enumerate(sizes) for _ in range(size)]
-    return SimpleNamespace(
-        edge_types=np.array(types),
-        node_types=np.array([-1 - t for _, t in types]),
-        edge_indices=np.arange(len(types)),
-    )
+    """Return a net with edges of these numbers."""
+    return EdgesOnly(sizes)
 
 
 def count(sizes, share, seed=1):
