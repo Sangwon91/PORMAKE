@@ -101,9 +101,11 @@ def test_atoms_at_the_same_place_are_reported(build):
     assert "Atoms overlap: the closest are at 0%" in text
 
 
-def test_framework_of_unknown_origin_is_refused():
+@pytest.mark.parametrize("info", [{}, {"doubts": []}, {"min_contact": 1.0}])
+def test_framework_of_unknown_origin_is_refused(info):
+    """A builder supplies both the minimum contact and a list of doubts."""
     framework = pm.Framework(
-        ase.Atoms("H", cell=[9, 9, 9], pbc=True), [], [], {}
+        ase.Atoms("H", cell=[9, 9, 9], pbc=True), [], [], info
     )
     with pytest.raises(ValueError, match="does not come from a builder"):
         pm.find_doubts(framework)

@@ -12,6 +12,10 @@ import pytest
 
 import pormake
 from pormake.assembly import cells, mirroring
+from pormake.assembly.build_input import (
+    check_permutations,
+    report_unused_mirror_images,
+)
 from pormake.assembly.fits import superimpose
 from pormake.assembly.several_bonds import IncompatibleJoint
 
@@ -163,6 +167,59 @@ def test_mirror_images_can_be_excluded(build, conformer, caplog):
     assert framework.info["mirrored"] == ()
     assert mirrored_nodes(framework, conformer) == ()
     assert not any("mirror" in m for m in messages(caplog, logging.INFO))
+
+
+@pytest.mark.parametrize("hand", [1, -1])
+def test_only_an_inverted_environment_needs_a_warning(
+    stereocenter, caplog, hand
+):
+    """Four unequal arms leave only one exact fit, even after reordering."""
+    block = stereocenter.copy()
+    block.atoms.positions[block.connection_point_indices] = [
+        [2, 0, 0],
+        [0, 3, 0],
+        [0, 0, 4],
+        [-2, -3, -4],
+    ]
+    points = block.local_structure().positions
+    target = SimpleNamespace(positions=hand * points[[2, 0, 3, 1]])
+    net = SimpleNamespace(node_indices=[0], local_structure=lambda i: target)
+    with caplog.at_level(logging.INFO):
+        report_unused_mirror_images(net, [block], {}, {id(block): np.inf})
+    warnings = [m for m in messages(caplog, logging.INFO) if "mirror" in m]
+    assert len(warnings) == int(hand < 0)
+
+
+@pytest.mark.parametrize(
+    "gain, room, inverted",
+    [
+        (0, True, False),
+        (0.01, True, False),
+        (0.05, True, True),
+        (0, False, True),
+    ],
+)
+def test_a_mirror_image_must_earn_its_place(
+    monkeypatch, conformer, gain, room, inverted
+):
+    """The original hand wins a near tie unless only the mirror has room."""
+    task = SimpleNamespace(
+        gains={id(conformer): 0.03}, bbs=[conformer], points={}
+    )
+
+    def trial(task, gains, built):
+        """Two final fits, the mirror image having the smaller RMSD."""
+        allowed = np.isfinite(gains[id(conformer)])
+        draft = SimpleNamespace(
+            mirrored=(0,) if allowed else (),
+            has_room=allowed or room,
+            rmsds=np.array([0.1 if allowed else 0.1 + gain]),
+            permutations=[],
+        )
+        return mirroring.Found(draft, None, built)
+
+    monkeypatch.setattr(mirroring, "_find_draft", trial)
+    assert bool(mirroring.choose_hands(task).draft.mirrored) == inverted
 
 
 def test_block_with_a_stereocenter_keeps_its_hand(build, stereocenter, caplog):
@@ -400,4 +457,25 @@ class TestGivenPermutations:
         assert any(
             "its stereocenters forbid that" in message
             for message in messages(caplog, logging.WARNING)
+        )
+
+
+@pytest.mark.parametrize("slot", [0, 1, 2])
+def test_an_inverted_permutation_is_refused_at_any_given_slot(conformer, slot):
+    """Leaving the order free elsewhere cannot excuse an inverted node."""
+    points = conformer.local_structure().positions
+    net = SimpleNamespace(
+        name="inverted",
+        node_indices=np.arange(3),
+        local_structure=lambda i: SimpleNamespace(positions=-points),
+    )
+    with pytest.raises(
+        ValueError, match=f"slot {slot} .*only fits the mirror image"
+    ):
+        check_permutations(
+            net,
+            [conformer] * 3,
+            {slot: np.arange(len(points))},
+            {id(conformer): np.inf},
+            False,
         )

@@ -5,7 +5,7 @@ import numpy as np
 import pytest
 from pymatgen.core import Structure
 
-from pormake.platform.cif import Bond, cif_path, write_cif
+from pormake.platform.cif import Bond, cif_path, write_cif, write_molecule_cif
 
 CELL = [[8.0, 0.0, 0.0], [1.0, 9.0, 0.0], [0.0, 2.0, 10.0]]
 SYMBOLS = ["Zn", "O", "C"]
@@ -150,3 +150,17 @@ def test_inconsistent_input_raises_and_keeps_the_existing_file(
 def test_cif_path_enforces_the_suffix(tmp_path, filename, expected):
     """The writers accept names with or without ``.cif``; nothing is lost."""
     assert cif_path(tmp_path / filename) == tmp_path.resolve() / expected
+
+
+@pytest.mark.parametrize("center", [[0, 0, 0], [-10.0, 4.0, 1.0]])
+def test_a_molecule_has_two_angstroms_to_the_walls(tmp_path, center):
+    """The two equal masses of chlorine lie 1 Å either side of the center."""
+    positions = np.add(center, [[-1, 0, 0], [1, 0, 0]])
+    atoms = ase.Atoms("Cl2", positions=positions)
+    path = tmp_path / "chlorine.cif"
+    write_molecule_cif(path, atoms, [(0, 1)], ["S"])
+    cell = ase.io.read(path)
+    np.testing.assert_allclose(cell.cell.array, 6 * np.eye(3), atol=1e-8)
+    np.testing.assert_allclose(cell.get_center_of_mass(), [3, 3, 3], atol=1e-5)
+    # Fractional coordinates are printed to five decimal places.
+    assert cell.get_distance(0, 1) == pytest.approx(2, abs=6e-5)

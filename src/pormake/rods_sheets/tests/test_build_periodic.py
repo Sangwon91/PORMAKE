@@ -24,6 +24,7 @@ from pormake.blocks.periodic_index import load_periodic_block as load
 from pormake.nets.net import NetDescription, NetNode
 from pormake.rods_sheets import arrangements, making_room
 from pormake.rods_sheets.combining import search
+from pormake.rods_sheets.common_period import _common_multiple
 from pormake.rods_sheets.copies import distinct
 from pormake.rods_sheets.parallel_task import make_task
 from pormake.rods_sheets.periodic_builder import (
@@ -1263,3 +1264,28 @@ def test_linkers_that_would_have_to_bend_are_refused(database):
     """A strongly bent linker cannot continue a straight pillar."""
     with pytest.raises(PeriodicBuildError, match=r"bent by \d+ degrees"):
         build(stack(), load("Zn2-bdc2-py2"), database.get_bb("E226"))
+
+
+@pytest.mark.parametrize(
+    "lengths, counts",
+    [
+        ([2, 8], [4, 1]),
+        ([8, 2], [1, 4]),
+        ([4, 6, 8], None),
+        ([10, 2], None),
+        ([2, 10], None),
+        ([3, 4], [4, 3]),
+    ],
+)
+def test_a_common_repeat_needs_one_to_four_periods_of_every_rod(
+    lengths, counts
+):
+    """Whole periods must agree, regardless of which rod comes first."""
+    names = [str(k) for k in range(len(lengths))]
+    if counts is None:
+        with pytest.raises(PeriodicBuildError, match="no common period"):
+            _common_multiple(np.array(lengths), names)
+    else:
+        np.testing.assert_array_equal(
+            _common_multiple(np.array(lengths), names), counts
+        )

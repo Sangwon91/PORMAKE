@@ -3,8 +3,10 @@ import pytest
 import scipy.sparse
 
 from pormake.assembly import relaxation
-from pormake.assembly.contacts import CLASH_FRACTION, total_overlap
+from pormake.assembly.atom_pairs import SKIN, AtomPairs
+from pormake.assembly.contacts import CLASH_FRACTION, clash_radii, total_overlap
 from pormake.assembly.edge_ends import resolve_edge_ends
+from pormake.assembly.moving_vectors import Arrangement, Ends
 from pormake.assembly.relaxation import PACE_STEPS
 from pormake.assembly.rigid_blocks import MIN_BEND, RigidBlocks
 from pormake.assembly.twist import (
@@ -15,6 +17,7 @@ from pormake.assembly.twist import (
 )
 
 from .settling_tools import DATA, bonds_and_angles, build, joined_blocks
+from .test_linker_states import cyanide
 
 # Planar linkers with and without neighbors on the ring, no linker, a large
 # and a single atom as bent linkers.
@@ -316,6 +319,25 @@ def test_no_room_is_infinite_strain():
 
 
 class TestLinkers:
+    def test_a_straight_linker_spans_its_whole_length(self, database):
+        """The two half bonds and C-N cover 0.75 + 1.15 + 0.75 Å."""
+        node = database.get_bb("N_octahedral_Fe")
+        blocks = [node, cyanide(), node.copy()]
+        joints = [(0, 0, 1, 0, 0, 0, 0), (1, 1, 2, 0, 0, 0, 0)]
+        model = RigidBlocks(blocks, joints, 15 * np.eye(3))
+        (pair,) = model._facing()
+        first, last, axis, span = pair
+        assert (first, last, axis) == ((0, 0), (2, 0), 1)
+        np.testing.assert_allclose(span, [0, 0, 2.65])
+
+    def test_each_bent_hinge_sees_both_neighboring_planes(self):
+        """Each sulfur in the thioether joins two planar groups."""
+        model = model_of(THIOETHER)
+        indices, _ = model._planes_beside
+        count = model.hinges.sum()
+        assert count > 1
+        np.testing.assert_array_equal(np.bincount(indices), np.full(count, 2))
+
     @pytest.mark.parametrize(
         ("case", "bent", "hinge"),
         [(MOF5, False, False), (ZIF8, True, False), (SODALITE, True, True)],
@@ -423,6 +445,36 @@ def test_pairs_of_atoms_have_distinct_codes_with_short_integers():
     assert len(np.unique(codes)) == len(codes)
     np.testing.assert_array_equal(short, codes)
 
+    # Adjacent digits in the code cannot overlap within the image limit.
+    images = np.array(
+        [
+            [1, 0, 0],
+            [0, 512 - 1, 0],
+            [0, -1, 0],
+            [1, -1, 0],
+            [0, 1, 0],
+            [0, 0, 511],
+            [0, 0, -511],
+        ]
+    )
+    first = np.zeros(len(images), int)
+    codes = model._pairs._pair_codes(first, first + 1, images)
+    assert len(set(codes)) == len(images)
+
+
+def test_curvature_along_one_translation_is_the_second_derivative():
+    """Displace one block along x. Its displacement is also the step length."""
+    model = model_of(MOF5)
+    at = model.placed
+    axis = np.eye(model.n_motions)[:, :1]
+    step, curvature = model.softest_motion(at, scipy.sparse.csr_matrix(axis))
+    np.testing.assert_allclose(abs(step), axis[:, 0])
+    h = 1e-4
+    above, below = [model.strain(model.moved(at, s * step)) for s in (h, -h)]
+    expected = (above + below - 2 * model.strain(at)) / h**2
+    assert expected > 0
+    assert curvature == pytest.approx(expected, rel=1e-4)
+
 
 class TestDescent:
     """A search that is one of many ends where going on is not worth it."""
@@ -435,6 +487,16 @@ class TestDescent:
     def descend(self, model, **options):
         motions = scipy.sparse.identity(model.n_motions, format="csr")
         return model.descend(disturbed(model, 0.1), motions, 60, **options)
+
+    def test_a_translation_of_all_blocks_cannot_release_strain(self, model):
+        """Moving the origin leaves every bond and contact unchanged."""
+        shifts = np.zeros((model.n_motions, 3))
+        shifts[: 3 * model.n] = np.tile(np.eye(3), (model.n, 1))
+        start = disturbed(model, 0.1)
+        path = model.descend(start, scipy.sparse.csr_matrix(shifts), 1)
+        assert path.is_done
+        assert len(path.strains) == 1
+        np.testing.assert_array_equal(path.arrangement.centers, start.centers)
 
     def test_without_a_goal_it_is_a_relaxation(self, model):
         path = self.descend(model)
@@ -464,3 +526,25 @@ class TestDescent:
         hopeless = self.descend(model, goal=-1e9)
         assert hopeless.is_done
         assert PACE_STEPS < len(hopeless.strains) < len(rough.strains)
+
+
+@pytest.mark.parametrize("clearance", [1.0, 1.08, 1.15])
+def test_motion_and_clearance_share_the_neighbor_list_margin(clearance):
+    """Two carbons approach by the sum of their individual displacements."""
+    numbers = np.array([6, 6])
+    atoms = Ends(np.arange(2), np.zeros((2, 3)))
+    pairs = AtomPairs(
+        atoms, numbers, np.empty((0, 5), int), [np.empty((0, 3), int)] * 2
+    )
+    start = Arrangement(
+        np.array([[0.0, 0, 0], [4, 0, 0]]),
+        np.tile(np.eye(3), (2, 1, 1)),
+        20 * np.eye(3),
+    )
+    assert pairs.find(start, clearance)
+    remaining = SKIN - (clearance - 1) * clash_radii(numbers).sum()
+    for extra in (-0.01, 0.01):
+        move = (remaining + extra) / 2 * np.array([[1, 0, 0], [-1, 0, 0]])
+        for shift in (0.0, 2.0):
+            moved = start._replace(centers=start.centers + move + shift)
+            assert pairs.is_outdated(moved, clearance) == (extra > 0)

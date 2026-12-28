@@ -100,6 +100,24 @@ def test_the_limit_of_a_search_is_its_work(monkeypatch):
     assert seen["node_limit"] > 0
 
 
+@pytest.mark.parametrize("first", [None, 0, 4])
+@pytest.mark.parametrize("limit", [0, 1, 2, 3])
+def test_greedy_selection_fills_only_the_allowed_sites(
+    monkeypatch, first, limit
+):
+    """An absent neighbor cannot impose its coordination limit."""
+    monkeypatch.setattr(selection, "_MAX_CONDITIONS", 0)
+    problem = Problem(
+        np.array([10, 3, 2, 1, 1]),
+        clashes=[(4,)],
+        limits=[(first, [1, 2, 3], limit)],
+    )
+    chosen, best = select(problem)
+    assert not best
+    n = 3 if first == 4 else limit
+    assert np.flatnonzero(chosen).tolist() == list(range(n + 1))
+
+
 @pytest.mark.parametrize("seed", range(6))
 def test_costs_and_things_that_come_together(seed):
     rng = np.random.default_rng(seed)

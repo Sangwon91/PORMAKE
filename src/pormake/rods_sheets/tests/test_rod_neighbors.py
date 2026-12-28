@@ -5,7 +5,7 @@ import pytest
 from net_tools import DATA
 
 import pormake as pm
-from pormake.rods_sheets import wiring
+from pormake.rods_sheets import rod_neighbors, wiring
 from pormake.rods_sheets.block_net import PeriodicBuildError
 from pormake.rods_sheets.tests.test_mixed_nets import net
 
@@ -99,3 +99,17 @@ def test_alternating_rods_in_both_directions():
     assert len(built.atoms) == atoms
     assert built.info["max_gap"] < 0.3
     assert built.info["max_bend"] < 15
+
+
+@pytest.mark.parametrize("refine", [False, True])
+def test_a_whole_rod_period_goes_into_the_bond_image(refine):
+    """Two cell vectors close a triangle modulo the four-angstrom rod."""
+    rows = np.array([[1, 0], [0, 1], [1, 1]])
+    targets = np.array([[3, 0, 9.0], [1, 5, -5], [4, 5, 12]])
+    result = rod_neighbors._geometry(rows, targets.copy(), 4.0, refine)
+    assert result is not None
+    vectors, steps = result
+    np.testing.assert_allclose(vectors, [[3, 0, 1], [1, 5, -1]], atol=1e-12)
+    np.testing.assert_array_equal(steps, [2, -1, 3])
+    targets[-1, 2] += 2
+    assert rod_neighbors._geometry(rows, targets, 4.0, refine) is None

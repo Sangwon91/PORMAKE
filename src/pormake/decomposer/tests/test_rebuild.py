@@ -1,7 +1,9 @@
 """Building with blocks whose place and hand are known."""
 
 from dataclasses import replace
+from types import SimpleNamespace
 
+import ase
 import numpy as np
 import pytest
 from scipy.spatial.transform import Rotation
@@ -10,14 +12,64 @@ import pormake as pm
 from pormake.assembly.fits import good_fits
 from pormake.assembly.methyl import find_methyls
 from pormake.decomposer import proof
+from pormake.decomposer.crystal import Crystal
 from pormake.decomposer.matching import fit
+from pormake.decomposer.network import NetEdge, Network, Step
 from pormake.decomposer.proof import SETTLED
 from pormake.decomposer.rebuild import (
     Slot,
+    _chains,
     build_again,
     build_from_slots,
+    with_single_edges,
 )
+from pormake.decomposer.units import End, Fragment
 from pormake.platform.time_limit import TimeIsOver
+
+
+@pytest.mark.parametrize("n", [2, 3, 4])
+def test_a_chain_of_linkers_has_two_external_ends(n):
+    """A row of n carbon atoms forms one linker, with n-1 internal bonds."""
+    cell = (0, 0, 0)
+    atoms = ase.Atoms(
+        "C" * (n + 2), [[i * 1.5, 0, 0] for i in range(n + 2)], cell=[20] * 3
+    )
+    crystal = Crystal(
+        "chain",
+        atoms,
+        np.array([[i, i + 1] for i in range(n + 1)]),
+        np.zeros((n + 1, 3), int),
+    )
+    fragments = [
+        Fragment((i,), (cell,), (), (End(i - 1, 1), End(i, 0)))
+        for i in range(1, n + 1)
+    ]
+    edge = SimpleNamespace(
+        steps=[Step(i, cell) for i in range(n)], bonds=[[(1, 0)]] * (n + 1)
+    )
+    net = SimpleNamespace(
+        edges=[edge], part=SimpleNamespace(fragments=fragments)
+    )
+    block, member = _chains(crystal, net)[0]
+    assert block.n_connection_points == 2
+    assert len(block.bonds) == n + 1
+    assert sorted(member.atoms) == list(range(1, n + 1))
+    assert np.linalg.norm(
+        np.subtract(*block.connection_points)
+    ) == pytest.approx(n * 1.5)
+
+
+@pytest.mark.parametrize("residual", [0, 0.49, 0.5, 1])
+def test_twist_must_explain_more_than_half_the_displacement(residual):
+    """Only a large gain for heavy atoms justifies blaming a linker twist."""
+    check = proof.Check(
+        "own net",
+        max_displacement=2,
+        max_heavy_displacement=1,
+        without_twist=residual,
+        cell_change=0,
+    )
+    assert ("turned about their axes" in check.explain()) == (residual < 0.5)
 
 
 @pytest.fixture(scope="module")
@@ -211,3 +263,26 @@ def test_only_new_materials_settle(zif8):
     other = parts.replace({"linker1": database.get_bb("E_imidazolate")})
     assert other.build(net="ideal").info["settled"]
     assert parts.build().info["strain"] == 0
+
+
+@pytest.mark.parametrize("reverse", [False, True])
+def test_parallel_edges_are_distinguished_by_their_cells(reverse):
+    """Only a linker can separate two paths to the very same neighbor."""
+    bond = ((0, 0),)
+    home, away = (0, 0, 0), (1, 0, 0)
+    edge = NetEdge((0, 1), away, (), (bond,))
+    other = NetEdge((1, 0), (-1, 0, 0), (), (bond,)) if reverse else edge
+    net = Network(None, [0, 1], [edge, other], np.eye(3, dtype=int))
+    with pytest.raises(
+        pm.DecompositionError, match="bonded directly in several places"
+    ):
+        with_single_edges(net)
+    distinct = replace(net, edges=[edge, replace(other, cell=home)])
+    assert with_single_edges(distinct) is distinct
+    path = replace(other, steps=(Step(2, home),), bonds=(bond, bond))
+    split = with_single_edges(replace(net, edges=[edge, path]))
+    assert split.vertices == [0, 1, 2]
+    assert len(split.edges) == 3
+    assert all(not e.steps for e in split.edges)
+    assert split.edges[1].cell == home
+    assert split.edges[2].cell == other.cell

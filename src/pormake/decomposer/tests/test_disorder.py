@@ -10,10 +10,27 @@ from ase.data import covalent_radii
 
 import pormake as pm
 from pormake.decomposer import DecompositionError, disorder
+from pormake.decomposer.connecting import _Paths, repeats
 from pormake.decomposer.crystal import read_crystal
 from pormake.decomposer.positions import Positions
 from pormake.decomposer.puzzle import Puzzle
-from pormake.decomposer.selection import select
+from pormake.decomposer.selection import cost_of, select
+
+
+@pytest.mark.parametrize("kept", [(False, False), (False, True), (True, True)])
+def test_missing_either_site_breaks_a_carbon_chain(kept):
+    """Two carbon sites 1.5 Å apart span one period along a."""
+    sites = Positions(
+        [6, 6],
+        [[0, 0, 0], [0.5, 0, 0]],
+        np.diag([3, 10, 10]),
+        [1, 1],
+        [None, None],
+        ["C1", "C2"],
+        None,
+    )
+    sites.kept[:] = kept
+    assert repeats(sites) == all(kept)
 
 
 def ring(turn, start=(1.4, 0.0, 0.0), axis_only=False):
@@ -923,3 +940,72 @@ def test_when_an_expanded_region_can_share_its_solution(
     assert choice.kept[:4].sum() == 2
     if not shared_count:
         assert np.array_equal(choice.kept[:4], choice.kept[4:][::-1])
+
+
+def test_only_unequally_occupied_partial_sites_weaken_a_bond():
+    """A fully occupied site can bind either alternative of its neighbor."""
+    atoms = ase.Atoms("CO", [(0, 0, 0), (1.4, 0, 0)], cell=[10] * 3, pbc=True)
+    sites = positions_of(atoms)
+    puzzle = Puzzle(sites, [0, 1])
+    full = puzzle._gain(0, 1, 1.0)
+    assert full > 0
+    for shares in [(0.5, 0.5), (0.5, 0.519), (1, 0.3), (0.4, 1)]:
+        sites.occupancies[:] = shares
+        assert puzzle._gain(0, 1, 1.0) == full
+    for shares in [(0.5, 0.521), (0.8, 0.2)]:
+        sites.occupancies[:] = shares
+        assert 0 < puzzle._gain(0, 1, 1.0) == puzzle._gain(1, 0, 1.0) < full
+
+
+def test_exactly_one_of_the_alternative_positions_completes_a_site():
+    """A missing site costs more than either position, and both cannot stay."""
+    atoms = ase.Atoms("O2", [(0, 0, 0), (3, 0, 0)], cell=[12] * 3, pbc=True)
+    puzzle = Puzzle(positions_of(atoms), [0, 1])
+    problem = puzzle.problem
+    one = np.array([True, False])
+    neither = np.zeros(2, dtype=bool)
+    before = cost_of(problem, one)
+    empty = cost_of(problem, neither)
+    puzzle.take_one_of_each([[1, 0, 1]])
+    assert cost_of(problem, one) == cost_of(problem, ~one) == before
+    assert cost_of(problem, neither) > empty
+    assert np.isinf(cost_of(problem, ~neither))
+
+
+@pytest.mark.parametrize("period", [3.0, 9.0])
+def test_a_carbon_bridge_can_close_in_another_cell(period):
+    """A path returns to the same atom only across a period of the chain."""
+    n = 2 if period == 3 else 3
+    atoms = ase.Atoms(
+        "C" * n,
+        [[1.5 * i, 0, 0] for i in range(n)],
+        cell=[period, 10, 10],
+        pbc=True,
+    )
+    paths = _Paths(positions_of(atoms), [1])
+    ends = [(j, cell) for _, _, _, j, cell in paths._paths_from(0)]
+    if n == 2:
+        assert len(ends) == 1
+        atom, (a, b, c) = ends[0]
+        assert (atom, abs(a), b, c) == (0, 1, 0, 0)
+    else:
+        assert ends == [(2, (0, 0, 0))]
+
+
+@pytest.mark.parametrize("n", [5, 6, 7, 9])
+def test_a_shortened_site_list_counts_only_distinct_names(n):
+    """Labels can occur repeatedly among the possible positions of one site."""
+    labels = [f"C{k}" for k in range(n)]
+    sites = Positions(
+        [6] * n,
+        np.column_stack([np.arange(n) / n, np.zeros((n, 2))]),
+        np.diag([40, 10, 10]),
+        np.ones(n),
+        [None] * n,
+        labels,
+        None,
+    )
+    expected = ", ".join(labels[:6])
+    if n > 6:
+        expected += f" and {n - 6} more"
+    assert sites.names_of([0, 0, *range(n), 1]) == expected

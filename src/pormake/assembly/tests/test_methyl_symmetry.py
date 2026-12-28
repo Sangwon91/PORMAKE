@@ -218,3 +218,42 @@ def test_a_part_of_a_block_follows_it(linker):
     before = far.atoms.positions.copy()
     follow_methyls(far, linker)
     np.testing.assert_array_equal(far.atoms.positions, before)
+
+
+def test_which_methyl_hydrogens_are_fixed_by_symmetry():
+    """Two groups on a threefold axis lie in a mirror plane through it."""
+    images = methyl_symmetry.MethylImages(
+        np.array([[0, 1], [0, 1], [0, 1], [1, 0]]),
+        np.array([1, 1, -1, -1]),
+        np.array([[0, 0], [120, 120], [0, 0], [0, 0]]),
+    )
+    # Identity, threefold turn, reflection, and interchange of the two groups.
+    np.testing.assert_array_equal(
+        methyl_symmetry._count_fixed_hydrogen(images), [6, 0, 2, 0]
+    )
+
+
+@pytest.mark.parametrize("other_block", [True, False])
+def test_a_methyl_group_ignores_its_own_axis_atoms(other_block):
+    """Only the third carbon can obstruct a rotation in this large cell."""
+    positions = np.array([[0.0, 0, 0], [-1.5, 0, 0], [-2.0, 1.4, 0]])
+    groups = methyl_symmetry._Groups(
+        positions[:1],
+        np.array([[1.0, 0, 0]]),
+        np.array([[0.0, 1, 0]]),
+        np.array([0.36]),
+        np.array([1.03]),
+    )
+    around = methyl_symmetry._find_neighbors(
+        groups,
+        positions,
+        np.full(3, 6),
+        20 * np.eye(3),
+        np.arange(3),
+        np.array([0]),
+        np.array([1]),
+        np.array([0, 0, int(other_block)]),
+    )
+    np.testing.assert_array_equal(around.others.groups, [0])
+    np.testing.assert_allclose(around.others.positions, positions[2:])
+    np.testing.assert_array_equal(around.others.away, [other_block])

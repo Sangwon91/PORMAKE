@@ -7,7 +7,8 @@ import numpy as np
 import pytest
 
 import pormake as pm
-from pormake.assembly.bond_partners import End, Point, points_of
+from pormake.assembly.bond_partners import End, Point, on_bonds, points_of
+from pormake.assembly.partner_orders import _score
 from pormake.nets.net import NetDescription, NetNode
 
 AXES = np.array([[1, 0, 0], [0, 1, 0], [-1, 0, 0], [0, -1, 0]])
@@ -449,3 +450,32 @@ def test_another_number_of_bonds_is_reported(metals, tmp_path):
     named = [d for d in pm.find_doubts(result) if "number of bonds" in d]
     assert len(named) == metals - 1
     assert all("4 Fe-O" in d for d in named)
+
+
+@pytest.mark.parametrize(
+    ("ends", "changes"),
+    [
+        ((), (1, 0, 0)),
+        (("O.C",), (0, 0, 0)),
+        (("O.S",), (0, 0, 1)),
+        (("N.C",), (0, 1, 0)),
+        (("O.C", "N.C"), (1, 1, 0)),
+    ],
+)
+def test_partners_count_missing_bonds_before_elements_and_neighbors(
+    ends, changes
+):
+    """A zinc atom expects oxygen bonded to carbon, on either side of a cut."""
+    zinc = Point((End("Zn", "O.C"),), (1,))
+    other = Point(tuple(End(s) for s in ends), (1,) * len(ends))
+    assert _score(zinc, other) == _score(other, zinc) == changes
+
+
+@pytest.mark.parametrize("neighbors", [("O", "N"), ("N", "O")])
+def test_a_repeated_holder_matches_by_element_within_its_own_bonds(neighbors):
+    """Two donors on one metal can trade order, never their metal."""
+    ends = (End("Zn", "N"), End("Zn", "O"), End("Cu", "N"))
+    point = Point(ends, (2, 1))
+    found = on_bonds(point, [3, 3, 5], [5, 3, 3], ["O", *neighbors])
+    assert found[0] == ends[2]
+    assert tuple(end.partner for end in found[1:]) == neighbors

@@ -1,10 +1,10 @@
-"""Logging behaviour, observed from a fresh interpreter.
+"""Logging behavior with isolated handlers.
 
-Handlers, levels and the files they create are process-wide state, and
-pytest adds its own handlers to the root logger, so every case runs in a
-subprocess.
+Most cases run in a fresh process because pytest configures the root logger.
+For a single handler we can also give the module an isolated logger.
 """
 
+import logging
 import subprocess
 import sys
 import textwrap
@@ -274,3 +274,26 @@ def test_every_module_logs_through_the_logger_of_the_package():
         if "tests" not in path.parts and "getLogger" in path.read_text("utf-8")
     ]
     assert others == ["platform/log.py"]
+
+
+def test_a_new_file_log_is_independent_of_the_previous_one(
+    monkeypatch, tmp_path
+):
+    """Warnings stay in the first log and the next one can take detail again."""
+    monkeypatch.setattr(log, "logger", logging.Logger("isolated"))
+    monkeypatch.setattr(log, "file_log_handler", logging.NullHandler())
+    first, second = tmp_path / "first", tmp_path / "second"
+    try:
+        log.disable_file_print()
+        log.start_file_log(first)
+        log.disable_file_print()
+        log.logger.info("routine")
+        log.logger.warning("important")
+        log.start_file_log(second)
+        log.logger.debug("detail")
+    finally:
+        log.stop_file_log()
+    assert "important" in first.read_text()
+    assert "routine" not in first.read_text()
+    assert "detail" not in first.read_text()
+    assert "detail" in second.read_text()

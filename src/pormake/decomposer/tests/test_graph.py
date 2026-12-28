@@ -89,7 +89,11 @@ def test_a_path_to_the_next_cell_is_not_a_ring():
 def test_shortest_path_reaches_the_right_copy():
     chain = BondGraph(1, [(0, 0)], [(1, 0, 0)])
 
-    walk = chain.shortest_path(0, (0, (3, 0, 0)), 5)
+    home = (0, (0, 0, 0))
+    assert chain.shortest_path(0, home, 0) == [home]
+    assert chain.shortest_path(0, (0, (1, 0, 0)), 0) is None
+    assert chain.shortest_path(0, (0, (-1, 0, 0)), 1, skip_bond=0) is None
+    walk = chain.shortest_path(0, (0, (3, 0, 0)), 3)
 
     assert [cell[0] for _, cell in walk] == [0, 1, 2, 3]
     assert chain.shortest_path(0, (0, (3, 0, 0)), 2) is None

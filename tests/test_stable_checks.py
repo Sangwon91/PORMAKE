@@ -52,6 +52,7 @@ def package(folder):
 
 def test_changes_on_a_copy(tmp_path, checks, monkeypatch):
     """Exercise real coverage, collection, timeouts, crashes and resumption."""
+    monkeypatch.setattr(checks, "COLD_START", 1)
     original = tmp_path / "original"
     worker = tmp_path / "copy"
     for folder in (original, worker):
@@ -483,3 +484,58 @@ def test_workers_can_look_up_the_measured_commit(checks, tmp_path, monkeypatch):
         ).strip() == checks.record.git("rev-parse", "HEAD")
         (copy / MODULE).write_text("changed")
         assert (tmp_path / MODULE).read_text() == CODE
+
+
+def test_shared_setup_follows_the_test_that_runs_first(
+    tmp_path, checks, monkeypatch
+):
+    """Any case can open the browser. Keep its users together and allow setup."""
+    package(tmp_path)
+    monkeypatch.setattr(checks.record, "ROOT", tmp_path)
+    (tmp_path / "test_tiny.py").write_text("""import pytest
+import time
+from pormake import count
+
+@pytest.fixture(scope="module")
+def shared():
+    time.sleep(0.15)
+    return count(0)
+
+def test_first(shared):
+    assert shared == 3
+
+def test_last(shared):
+    assert shared == 3
+""")
+    part = tmp_path / "part.json"
+    checks.collect(tmp_path, (part, ["test_tiny.py"], {}))
+    change = next(
+        c for c in checks.Source(tmp_path, MODULE).changes() if c.line == 9
+    )
+    tests = checks.contexts(
+        {part: checks.read_part(part, {})}, [MODULE], [change]
+    )
+    first, last = "test_tiny.py::test_first", "test_tiny.py::test_last"
+    tests.times["other.py::test"] = 0.05
+    tests.reached[MODULE, 9].update([last, "other.py::test"])
+    selection = tests.selection(change)
+    assert list(selection) == ["other.py::test", last, first]
+    assert tests.budgets(selection)[last] >= 0.15
+
+
+def test_a_cached_case_can_run_first(checks, monkeypatch, tmp_path):
+    """The first lookup of a crystal can take seconds after a cached timing."""
+    from types import SimpleNamespace
+
+    progress = tmp_path / "progress"
+    progress.write_text('"lookup"\n')
+    polls = iter((None, 0))
+    clock = iter((0, 0, 8))
+    child = SimpleNamespace(pid=1, poll=lambda: next(polls), returncode=0)
+    monkeypatch.setattr(checks, "memory_of", lambda _: 0)
+    monkeypatch.setattr(
+        checks,
+        "time",
+        SimpleNamespace(monotonic=lambda: next(clock), sleep=lambda _: None),
+    )
+    assert checks.watch(child, progress, {"lookup": 0.001}) == ""

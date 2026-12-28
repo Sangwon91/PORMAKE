@@ -1,6 +1,7 @@
 """Tasks of the web page run in processes of their own, within limits."""
 
 import time
+from types import SimpleNamespace
 
 import pytest
 
@@ -53,3 +54,22 @@ def test_process_that_never_starts_is_given_up(runner, monkeypatch):
     outcome = runner.run(say, Late())
     assert isinstance(outcome, Failure)
     assert "did not start within 0.5 seconds" in str(outcome)
+
+
+@pytest.mark.parametrize("size", [0.5, 2, 3.25])
+def test_memory_limit_is_reported_in_the_units_that_set_it(monkeypatch, size):
+    """The exact limit is allowed, one more byte stops the build."""
+    maximum = size * 2**30
+    runner = Runner(1, maximum, 10.0)
+    measured = iter([maximum, maximum + 1])
+    monkeypatch.setattr(
+        processes, "has_message", lambda receiver, seconds: False
+    )
+    monkeypatch.setattr(processes, "memory_of", lambda pid: next(measured))
+    steps = runner._await(SimpleNamespace(pid=1), None, 10, Failure("late"))
+    assert next(steps) is None
+    with pytest.raises(StopIteration) as end:
+        next(steps)
+    failure = end.value.value
+    assert failure.option == "--max-memory"
+    assert f"{size:g} GB" in failure.what

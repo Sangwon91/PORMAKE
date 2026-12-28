@@ -6,6 +6,7 @@ import io
 import json
 import zipfile
 from pathlib import Path
+from types import SimpleNamespace
 from wsgiref.util import setup_testing_defaults
 
 import numpy as np
@@ -20,6 +21,22 @@ from pormake.web import decompositions, exchanges
 from .cif_tools import best_of
 
 CRYSTALS = DATA / "crystals"
+
+
+@pytest.mark.parametrize("length", [59, 60, 61, 100])
+def test_own_net_names_are_safe_short_filenames(database, length):
+    """A long name or a slash must not hide the file extension."""
+    net = database.get_topo("pcu").copy()
+    net.name = "a/b." + "x" * (length - 4)
+    choice = SimpleNamespace(
+        topology=net, is_own=True, nodes={}, edges={}, replaced=[]
+    )
+    part = SimpleNamespace(name=None, is_stack=False, blocks_by_type=choice)
+    answer = decompositions._find_selection(SimpleNamespace(net=part, units=[]))
+    assert answer["topology"] == "a-b-" + "x" * min(length - 4, 56) + ".cgd"
+    assert answer["net_text"]
+
+
 #: What the page builds, and which units it has to find in it.
 BUILT = {
     "MOF-5": ("pcu", {"0": "N16"}, {"0-0": "E14"}),

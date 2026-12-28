@@ -622,3 +622,12 @@ def test_graphs_without_a_topology(graph, cell, positions, message):
     size = 1 + np.max(graph[0]) + ("no edges" in message)
     with pytest.raises(ValueError, match=message):
         topology_from_graph(PeriodicGraph(size, *graph), cell, positions)
+
+
+def test_two_independent_cubic_nets_are_not_one(bundled):
+    """Each vertex reaches its own images along a, b and c only."""
+    pair = PeriodicGraph(2, [[0, 0]] * 3 + [[1, 1]] * 3, EYE * 2)
+    parts = components(pair)
+    assert len(parts) == 2
+    assert all(net_identity.is_net(p.graph, "pcu", bundled) for p in parts)
+    assert not net_identity.is_net(pair, "pcu", bundled)
