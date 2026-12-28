@@ -1,13 +1,11 @@
 """Compare ten conventional cells and the cost of building them.
 
-Five fresh processes per material. Measure CPU seconds and the increase in
-peak resident bytes after importing the builder and database. On an Apple M4
-with Python 3.12, 3 serial rounds and 10 with two builds running at once gave
-worst ratios of 1.56 for single CPU times and 2.29 for memory. Across windows
-of five, the medians differed by factors of at most 1.09 and 1.08 (1.12 for
-elapsed time including startup). Import costs are reported separately.
-Sustained load still matters. With a load average over eight, the five-run
-record took up to 1.39 times the median CPU time of those 13 rounds.
+Measure import and build CPU seconds separately and peak resident bytes for
+the entire process. A high import peak can hide the memory of a small build
+if subtracted. On an Apple M4 with Python 3.12, three serial rounds and ten
+with two builds running at once gave a worst import ratio of 1.43 for medians
+of three. Across windows of seven fresh processes per material, median import
+time, build time and peak memory varied by factors of 1.07, 1.04 and 1.02.
 
 No recipe here can legitimately be refused. A failed repeat costs one
 material in both counts. The worst cell over all repeats counts.
@@ -29,7 +27,12 @@ import build_cases
 
 SCRIPT = Path(__file__)
 SPEED = SCRIPT.with_name("speed.json")
-REPEATS = 5
+REPEATS = 7
+METRICS = {
+    "time": "build CPU time",
+    "import_time": "import CPU time",
+    "memory": "process peak memory",
+}
 
 
 class Material(NamedTuple):
@@ -88,7 +91,7 @@ def measure(name):
     ready = time.process_time()
     framework = build(MATERIALS[name])
     elapsed = time.process_time() - ready
-    memory = peak() - before
+    memory = peak()
     cell = framework.atoms.cell
     if name == "ZIF-7":
         from ase.cell import Cell
@@ -159,14 +162,25 @@ def summarize(names, samples):
     return costs, errors, notes
 
 
+def comparisons(costs, baseline):
+    """Yield each ratio and its material and quantity for reporting."""
+    for name, row in costs.items():
+        for key, title in METRICS.items():
+            yield row[key] / baseline[name][key], name, title
+
+
 def ratios(costs, baseline):
-    """Return each maximum over materials with a usable measurement."""
+    """Compare both CPU times against the time limit and the peak separately."""
+    times = [
+        max(row[k] / baseline[name][k] for k in ("time", "import_time"))
+        for name, row in costs.items()
+    ]
+    peaks = [
+        row["memory"] / baseline[name]["memory"] for name, row in costs.items()
+    ]
     return {
-        f"{key} compared with the record": max(
-            (row[key] / baseline[name][key] for name, row in costs.items()),
-            default=0,
-        )
-        for key in ("time", "memory")
+        "time compared with the record": max(times, default=0),
+        "memory compared with the record": max(peaks, default=0),
     }
 
 
@@ -177,6 +191,8 @@ def reference(cpu):
         raise ValueError(
             f"record for {previous['processor']} cannot measure {cpu}"
         )
+    if previous.get("memory") != "peak resident bytes":
+        raise ValueError("use --record to measure the whole process peak")
     return previous
 
 
@@ -206,6 +222,8 @@ def main(arguments: Sequence[str]) -> None:
         data = {
             "processor": cpu,
             "python": platform.python_version(),
+            "memory": "peak resident bytes",
+            "repeats": REPEATS,
             "materials": costs,
         }
         SPEED.write_text(
@@ -228,11 +246,15 @@ def main(arguments: Sequence[str]) -> None:
     )
     baseline = previous["materials"]
     details = [f"{cpu}, record with Python {previous['python']}"]
+    if costs:
+        ratio, material, quantity = max(comparisons(costs, baseline))
+        details.append(f"Largest ratio {ratio:.4g}× for {material} {quantity}")
     for name, row in costs.items():
         details.append(
             f"{name} — {row['time']:.4g} CPU s ({row['time'] / baseline[name]['time']:.3g}×), "
-            f"{row['memory'] / 2**20:.3g} MiB ({row['memory'] / baseline[name]['memory']:.3g}×), "
-            f"import {row['import_time']:.4g} CPU s, {row['import_memory'] / 2**20:.3g} MiB"
+            f"peak {row['memory'] / 2**20:.3g} MiB ({row['memory'] / baseline[name]['memory']:.3g}×), "
+            f"import {row['import_time']:.4g} CPU s ({row['import_time'] / baseline[name]['import_time']:.3g}×), "
+            f"{row['import_memory'] / 2**20:.3g} MiB"
         )
     build_cases.report(
         args.out,

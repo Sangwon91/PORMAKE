@@ -2,6 +2,8 @@ name: Stable systems
 
 on:
   workflow_dispatch:
+  push:
+    branches: [feat/stable-systems]
 
 permissions:
   contents: read

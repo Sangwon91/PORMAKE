@@ -103,6 +103,8 @@ def test_all_pairs_and_displacement(systems):
     b["cell"][1] += 0.0008
     c["cell"][1] -= 0.0008
     b["positions"][0][0] = 0.1
+    # Atom 0 moved from 0.9 to 1.1 and was wrapped back to 0.1.
+    b["bonds"][0][2] -= 1
     values, notes = systems.compare(
         {"A": run(a), "B": run(b), "C": run(c)}, ["a"]
     )
@@ -198,3 +200,61 @@ def test_same_input_order_on_windows(systems, monkeypatch):
     monkeypatch.setattr(systems, "CRYSTALS", Folder())
     monkeypatch.setattr(systems.build_cases, "fingerprint", order)
     assert systems.suite() == ["Zn.cif", "bio.cif"]
+
+
+def test_shear_counts_as_a_vector_difference(systems):
+    """A shear changes the second vector even if every length stays fixed."""
+    a = systems.snapshot(framework())
+    b = deepcopy(a)
+    b["cell"][5] = 60
+    values, _ = systems.compare({"A": run(a), "B": run(b)}, ["a"])
+    assert values[LENGTH] == pytest.approx(20 * np.sin(np.pi / 12))
+
+
+def test_position_notes_are_sorted(systems):
+    """A smaller displacement in another structure must remain visible."""
+    a = systems.snapshot(framework())
+    left = run(a)
+    left["structures"]["b"] = deepcopy(a)
+    right = deepcopy(left)
+    right["structures"]["a"]["positions"][0][0] -= 0.1
+    right["structures"]["b"]["positions"][0][0] -= 0.2
+    values, notes = systems.compare({"A": left, "B": right}, ["a", "b"])
+    assert values[CHANGED] == 0
+    assert "2 Å" in notes[0] and "b in" in notes[0]
+    assert any("1 Å" in note and "a in" in note for note in notes)
+
+
+def test_exchange_with_roundoff(systems):
+    """Moving a swapped site by 2e-6 Å must not hide an index change."""
+    a = systems.snapshot(framework())
+    a["elements"] = ["H", "H"]
+    b = deepcopy(a)
+    b["positions"].reverse()
+    b["positions"][0][1] += 2e-7
+    assert "atom order" in systems.differences(a, b)[0]
+
+
+def test_noise_at_wrapping_cut(systems):
+    """A face tolerance merely moves the cut. Compare in the same images."""
+    left, right = framework(), framework()
+    left.atoms.positions[0, 0] = 9.999949
+    right.atoms.positions[0, 0] = 9.999951
+    a, b = map(systems.snapshot, (left, right))
+    assert systems.differences(a, b)[0] == []
+    b["bonds"][0][2] += 1
+    assert systems.differences(a, b)[0] == ["bonds"]
+
+
+def test_varied_nets_and_blocks(systems):
+    """Retain multi-type builds, several linkers, and three ways to use rods."""
+    recipes = [
+        line.split()
+        for line in systems.cases()
+        if line not in systems.materials.MATERIALS and not line.endswith(".cif")
+    ]
+    assert (
+        sum("," in recipe[1] and "," in recipe[2] for recipe in recipes) >= 20
+    )
+    assert {"mixed", "crossing", "strands"} <= {r[-1] for r in recipes}
+    assert {"etb", "sra", "hxl"} <= {r[0] for r in recipes}

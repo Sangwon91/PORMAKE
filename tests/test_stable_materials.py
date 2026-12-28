@@ -66,9 +66,12 @@ def test_cell_errors(materials, lengths, cell, error):
 def test_cost_increase_in_one_material(materials, metric):
     """One doubling matters even if all other builds are faster."""
     reference = {
-        name: {"time": 2, "memory": 100} for name in materials.MATERIALS
+        name: {"time": 2, "memory": 100, "import_time": 1}
+        for name in materials.MATERIALS
     }
-    current = {name: {"time": 1, "memory": 50} for name in reference}
+    current = {
+        name: {"time": 1, "memory": 50, "import_time": 1} for name in reference
+    }
     current["MOF-5"][metric] = 2 * reference["MOF-5"][metric]
     assert (
         materials.ratios(current, reference)[
@@ -103,3 +106,30 @@ def test_failed_repeat_and_outlier(materials):
     assert list(costs) == list(errors) == ["MOF-5"]
     assert costs["MOF-5"]["time"] == 1
     assert "crash" in notes[0]
+
+
+def test_import_can_be_the_slowest_step(materials):
+    """A regression in startup alone must raise the time ratio."""
+    base = {"Quartz": {"time": 1, "import_time": 2, "memory": 100}}
+    now = {"Quartz": {**base["Quartz"], "import_time": 4}}
+    assert materials.ratios(now, base)["time compared with the record"] == 2
+
+
+def test_import_peak_is_part_of_memory(materials, monkeypatch):
+    """A prior spike must never be subtracted from the process peak."""
+    from types import SimpleNamespace
+
+    import ase
+
+    fake = SimpleNamespace(atoms=ase.Atoms(cell=[10] * 3))
+    monkeypatch.setattr(materials, "build", lambda material: fake)
+    monkeypatch.setitem(
+        materials.sys.modules,
+        "resource",
+        SimpleNamespace(
+            RUSAGE_SELF=0,
+            getrusage=lambda _: SimpleNamespace(ru_maxrss=150 * 2**20),
+        ),
+    )
+    monkeypatch.setattr(materials.sys, "platform", "darwin")
+    assert materials.measure("Quartz")["memory"] == 150 * 2**20

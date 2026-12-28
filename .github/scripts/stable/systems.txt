@@ -11,39 +11,72 @@ dia N_tetrahedral_Si E_oxide
 cha N_tetrahedral_Si E_oxide
 dia N_tetrahedral_Zn E_2-methylimidazolate
 
-# Four-connected nets (seed 235), <=32 nodes, built RMSD <0.2, no doubts.
-bcx N_tetrahedral_Si E_oxide
-gme N_tetrahedral_Si E_oxide
-isk N_tetrahedral_Si E_oxide
-jbw N_tetrahedral_Si E_oxide
-isy N_tetrahedral_Si E_oxide
-isl N_tetrahedral_Si E_oxide
-ftk N_tetrahedral_Si E_oxide
-neb N_tetrahedral_Si E_oxide
-baf N_tetrahedral_Si E_oxide
-bcq N_tetrahedral_Si E_oxide
-mvy N_tetrahedral_Si E_oxide
-afy N_tetrahedral_Si E_oxide
-uoq N_tetrahedral_Si E_oxide
-jsa N_tetrahedral_Si E_oxide
-cas N_tetrahedral_Si E_oxide
-unb N_tetrahedral_Si E_oxide
-bik N_tetrahedral_Si E_oxide
-fve N_tetrahedral_Si E_oxide
-can N_tetrahedral_Si E_oxide
-umk N_tetrahedral_Si E_oxide
-atv N_tetrahedral_Si E_oxide
-lon N_tetrahedral_Si E_oxide
-los N_tetrahedral_Si E_oxide
-alb-x-d N_tetrahedral_Si E_oxide
-zsn N_tetrahedral_Si E_oxide
-sie N_tetrahedral_Si E_oxide
-isp N_tetrahedral_Si E_oxide
-mmt N_tetrahedral_Si E_oxide
-dft N_tetrahedral_Si E_oxide
-ukc N_tetrahedral_Si E_oxide
+# Sample from all sorted bundled nets, shuffled with random.Random(8753).
+# Use nets of two to five node types or low symmetry, coordination 3 to 6.
+# For each net of at most 12 nodes draw an RMSD target in [0.08, 0.38].
+# Pick the nearest numbered N block by Locator RMSD for each node type.
+# Use blocks of several atoms, at most 35 including X, or 14 for linkers.
+# For initial max RMSD 0.1 to 0.4 sample distinct numbered E blocks without
+# replacement in sorted node-pair order. From the first 40 nets of at most
+# ten nodes keep those built in under 9 s with final max RMSD 0.1 to 0.4.
+# Omit tpt (strain equivalent to bending a bond by 198 degrees).
+fsc N303,N690 E127,E66
+pha N449,N198 E201,E51
+edi N514,N76 E139,E119
+noj N315,N285 E19,E162,E175
+tfz N176,N522 E162,E204
+ttg N641,N411 E23,E158,E182
+std N179,N179,N384 E50,E132
+phx N448,N285 E212,E22
+mot-e N437,N310 E127,E212
+bbg N616,N164 E88,E146
+ucn N215,N514 E166,E57,E102
+cat N616,N296 E66,E105
+ffc N276,N575,N160 E132,E57
+bal N237,N580 E66,E182,E120
+phw N415,N164 E51,E24
+hms-e N406,N6 E162,E92
+btu N144,N339 E23,E66,E41
+vma N172 E158
+zst N346 E228
+brl N522,N385 E24,E67
+znz N105,N382 E220,E31
+sss N227,N222,N433 E186,E50
+alb-d N1,N244,N1,N606 E23,E182,E15
+urk N310,N366,N366 E175,E67
+dmp N399 E67
+tff N682,N276,N272 E88,E22,E128
+tfc-e N304,N304,N310 E88,E66,E26
+lfm N597,N434 E88,E102,E120
+key N227,N59,N606 E31,E139
+bco N223,N437 E51,E15,E19
+bbr N109,N164 E202,E22,E73
+gra N160,N651 E128,E24
 
-# Rods and sheets from the combinations column of the index.
+# Strands on the 3D nets of the examples and tests, alternating nodes
+# of a square layer and a pair of perpendicular two-connected rods.
+etb Zn-MOF-74 dobdc-ring strands
+sra Al-MIL-53 E1 strands
+sql Al-MIL-53,N12 - mixed
+crossed R105 - crossing
+
+# Working combinations from the index. Include kgm, then draw three hxl
+# and ten non-first sql or stack entries with a fresh random.Random(8753)
+# from the index sorted by block name. Keep 15 original rods and 15 sheets.
+kgm R26 E151 periodic
+hxl R1006 E14 periodic
+hxl R1086 E118 periodic
+hxl R1752 E19 periodic
+sql R43 E14 periodic
+sql Al-MIL-53 E19 periodic
+sql R98 E228 periodic
+sql R1 E34 periodic
+sql R43 E27 periodic
+sql R203 E11 periodic
+sql R213 E34 periodic
+stack S20 E19 periodic
+sql R129 E202 periodic
+sql R104 E14 periodic
 hcb Zn-MOF-74 dobdc-ring periodic
 stack Zn2-bdc2 dabco periodic
 sql Al-MIL-53 E14 periodic
@@ -60,16 +93,6 @@ sql R26 E14 periodic
 sql R27 E14 periodic
 sql R34 E14 periodic
 sql R35 E206 periodic
-sql R41 E14 periodic
-sql R43 E19 periodic
-sql R45 E14 periodic
-sql R47 E228 periodic
-sql R48 E216 periodic
-sql R49 E14 periodic
-sql R51 E14 periodic
-sql R52 E14 periodic
-sql R64 E14 periodic
-sql R71 E14 periodic
 stack S12 E_pyrazine periodic
 stack S14 E111 periodic
 stack S20 E26 periodic
@@ -84,13 +107,3 @@ stack S64 E52 periodic
 stack S68 E202 periodic
 stack S70 E14 periodic
 stack S88 E14 periodic
-stack S96 dabco periodic
-stack S105 E212 periodic
-stack S106 E212 periodic
-stack S113 E212 periodic
-stack S132 E203 periodic
-stack S133 E13 periodic
-stack S145 E_pyrazine periodic
-stack S152 E14 periodic
-stack S153 dabco periodic
-stack S185 E215 periodic

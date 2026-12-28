@@ -49,19 +49,49 @@ def suite():
     )
 
 
+def crossing():
+    """Use the P1 net of test_mixed_nets with rods along a and b."""
+    import pormake as pm
+    from pormake.nets.net import NetDescription, NetEdge, NetNode
+
+    a, b = (0, 0, 0), (0, 0, 0.5)
+    return pm.Topology.from_net(
+        NetDescription(
+            name="crossed",
+            space_group="P1",
+            cell=(1, 1, 2, 90, 90, 90),
+            nodes=(NetNode("A", 4, a), NetNode("B", 4, b)),
+            edges=(
+                NetEdge((0.5, 0, 0), (a, (1, 0, 0))),
+                NetEdge((0, 0.5, 0.5), (b, (0, 1, 0.5))),
+                NetEdge((0, 0, 0.25), (a, b)),
+                NetEdge((0, 0, 0.75), (b, (0, 0, 1))),
+            ),
+        )
+    )
+
+
 def topology(db, name):
-    """Use the square and honeycomb layers of the tests without a download."""
+    """Use the layer and crossing nets of the tests without a download."""
     import pormake as pm
     from pormake.nets.net import NetDescription, NetNode
 
     if name == "stack":
         return pm.stack()
+    if name == "crossed":
+        return crossing()
     if name == "hcb":
         a, gamma, group = 3**0.5, 120, "P6/mmm"
         node = NetNode("V1", 3, (1 / 3, 2 / 3, 0))
     elif name == "sql":
         a, gamma, group = 1, 90, "P4/mmm"
         node = NetNode("V1", 4, (0, 0, 0))
+    elif name == "hxl":
+        a, gamma, group = 1, 120, "P6/mmm"
+        node = NetNode("V1", 6, (0, 0, 0))
+    elif name == "kgm":
+        a, gamma, group = 2, 120, "P6/mmm"
+        node = NetNode("V1", 4, (0.5, 0, 0))
     else:
         return db.get_topo(name)
     return pm.Topology.from_net(
@@ -76,19 +106,48 @@ def topology(db, name):
     )
 
 
+def rods(topo, nodes, linker, operation):
+    """Alternate a rod and finite nodes, or put rods on specified strands."""
+    import pormake as pm
+
+    builder = pm.PeriodicBuilder()
+    rod = nodes[0]
+    if operation == "mixed":
+        square = topo * (2, 2, 1)
+        blocks = [None] * square.n_slots
+        for slot, block in zip(
+            square.node_indices, (rod, nodes[1], nodes[1], rod), strict=True
+        ):
+            blocks[slot] = block
+        return builder.build(square, blocks)
+    if operation == "crossing":
+        return builder.build_by_type(
+            topo, {0: rod, 1: rod}, {(0, 0): rod, (1, 1): rod}
+        )
+    edge = pm.Database().get_bb(linker)
+    edges = {"etb": {-2: rod, -1: edge}, "sra": {-3: edge, -1: rod, -2: rod}}
+    return builder.build_by_type(topo, {0: rod}, edges[topo.name])
+
+
 def assemble(net, blocks, linker, operation=None):
-    """Fill every type, repeating the one block for nets with several types."""
+    """Assign linkers in lexicographic order of their node-type pairs."""
     import pormake as pm
 
     db = pm.Database()
     topo = topology(db, net)
     nodes = [db.get_bb(name) for name in blocks.split(",")]
+    if operation in {"mixed", "crossing", "strands"}:
+        return rods(topo, nodes, linker, operation)
     if len(nodes) == 1:
         nodes *= len(topo.unique_node_types)
     edges = {}
     if linker != "-":
-        edges = dict.fromkeys(
-            map(tuple, topo.unique_edge_types), db.get_bb(linker)
+        edges = dict(
+            zip(
+                map(tuple, topo.unique_edge_types),
+                map(db.get_bb, linker.split(",")),
+                strict=True,
+            )
         )
     builder = pm.PeriodicBuilder() if operation == "periodic" else pm.Builder()
     options = {"symmetrize": True} if operation == "symmetric" else {}
@@ -177,12 +236,13 @@ def write(out, processes, limit):
     (out / "systems.json").write_text(json.dumps(result), "utf-8")
 
 
-def reordered(a, b):
-    """Notice exchanged atoms of one element even with the same neighbors.
+# A thousandth of an angstrom covers numerical jitter across processors and
+# is still hundreds of times smaller than the spacing of distinct sites.
+SITE_TOLERANCE = 0.001
 
-    Only infer this when all sites match one to one within 1e-6 Å. Other
-    positional changes alone are reported as displacements.
-    """
+
+def reordered(a, b):
+    """Recognize exchanged sites, including bonded neighbors of one element."""
     import numpy as np
     from scipy.spatial import cKDTree
 
@@ -197,40 +257,52 @@ def reordered(a, b):
     delta = points - other[order]
     return np.array_equal(a["elements"], np.asarray(b["elements"])[order]) and (
         np.linalg.norm((delta - np.rint(delta)) @ a["lattice"], axis=1).max()
-        <= 1e-6
+        <= SITE_TOLERANCE
+    )
+
+
+def aligned_bonds(bonds, shifts):
+    """Move each atom by its lattice shift and keep its bond vectors fixed."""
+    if not shifts.any():
+        return bonds
+    return sorted(
+        [i, j, *(image[:3] + shifts[i] - shifts[j]).tolist(), image[3]]
+        for i, j, *image in bonds
     )
 
 
 def differences(a, b):
-    """Compare ordered elements and bonds, lengths, and periodic displacement.
+    """Compare ordered sites, bonds and conventional Cartesian cell vectors.
 
-    For positions use corresponding fractional points in each lattice in turn
-    and take the larger minimum-image distance. Skip unlike element lists.
+    The lengths and angles determine the cell with a along x and b in xy.
+    For displacement, compare fractional points in each lattice and take
+    the larger minimum-image distance. Skip unlike element lists.
     """
     import numpy as np
-    from ase.geometry import find_mic
+    from ase.geometry import cellpar_to_cell, find_mic
 
-    length = max(
-        abs(x - y) for x, y in zip(a["cell"][:3], b["cell"][:3], strict=True)
-    )
-    changed = []
-    distance = 0.0
+    vectors = cellpar_to_cell(a["cell"]) - cellpar_to_cell(b["cell"])
+    length = float(np.linalg.norm(vectors, axis=1).max())
     if a["elements"] != b["elements"]:
-        changed.append("atoms")
-    else:
-        delta = np.asarray(a["positions"]) - b["positions"]
-        if np.any(delta):
-            distance = max(
-                float(
-                    find_mic(delta @ result["lattice"], result["lattice"])[
-                        1
-                    ].max()
-                )
-                for result in (a, b)
-            )
-            if distance > 1e-6 and reordered(a, b):
-                changed.append("atom order")
-    if a["bonds"] != b["bonds"]:
+        return ["atoms"], length, 0.0
+
+    delta = np.asarray(a["positions"]) - b["positions"]
+    distance = 0.0
+    changed = []
+    if np.any(delta):
+        for result in (a, b):
+            lattice = result["lattice"]
+            _, lengths = find_mic(delta @ lattice, lattice)
+            distance = max(distance, float(lengths.max()))
+        if distance > SITE_TOLERANCE and reordered(a, b):
+            changed.append("atom order")
+    # A displacement of exchanged atoms is not a change of wrapping.
+    bonds = (
+        b["bonds"]
+        if changed
+        else aligned_bonds(b["bonds"], np.rint(delta).astype(int))
+    )
+    if a["bonds"] != bonds:
         changed.append("bonds")
     return changed, length, distance
 
@@ -241,7 +313,8 @@ def compare(runs, names):
         raise ValueError("no systems or structures to compare")
     notes = []
     different = set()
-    longest = farthest = (0.0, "")
+    longest = (0.0, "")
+    positions = []
     environments = [
         run["environment"] for run in runs.values() if run.get("environment")
     ]
@@ -260,6 +333,7 @@ def compare(runs, names):
             available[label] = result
             for doubt in result.get("doubts", []):
                 notes.append(f"{name} in {label} — {doubt}")
+        farthest = (0.0, "")
         for left, right in itertools.combinations(available, 2):
             what, length, shift = differences(available[left], available[right])
             pair = f"{name} in {left} and {right}"
@@ -274,10 +348,17 @@ def compare(runs, names):
                     f"{pair} — {', '.join([*what, f'cell {length:.8g} Å'])}, "
                     f"positions {shift:.8g} Å"
                 )
-    notes += [
-        f"Largest cell difference {longest[0]:.8g} Å for {longest[1]}",
-        f"Largest position difference {farthest[0]:.8g} Å for {farthest[1]}",
+        if farthest[1]:
+            positions.append(farthest)
+    summary = [
+        f"Largest position difference {distance:.8g} Å for {pair}"
+        for i, (distance, pair) in enumerate(sorted(positions, reverse=True))
+        if i == 0 or distance > 1e-6
     ]
+    if longest[1]:
+        summary.append(
+            f"Largest cell vector difference {longest[0]:.8g} Å for {longest[1]}"
+        )
     crystals = sum(name.endswith(".cif") for name in names)
     return {
         "builds": len(names) - crystals,
@@ -288,7 +369,7 @@ def compare(runs, names):
         "operating systems": len({env["os"] for env in environments}),
         "structures with other atoms or bonds": len(different),
         "largest difference of a cell length in Å": longest[0],
-    }, notes
+    }, summary + notes
 
 
 def read(path, identity):
