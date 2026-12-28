@@ -49,6 +49,22 @@ def test_ase_reads_back_cell_species_and_positions(written):
     )
 
 
+@pytest.mark.parametrize("word", ["#", "_x", "$1", ";", "[a", "loop_", "a'"])
+def test_a_bond_type_with_a_special_character_is_read_back(tmp_path, word):
+    """In a CIF file, "#" begins a comment, and "_x" is the name of a column."""
+    path = tmp_path / "odd.cif"
+    write_cif(
+        path,
+        name="odd",
+        cell=CELL,
+        symbols=SYMBOLS,
+        fractional=FRACTIONAL,
+        bonds=[Bond(0, 1, 1.2, type=word), Bond(1, 2, 2.5)],
+    )
+    info = ase.io.read(path, store_tags=True).info
+    assert info["_ccdc_geom_bond_type"] == [word, "S"]
+
+
 def test_pymatgen_reads_back_the_same_composition(written):
     """A second, stricter parser accepts the file."""
     structure = Structure.from_file(written)

@@ -35,7 +35,8 @@ The nodes of a net are ordered, and `topology.unique_cn` gives the number of con
 A large acid is often a core with one linker on each edge. H3BTB, the acid of MOF-177, is `N10` with `E14` on every edge.
 
 The other coordinations are linear, trigonal, square, square_pyramidal, trigonal_bipyramidal, trigonal_prismatic,
-pentagonal_bipyramidal, cubic, square_antiprismatic, tricapped_trigonal_prismatic, cuboctahedral and icosahedral.
+pentagonal_bipyramidal, cubic, square_antiprismatic, tricapped_trigonal_prismatic, cuboctahedral and icosahedral, and
+bischelate for a metal atom between [two chelating groups](#two-bonds-to-each-metal).
 
 ## Linkers that end in carbon
 

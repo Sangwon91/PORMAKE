@@ -428,11 +428,13 @@ class Framework:
         bonds = _checked_bonds(self.atoms, self.bonds)
         types = read_bond_types(self.bond_types, len(bonds), "The framework")
         if self._bond_vectors is None:
-            return _periodic_bonds(cell, fractional, bonds, types)
+            found = _periodic_bonds(cell, fractional, bonds, types)
+            self._refuse_two_types(found)
+            return found
         images = self._images(fractional)
         i, j = bonds.T
         vectors = (fractional[j] + images - fractional[i]) @ cell
-        return [
+        found = [
             cif.Bond(int(a), int(b), float(length), tuple(image), bond_type)
             for a, b, length, image, bond_type in zip(
                 i,
@@ -443,6 +445,22 @@ class Framework:
                 strict=True,
             )
         ]
+        self._refuse_two_types(found)
+        return found
+
+    def _refuse_two_types(self, bonds: list[cif.Bond]) -> None:
+        """Raise a ``ValueError`` if the same bond is listed with two types."""
+        types: dict[tuple[tuple[int, int], tuple[int, int, int]], str] = {}
+        for bond in bonds:
+            (i, j), (x, y, z) = (bond.i, bond.j), bond.image
+            # From the other atom, the same bond goes the other way.
+            key = min(((i, j), (x, y, z)), ((j, i), (-x, -y, -z)))
+            if types.setdefault(key, bond.type) != bond.type:
+                symbols, (i, j) = self.atoms.symbols, key[0]
+                raise ValueError(
+                    f"the bond between {symbols[i]}{i} and {symbols[j]}{j} is "
+                    f"listed as {types[key]} and as {bond.type}"
+                )
 
     def write_cif(self, filename: str | Path) -> None:
         """Write the framework to a P1 CIF file.

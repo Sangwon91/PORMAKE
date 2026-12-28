@@ -679,7 +679,7 @@ X    2.6144 1.8609 0.0000
 ```
 
 The first two columns are the indices of the bonded atoms, starting from 0, and the third is the bond type.
-Supported bond types include single (`S`), double (`D`), triple (`T`), quadruple (`Q`), and aromatic (`A`). Another type is written to the CIF file as it is, after a warning.
+Supported bond types include single (`S`), double (`D`), triple (`T`), quadruple (`Q`), and aromatic (`A`). Another type is written to the CIF file as it is, after a warning. List each bond once. Listing it from both atoms does no harm, but two different types for the same bond are refused.
 Put each `X` in the direction of the bond that will join the blocks, at the covalent radius of its atom: 0.75 Å for carbon.
 If no bond information is provided, bonds are generated automatically from a distance threshold and all bond types are set to single (`S`).
 
@@ -1126,7 +1126,7 @@ C90H58Al12O60 [21.35 11.18 19.89]
 C30H24Al6O30 [21.35 11.18 19.89]
 ```
 
-`remove_blocks` takes blocks out of a framework that is finished: a crystal that was [built from its parts](#14-taking-a-crystal-apart), stacked layers, interpenetrating nets, or a structure whose atoms another program has relaxed. Nothing else moves, and the caps are placed according to the present positions of the atoms. `make_supercell` makes room for a defect that is not in every cell, and `draw_blocks` chooses by the names of the blocks:
+`remove_blocks` takes blocks out of a framework that is finished: a crystal that was [built from its parts](#14-taking-a-crystal-apart), stacked layers, interpenetrating nets, or a structure whose atoms another program has relaxed. Nothing else moves, and the caps are placed according to the present positions of the atoms. Pass `cap=None` to leave the ends open, which is the only choice if a connection point of the block stands for several bonds, as in a chelating linker. `make_supercell` makes room for a defect that is not in every cell, and `draw_blocks` chooses by the names of the blocks:
 
 ```python
 large = pm.make_supercell(UiO66, (2, 1, 1))

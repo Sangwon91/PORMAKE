@@ -29,6 +29,12 @@ def test_the_atom_without_a_position_is_named(value):
         check_positions(positions, "block")
 
 
+def test_nothing_consists_of_no_atoms():
+    """A search among them would end in an error of NumPy."""
+    with pytest.raises(ValueError, match="block has no atoms"):
+        check_positions(np.zeros((0, 3)), "block")
+
+
 @pytest.mark.parametrize("pair", [(0, 4), (4, 0), (-1, 2), (2, -4)])
 def test_the_bond_of_an_atom_that_does_not_exist_is_named(pair):
     """NumPy would count a negative number from the end."""

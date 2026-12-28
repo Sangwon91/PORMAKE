@@ -8,6 +8,7 @@ The whole document is assembled before the file is opened, so inconsistent
 input leaves an existing file untouched and never leaves a partial one.
 """
 
+import re
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
 from pathlib import Path
@@ -19,6 +20,9 @@ from numpy.typing import ArrayLike, NDArray
 
 #: Site symmetry codes count cell translations from 555, one digit per axis.
 _ORIGIN = 5
+
+# Other words have a meaning of their own in a CIF file, such as "#" and "loop_".
+_PLAIN_WORD = re.compile(r"(?!(data|loop|save|stop|global)_)[A-Za-z0-9][^'\"]*")
 
 
 @dataclass(frozen=True)
@@ -54,6 +58,14 @@ def cif_path(filename: str | Path) -> Path:
     if path.suffix.lower() != ".cif":
         path = path.with_name(path.name + ".cif")
     return path
+
+
+def _quoted(word: str) -> str:
+    """Return a word as a CIF file has to hold it, in quotes if needed."""
+    if _PLAIN_WORD.fullmatch(word):
+        return word
+    quote = '"' if "'" in word else "'"
+    return f"{quote}{word}{quote}"
 
 
 def _site_symmetry(image: tuple[int, int, int]) -> str:
@@ -161,7 +173,7 @@ def write_cif(
             raise ValueError(f"{bond} names an atom that does not exist")
         lines.append(
             f"{labels[bond.i]} {labels[bond.j]} {bond.length:.3f} "
-            f"{_site_symmetry(bond.image)} {bond.type}"
+            f"{_site_symmetry(bond.image)} {_quoted(bond.type)}"
         )
 
     Path(path).write_text(

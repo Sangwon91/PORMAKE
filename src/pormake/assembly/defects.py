@@ -68,7 +68,9 @@ def remove_blocks(
         Cap placed on neighboring atoms in place of the removed block; see
         :func:`~pormake.assembly.capping.cap_ends`. ``None`` leaves their ends
         open. Each cleaved bond receives one cap, except that an atom (such as
-        oxygen) bonded to several removed metal atoms receives a single cap.
+        oxygen) bonded to several removed metal atoms receives a single cap. If
+        a connection point of the block stands for several bonds, as in a
+        chelating linker, only ``None`` is possible.
     metal_cap : str or BuildingBlock, optional
         Cap used for metal atoms instead of ``cap`` (in real crystals this is
         usually water, ``C_water``). By default, metal atoms receive ``cap``.
@@ -89,8 +91,8 @@ def remove_blocks(
     ------
     ValueError
         If it is not known which atoms belong to which slot, if a slot does not
-        exist or has no block, if no node would remain, or if there is no room
-        for the caps.
+        exist or has no block, if no node would remain, if a cap would have to
+        close several bonds, or if there is no room for the caps.
     """
     if cap is None and metal_cap is not None:
         raise ValueError(
@@ -274,16 +276,18 @@ def _without(
     """
     framework, taken = whole.framework, sorted(chosen | beside)
     gone = np.isin(whole.owners.slots, taken)
-    cuts = _spare_donors(whole, whole.find_cuts(gone), gone)
-    closed = {
-        number: _close(
-            whole,
-            block,
-            cuts.get(number, []),
-            caps if slot in chosen or block.caps is None else block.caps,
-        )
+    caps_of = {
+        number: caps if slot in chosen or block.caps is None else block.caps
         for number, (slot, block) in enumerate(whole.blocks)
         if slot in taken
+    }
+    capped = {number for number, own in caps_of.items() if own is not None}
+    cuts = _spare_donors(whole, whole.find_cuts(gone, capped), gone)
+    closed = {
+        number: _close(
+            whole, whole.blocks[number][1], cuts.get(number, []), own
+        )
+        for number, own in caps_of.items()
     }
     warn_of_hydrides(_find_hydrides(framework, cuts, closed))
 

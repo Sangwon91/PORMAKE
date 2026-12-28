@@ -37,7 +37,11 @@ from .block_file import (
     write_building_block_xyz,
 )
 from .block_symmetry import MAX_SHIFT, PointGroup, find_point_group
-from .bond_checks import warn_about_long_bonds, warn_about_unbonded_atoms
+from .bond_checks import (
+    drop_repeated_bonds,
+    warn_about_long_bonds,
+    warn_about_unbonded_atoms,
+)
 from .metals import METAL_LIKE
 
 # A block has not been moved if its connection points are within this
@@ -194,8 +198,11 @@ class BuildingBlock:
         self.connection_point_indices: NDArray[np.int64] = np.array(
             self.atoms.info["cpi"]
         )
-        self._bonds: NDArray[np.int64] | None = self.atoms.info["bonds"]
-        self._bond_types: list[str] | None = self.atoms.info["bond_types"]
+        bonds: NDArray[np.int64] | None = self.atoms.info["bonds"]
+        types: list[str] | None = self.atoms.info["bond_types"]
+        if bonds is not None and types is not None:
+            bonds, types = drop_repeated_bonds(self.name, atoms, bonds, types)
+        self._bonds, self._bond_types = bonds, types
         self._has_metal: bool | None = None
         self.local_structure_func = local_structure_func
         self._replaces: BuildingBlock | None = None
