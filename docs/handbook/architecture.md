@@ -121,6 +121,8 @@ with similar misfit, including those made by repeating a smaller cell.
 Both builders use `bond_partners.py` to compare the bonds they made with
 the original cuts. Where several copies of a unit had different partners,
 the finite builder compares the sets of neighbors at individual atoms.
+It pools the counts for equivalent atoms with the same possible sets,
+so numbering a symmetric linker from the other end cannot cause a warning.
 
 For finite blocks with several bonds per point, `arranging.py` can retry a
 refused pairing by choosing bond counts for all neighbors together. It

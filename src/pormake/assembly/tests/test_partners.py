@@ -368,3 +368,21 @@ def test_turning_two_bonds_on_the_same_atom_keeps_its_neighbors(tmp_path):
     )
     a, b = points_of(pm.BuildingBlock(path), slot=0)
     assert not describe_changes([(a.ends[0], End("O")), (b.ends[0], End("N"))])
+
+
+def test_equivalent_ends_can_trade_their_partners():
+    """Three copies of a symmetric linker each had one C and one N."""
+    from pormake.assembly.bond_partners import describe_changes
+
+    def report(right):
+        return describe_changes(
+            (End("C.C.C", copies[0], tuple(copies), (i, k)), End(symbol))
+            for i, second in enumerate(right)
+            for k, (copies, symbol) in enumerate(
+                [("NCC", "N"), ("CNN", second)]
+            )
+        )
+
+    assert not report("CCC")
+    [change] = report("CCN")
+    assert "1 C-N (formerly C-C)" in change

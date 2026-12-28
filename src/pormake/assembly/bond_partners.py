@@ -195,16 +195,17 @@ def _originals(
         )
         actual = tuple(sorted(element(bonds[k][1 - s].own) for k, s in entries))
         own = bonds[entries[0][0]][entries[0][1]].own
-        groups[own, wanted].append((actual, entries))
+        # Either end of a symmetric linker can be numbered first. Pool
+        # equivalent atoms that have the same possible environments.
+        groups[own, frozenset(wanted), size].append((actual, entries, wanted))
     original = {}
-    for (_, wanted), observed in groups.items():
-        counts = Counter(wanted)
-        n, m = len(observed), len(wanted)
+    for (_, _, size), observed in groups.items():
+        counts = Counter(w for _, _, copies in observed for w in copies)
         # A smaller cell, a different net or a vacancy need not admit
         # the original proportions. Then accept any known environment.
-        exact = all(count * n % m == 0 for count in counts.values())
-        left = {w: c * n // m for w, c in counts.items()}
-        for actual, entries in sorted(
+        exact = all(count % size == 0 for count in counts.values())
+        left = {w: c // size for w, c in counts.items()}
+        for actual, entries, _ in sorted(
             observed, key=lambda item: item[0] not in counts
         ):
             best = min(
