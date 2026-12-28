@@ -4,7 +4,7 @@ from collections.abc import Iterable, Iterator, Mapping
 from typing import Protocol, TypedDict, Unpack, override
 
 from ..assembly.framework import Framework
-from ..blocks.periodic_block import Block
+from ..blocks.periodic_block import Block, check_block
 from .any_directions import build_any
 from .errors import DecompositionError
 from .exchanges import BlockFit, can_replace, known_blocks, rank_in_steps
@@ -17,6 +17,7 @@ from .whole_crystal import build_in_crystal, slots_of_nets
 
 def _check_exchange(unit: Unit, block: Block) -> None:
     """Raise an error if a block cannot take the place of a unit."""
+    check_block(block)
     if can_replace(unit, block):
         return
     ours, theirs = getattr(block, "periodicity", 0), len(unit.shape.lattice)
@@ -203,14 +204,19 @@ class Design:
         """
         units = self.decomposition.find(name)
         _check_net(options.get("net", "crystal"))
+        if n_built < 0:
+            raise ValueError(f"n_built must not be negative: {n_built}")
         if blocks is None:
             net = self.decomposition.frameworks[0]
             blocks = known_blocks(
                 units[0], net.database, with_rods=net.has_rods
             )
+        candidates = list(blocks)
+        for block in candidates:
+            check_block(block)
         return rank_in_steps(
             units,
-            blocks,
+            candidates,
             lambda block: self.replace({name: block}).build(**options),
             n_built,
         )

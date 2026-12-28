@@ -5,6 +5,7 @@ __all__ = [
     "ase_values",
     "bounded",
     "cif",
+    "input_checks",
     "local_structure",
     "log",
     "time_limit",

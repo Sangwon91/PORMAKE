@@ -7,8 +7,8 @@ builder needs a list with a block for every slot.
 from collections.abc import Mapping, Sequence
 from numbers import Integral
 
-from ..blocks.periodic_block import Block
-from ..nets.topology import Topology
+from ..blocks.periodic_block import Block, check_block
+from ..nets.topology import Topology, check_topology
 from ..platform.log import logger
 from .draws import LinkerType
 
@@ -28,6 +28,7 @@ def blocks_by_slot(
     The arguments, the result and the errors are those of
     :meth:`~pormake.assembly.builder.Builder.make_bbs_by_type`.
     """
+    check_topology(topology)
     bbs: list[Block | None] = [None] * topology.n_slots
 
     node_types = topology.unique_node_types.tolist()
@@ -37,6 +38,8 @@ def blocks_by_slot(
             f"{topology.name} has nodes of the types {node_types}, but "
             f"node_bbs holds no building block for {absent}"
         )
+    for t in node_types:
+        check_block(node_bbs[t])
     for i in topology.node_indices:
         bbs[i] = node_bbs[int(topology.node_types[i])].copy()
 
@@ -91,6 +94,8 @@ def _normalize_edge_types(
     normalized: dict[LinkerType, Block | None] = {}
     for key, bb in edge_bbs.items():
         t = _read_edge_type(key)
+        if bb is not None:
+            check_block(bb)
         if normalized.get(t, bb) is not bb:
             raise ValueError(
                 f"edge_bbs gives different linkers for the two orders of {t}"

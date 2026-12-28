@@ -41,6 +41,7 @@ from numpy.typing import ArrayLike, NDArray
 
 from ..platform.ase_values import cell_of
 from ..platform.cif import Bond
+from ..platform.input_checks import check_positions, read_bonds, wrong_type
 from .block_file import read_building_block_xyz, write_building_block_xyz
 from .building_block import BuildingBlock, Caps, number_caps
 from .metals import METAL_LIKE
@@ -195,6 +196,7 @@ class PeriodicBlock:
                 f"{name}: pbc must be 'F F T' for a rod or 'T T F' for a "
                 f"sheet, not {atoms.pbc.tolist()}"
             )
+        check_positions(atoms.positions, name)
         lattice = atoms.cell.array[atoms.pbc]
         if np.linalg.matrix_rank(lattice, tol=1e-3) < len(lattice):
             raise ValueError(f"{name}: the lattice vectors vanish or coincide")
@@ -215,7 +217,7 @@ class PeriodicBlock:
         self.connection_point_indices = np.flatnonzero(atoms.symbols == "X")
         if bonds is None:
             bonds = _find_bonds(atoms)
-        self.bonds = np.asarray(bonds, dtype=int).reshape(-1, 2)
+        self.bonds = read_bonds(bonds, len(atoms), name)
         self.bond_types = list(bond_types or ["S"] * len(self.bonds))
         self.bond_vectors = _nearest_images(atoms, self.bonds)
         for point in self.connection_point_indices:
@@ -552,6 +554,20 @@ class PeriodicBlock:
         )
 
 
+def check_block(given: object) -> None:
+    """Refuse what is no building block, such as the name of one.
+
+    Raises
+    ------
+    TypeError
+        If it is something else than a building block, a rod or a sheet.
+    """
+    if not isinstance(given, Block.__value__):
+        raise wrong_type(
+            given, 'a building block, such as Database().get_bb("N16")'
+        )
+
+
 def nearest(numbers: ArrayLike) -> NDArray[np.int64]:
     """Round to the nearest integers.
 
@@ -748,7 +764,8 @@ def cut_blocks(
     Raises
     ------
     ValueError
-        If a cut is not a bond, or a unit repeats in all three directions.
+        If a cut is not a bond, a unit repeats in all three directions, or
+        ``names`` are not as many as the units.
 
     Examples
     --------
@@ -797,14 +814,21 @@ def cut_blocks(
         surroundings(s, (symbols[j] for j, _ in kept[i]))
         for i, s in enumerate(symbols)
     ]
-    units: list[PeriodicBlock | BuildingBlock] = []
+    unfolded: list[tuple[dict[int, NDArray[np.int64]], NDArray[np.int64]]] = []
     seen: set[int] = set()
     for start in range(len(crystal)):
-        if start in seen:
-            continue
-        cells, periods = _unfold(start, kept)
-        seen |= set(cells)
-        name = names[len(units)] if names else f"block{len(units)}"
+        if start not in seen:
+            unfolded.append(_unfold(start, kept))
+            seen |= set(unfolded[-1][0])
+    if names is None:
+        names = [f"block{k}" for k in range(len(unfolded))]
+    if isinstance(names, str) or len(names) != len(unfolded):
+        raise ValueError(
+            f"names must be a list of {len(unfolded)} names, one for each "
+            f"unit, not {names!r}"
+        )
+    units: list[PeriodicBlock | BuildingBlock] = []
+    for name, (cells, periods) in zip(names, unfolded, strict=True):
         block = _unit(name, crystal, cells, periods, kept, ends)
         pairs = (
             (kinds[i], kinds[j]) for i in sorted(cells) for j in partners[i]

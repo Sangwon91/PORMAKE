@@ -20,7 +20,7 @@ from .contacts import (
     closest_pair,
     has_room,
 )
-from .framework import Framework, bond_images_of
+from .framework import Framework, bond_images_of, check_framework
 from .owners import Owners, blocks_of, find_owners
 
 # What the message about a cell in which no contacts are searched for says of it.
@@ -74,6 +74,7 @@ def find_doubts(framework: Framework) -> list[str]:
     ValueError
         If the framework does not come from a builder.
     """
+    check_framework(framework)
     info = framework.info
     if "doubts" not in info or "min_contact" not in info:
         raise ValueError(

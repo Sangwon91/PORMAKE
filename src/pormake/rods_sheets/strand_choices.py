@@ -8,7 +8,7 @@ from dataclasses import dataclass
 import numpy as np
 from numpy.typing import NDArray
 
-from ..nets.topology import Topology
+from ..nets.topology import Topology, check_topology
 from .small_net import SmallNet, strands_of
 
 # Edge classes of a net of which every choice is looked at for strands.
@@ -46,12 +46,23 @@ def find_strands(
         ``topology.node_types``, to the numbers of connection points per period that
         a rod needs there. Choices of fewer classes come first.
 
+    Raises
+    ------
+    ValueError
+        If ``periodicity`` is neither 1 nor 2.
+
     Examples
     --------
     >>> import pormake as pm
     >>> pm.find_strands(pm.Database().get_topo("pcu"))
     {}
     """
+    check_topology(topology)
+    if periodicity not in (1, 2):
+        raise ValueError(
+            "periodicity must be 1 for rods or 2 for sheets, not "
+            f"{periodicity!r}"
+        )
     net = SmallNet.of(topology, [None] * topology.n_slots, smallest=False)
     types = topology.node_types
     nodes = [

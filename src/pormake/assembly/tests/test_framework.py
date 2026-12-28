@@ -5,6 +5,8 @@ distance between the written coordinates once the second atom is moved
 by the written image.
 """
 
+import copy
+import itertools
 from types import SimpleNamespace
 
 import ase
@@ -13,7 +15,7 @@ import numpy as np
 import pytest
 
 import pormake
-from pormake.assembly.framework import Framework
+from pormake.assembly.framework import Framework, bond_images_of
 
 # What Framework needs to write its provenance comments.
 NO_PROVENANCE = {
@@ -341,6 +343,77 @@ def test_bond_images_can_be_set():
     np.testing.assert_allclose(bond_lengths(built), [2.4])
     with pytest.raises(ValueError, match=r"2 bond images .* 1 bond"):
         built.bond_images = [(0, 0, 0), (0, 0, 0)]
+
+
+def test_moved_atoms_keep_the_bond_that_changed_least():
+    """In a slanted cell, the nearest whole numbers are not the nearest translation.
+
+    Every translation of up to three cells is tried here.
+    """
+    rng = np.random.default_rng(11)
+    shifts = np.array([*itertools.product(range(-3, 4), repeat=3)])
+    n_far = 0
+    for _ in range(60):
+        cell = np.diag(rng.uniform(5, 9, 3))
+        cell[np.tril_indices(3, -1)] = rng.uniform(-4.5, 4.5, 3)
+        before, after = rng.uniform(size=(2, 6, 3))
+        pairs = [(0, 1), (2, 3), (4, 5)]
+        images = rng.integers(-1, 2, (3, 3))
+        moved = framework(before, cell, pairs, wrap=False, images=images)
+        vectors = (before[1::2] + images - before[::2]) @ cell
+        moved.atoms.set_scaled_positions(after)
+        found = moved.bond_images
+        for k, vector in enumerate(vectors):
+            i, j = pairs[k]
+            changes = (after[j] - after[i] + shifts) @ cell - vector
+            least = np.linalg.norm(changes, axis=1).min()
+            change = (after[j] - after[i] + found[k]) @ cell - vector
+            assert np.linalg.norm(change) == pytest.approx(least)
+            wanted = np.linalg.solve(cell.T, vector) - (after[j] - after[i])
+            n_far += (np.rint(wanted) != found[k]).any()
+    # Otherwise this would not test anything.
+    assert n_far > 10
+
+
+@pytest.mark.parametrize("images", [None, [(0, 0, 0), (0, 0, 0)]])
+@pytest.mark.parametrize("pair", [(0, 2), (-1, 0)])
+def test_bonds_of_atoms_that_do_not_exist_are_refused(tmp_path, images, pair):
+    """Someone removed an atom and not its bonds."""
+    given = framework(
+        [[0.1, 0, 0], [0.3, 0, 0], [0.5, 0, 0]],
+        [5, 5, 5],
+        [(0, 1), (1, 2)],
+        images=images,
+    )
+    del given.atoms[2]
+    given.bonds[1] = pair
+    said = "bond 1 joins .* numbered from 0 to 1. After removing atoms"
+    with pytest.raises(ValueError, match=said):
+        given.write_cif(tmp_path / "x.cif")
+    assert not (tmp_path / "x.cif").exists()
+    with pytest.raises(ValueError, match=said):
+        bond_images_of(given)
+
+
+def test_atoms_and_cells_without_a_place_are_not_written(tmp_path):
+    """A program that failed to relax a structure leaves such numbers."""
+    given = framework([[0.1, 0, 0], [0.3, 0, 0]], [5, 5, 5], [(0, 1)])
+    lost = copy.deepcopy(given)
+    lost.atoms.positions[1, 2] = np.nan
+    with pytest.raises(ValueError, match="atom 1 has no position"):
+        lost.write_cif(tmp_path / "x.cif")
+    given.atoms.set_cell([5, 5, 0])
+    with pytest.raises(ValueError, match="cell has no volume"):
+        given.write_cif(tmp_path / "x.cif")
+    assert not (tmp_path / "x.cif").exists()
+
+
+def test_an_atom_is_bonded_to_its_copies_only():
+    """A bond from an atom to itself has no length."""
+    given = framework([[0.1, 0, 0]], [2, 5, 5], [(0, 0)], images=[(1, 0, 0)])
+    assert given.bond_images.tolist() == [[1, 0, 0]]
+    with pytest.raises(ValueError, match="bond 0 joins atom 0 to itself"):
+        given.bond_images = [(0, 0, 0)]
 
 
 def test_too_few_bond_types_are_refused(tmp_path):

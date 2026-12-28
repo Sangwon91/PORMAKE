@@ -11,7 +11,7 @@ from numpy.typing import ArrayLike, NDArray
 
 from ..blocks.block_symmetry import MAX_SHIFT
 from ..blocks.building_block import BuildingBlock, refuse_defects
-from ..blocks.periodic_block import Block, PeriodicBlock
+from ..blocks.periodic_block import Block, PeriodicBlock, check_block
 from ..nets.topology import Topology
 from ..platform.ase_values import partner_key
 from ..platform.log import logger
@@ -88,6 +88,7 @@ def check_input(
                 raise ValueError(f"No building block for node slot {i}")
             finite.append(None)
             continue
+        check_block(given_block)
         bb = _refuse_endless(given_block)
         n_neighbors = len(topology.neighbor_list[i])
         if bb.n_connection_points != n_neighbors:

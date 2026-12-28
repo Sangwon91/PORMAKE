@@ -18,7 +18,7 @@ import numpy as np
 from ase.data import chemical_symbols
 from numpy.typing import NDArray
 
-from ..assembly.framework import Framework
+from ..assembly.framework import Framework, check_framework
 from ..platform.ase_values import cell_of
 from .bonding import Contact, find_bonds
 from .cif_file import CifStructure, Site, SymmetryOperations, read_cif
@@ -221,6 +221,7 @@ def _from_framework(
     framework: Framework, bonds: Bonds, name: str | None
 ) -> Crystal:
     """Return a framework built by PORMAKE as a crystal."""
+    check_framework(framework)
     atoms = framework.atoms.copy()
     match bonds:
         case "auto" | "file":
@@ -245,6 +246,8 @@ def _from_atoms(atoms: ase.Atoms, bonds: Bonds, name: str | None) -> Crystal:
             raise DecompositionError("ase.Atoms does not store bonds")
         case "auto" | "distances":
             pass
+    if not len(atoms):
+        raise DecompositionError("the structure has no atoms")
     if not atoms.pbc.all() or abs(atoms.cell.volume) < 1.0:
         raise DecompositionError(
             "the structure does not repeat in all three directions, so it is "

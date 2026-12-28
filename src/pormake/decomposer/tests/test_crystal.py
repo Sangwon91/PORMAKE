@@ -200,6 +200,12 @@ def test_what_is_no_crystal_is_refused(source):
         read_crystal(source)
 
 
+def test_a_cell_without_atoms_is_refused():
+    """What is left of a crystal after a wrong selection of its atoms."""
+    with pytest.raises(DecompositionError, match="has no atoms"):
+        read_crystal(ase.Atoms(cell=[5.0] * 3, pbc=True))
+
+
 def test_a_wrong_choice_of_bonds_is_refused():
     with pytest.raises(ValueError, match="bonds must be one of"):
         read_crystal(ase.Atoms("H"), bonds="none")

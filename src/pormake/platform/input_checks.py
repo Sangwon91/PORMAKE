@@ -1,0 +1,94 @@
+"""Refuse atoms, bonds and objects that no function can work with.
+
+Users make atoms and bonds of their own, or change those of a framework. A bond of
+an atom that does not exist, or an atom without a position, would otherwise come to
+light much later, as an error of NumPy or as a file that no program can read. The
+same holds for the name of a block or net in place of the block or net.
+"""
+
+import reprlib
+
+import numpy as np
+from numpy.typing import ArrayLike, NDArray
+
+
+def wrong_type(given: object, wanted: str) -> TypeError:
+    """Return the error for an argument that is something else than it must be.
+
+    Parameters
+    ----------
+    given : object
+        What the caller passed.
+    wanted : str
+        What has to be passed, and how to get it.
+    """
+    return TypeError(
+        f"pass {wanted}, not {type(given).__name__} {reprlib.repr(given)}"
+    )
+
+
+def check_positions(positions: NDArray[np.float64], owner: str) -> None:
+    """Refuse atoms without a position.
+
+    Parameters
+    ----------
+    positions : numpy.ndarray of shape (n, 3)
+        Coordinates of the atoms.
+    owner : str
+        What they are the atoms of, for the message.
+
+    Raises
+    ------
+    ValueError
+        If a coordinate is infinite or not a number.
+    """
+    lost = np.flatnonzero(~np.isfinite(positions).all(axis=1))
+    if lost.size:
+        raise ValueError(
+            f"{owner}: atom {lost[0]} has no position, its coordinates are "
+            f"{positions[lost[0]].tolist()}"
+        )
+
+
+def read_bonds(
+    bonds: ArrayLike, n_atoms: int, owner: str, advice: str = ""
+) -> NDArray[np.int64]:
+    """Return the ends of bonds after checking that there are such atoms.
+
+    Parameters
+    ----------
+    bonds : array_like of int, shape (n, 2)
+        Indices of the two atoms of each bond.
+    n_atoms : int
+        Number of atoms.
+    owner : str
+        What they are the bonds of, for the message.
+    advice : str, optional
+        What to do about a bond of an atom that does not exist.
+
+    Returns
+    -------
+    numpy.ndarray of shape (n, 2)
+
+    Raises
+    ------
+    ValueError
+        If these are no pairs of integers, or an atom does not exist.
+    """
+    pairs = np.asarray(bonds)
+    if not pairs.size:
+        return np.zeros((0, 2), dtype=int)
+    if pairs.shape[1:] != (2,) or not np.issubdtype(pairs.dtype, np.integer):
+        raise ValueError(
+            f"{owner}: bonds must be pairs of atom indices, not an array of "
+            f"shape {pairs.shape} and type {pairs.dtype}"
+        )
+    unknown = np.flatnonzero(((pairs < 0) | (pairs >= n_atoms)).any(axis=1))
+    if unknown.size:
+        i, j = pairs[unknown[0]].tolist()
+        raise ValueError(
+            f"{owner}: bond {unknown[0]} joins the atoms {i} and {j}, but the "
+            f"{n_atoms} atoms are numbered from 0 to {n_atoms - 1}. "
+            f"{advice}".strip()
+        )
+    return pairs.astype(int)

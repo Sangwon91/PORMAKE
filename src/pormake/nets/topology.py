@@ -26,6 +26,7 @@ from numpy.typing import NDArray
 
 from ..platform.ase_values import cell_of
 from ..platform.cif import Bond, cif_path, write_cif
+from ..platform.input_checks import wrong_type
 from ..platform.local_structure import Normalization
 from .cgd import format_cgd, read_cgd_nets
 from .connectivity import expand
@@ -654,6 +655,20 @@ def _with_copies(net: NetDescription, copies: int | None) -> NetDescription:
     if isinstance(copies, bool) or copies != int(copies) or copies < 1:
         raise ValueError(f"copies must be a positive integer, not {copies!r}")
     return dataclasses.replace(net, copies=int(copies))
+
+
+def check_topology(given: object) -> None:
+    """Refuse what is no net, such as the name of one.
+
+    Raises
+    ------
+    TypeError
+        If it is something else than a :class:`Topology`.
+    """
+    if not isinstance(given, Topology):
+        raise wrong_type(
+            given, 'a Topology, such as Database().get_topo("pcu")'
+        )
 
 
 def _as_list(

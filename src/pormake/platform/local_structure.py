@@ -111,7 +111,7 @@ class LocalStructure:
         -------
         numpy.ndarray of shape (n, 3)
             Unit direction vectors pointing from the original centroid
-            toward each input position.
+            toward each input position, NaN for a position at the centroid.
         """
         # Calculate centroid.
         points: NDArray[np.float64] = np.asarray(positions)
@@ -121,8 +121,10 @@ class LocalStructure:
         points = points - centroid
         distances = np.linalg.norm(points, axis=1)
 
-        # Normalize norm of connection points.
-        points = points / distances[:, np.newaxis]
+        # Normalize norm of connection points. One at the centroid, such as the
+        # only one of a cap, has no direction, which is what NaN stands for.
+        with np.errstate(invalid="ignore"):
+            points = points / distances[:, np.newaxis]
 
         # Warning: the centroid of positions are not the zero.
         return points

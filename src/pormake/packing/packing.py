@@ -51,7 +51,7 @@ import numpy as np
 from numpy.typing import ArrayLike, NDArray
 
 from ..assembly.contacts import CLASH_FRACTION
-from ..assembly.framework import Framework
+from ..assembly.framework import Framework, check_framework
 from ..platform.ase_values import cell_of
 from ..platform.log import logger
 from .copying import (
@@ -203,6 +203,7 @@ def stack_layers(
     >>> staggered.info["packing"]["summary"]
     'staggered, 2 layers per cell, 6.18 angstrom apart'
     """
+    check_framework(framework)
     given = _read_stacking(stacking)
     slips = isinstance(given, str) and has_slip(given)
     if direction is not None and not slips:
@@ -428,11 +429,18 @@ def max_interpenetration(framework: Framework, limit: int = 20) -> MostCopies:
     return MostCopies(*Nets(framework).largest(limit))
 
 
-def _count(value: float, name: str) -> int:
+def _count(value: object, name: str) -> int:
     """Return a positive integer."""
-    if isinstance(value, bool) or value != int(value) or value < 1:
-        raise ValueError(f"{name} must be a positive integer, not {value!r}")
-    return int(value)
+    is_number = isinstance(value, int | float | np.integer | np.floating)
+    # Neither infinity nor NaN pass both comparisons.
+    if (
+        is_number
+        and not isinstance(value, bool)
+        and value >= 1
+        and value % 1 == 0
+    ):
+        return int(value)
+    raise ValueError(f"{name} must be a positive integer, not {value!r}")
 
 
 def _read_stacking(
