@@ -88,6 +88,7 @@ def test_changes_on_a_copy(tmp_path, checks, monkeypatch):
     assert not misses[1]["tests"]
     assert checks.scores(results, misses, {})[:2] == (5, 60)
     review = tmp_path / "review.json"
+    misses[0]["reviewer"] = "Reader"
     misses[0]["reason"] = "DEFAULT is never read."
     checks.save(review, {"origin": {}, "survivors": misses})
     reasons = checks.reviewed(review, {})
@@ -152,7 +153,7 @@ def test_exclusions_and_edits(tmp_path, checks):
     code = '''"""Label 1"""
 if TYPE_CHECKING:
     alias = A[2]
-def use(x: T[3], flag=True) -> int:
+def use(x: T[3], i: int, flag=True) -> int:
     logger.info(x[4])
     if not flag or 0 < x[1] <= 2:
         raise ValueError(f"bad {x[8]}")
@@ -179,7 +180,6 @@ def use(x: T[3], flag=True) -> int:
         "pass",
         "break",
         "continue",
-        "None",
         "((i) + 1)",
     } <= {c.replacement for c in changes}
     for change in changes:
@@ -222,3 +222,126 @@ def test_default_sample_compiles(checks):
     files, changes = checks.sample([], checks.SEED, 200)
     assert len(set(changes)) == 200
     assert all("/tests/" not in name for name in files)
+
+
+def test_runtime_values_and_integer_indices(tmp_path, checks):
+    """Keep boolean and log operands, while respecting noninteger indices."""
+    code = """def choose(x, mask, key: str, i: int) -> float:
+    logger.warning(False)
+    a = x[np.newaxis]
+    b = x[mask]
+    c = x[key]
+    d = x[i]
+    e = x[1:4]
+    f = np.log(3)
+    g = math.log(4)
+    if True:
+        return a if False else b
+    return 0.0
+"""
+    (tmp_path / "code.py").write_text(code)
+    edits = checks.Source(tmp_path, "code.py").changes()
+    assert {c.line for c in edits} == {6, 7, 8, 9, 10, 11, 12}
+    assert all(c.replacement != "None" for c in edits)
+
+
+def test_mix_of_changes(checks):
+    """The largest group cannot crowd out other kinds of errors."""
+    from collections import Counter
+
+    _, changes = checks.sample([], checks.SEED, 200)
+    counts = Counter(c.kind for c in changes)
+    assert max(counts.values()) <= 50
+    assert {"boolean", "index", "comparison"} <= counts.keys()
+
+
+def test_shared_code_has_later_witnesses(tmp_path, checks, monkeypatch):
+    """The first use alone does not check an import, cache or session fixture."""
+    package(tmp_path)
+    monkeypatch.setattr(checks.record, "ROOT", tmp_path)
+    (tmp_path / MODULE).write_text("""from functools import cache
+
+@cache
+def cached():
+    return 1
+
+def create():
+    return 2
+""")
+    lazy = "src/pormake/lazy.py"
+    (tmp_path / lazy).write_text("value = 3\n")
+    (tmp_path / "test_tiny.py").write_text("""import pytest
+from pormake import cached, create
+
+@pytest.fixture(scope="session")
+def shared():
+    return create()
+
+def test_first(shared):
+    from pormake import lazy
+    cached()
+
+def test_later(shared):
+    from pormake import lazy
+    assert shared == 2 and cached() == 1 and lazy.value == 3
+""")
+    part = tmp_path / "part.json"
+    checks.collect(tmp_path, (part, ["test_tiny.py"], {}))
+    files = [MODULE, lazy]
+    changes = [
+        c
+        for f in files
+        for c in checks.Source(tmp_path, f).changes()
+        if c.replacement in ("2", "3", "4")
+    ]
+    tests = checks.contexts({part: checks.read_part(part, {})}, files, changes)
+    assert len(changes) == 3
+    for c in changes:
+        assert set(tests.selection(c)) == set(tests.times)
+        assert checks.try_change(tmp_path, (c, tests.selection(c))).startswith(
+            "exit 1"
+        )
+
+
+@pytest.mark.parametrize("vanishes", [True, False])
+def test_vanishing_or_skipped_test(tmp_path, checks, vanishes):
+    """A missing parameter is detectable. An explicit skip proves nothing."""
+    package(tmp_path)
+    code = """import pytest
+from pormake import DEFAULT
+"""
+    if vanishes:
+        code += """@pytest.mark.parametrize("n", range(DEFAULT, 5))
+def test_one(n):
+    assert n >= 4
+"""
+    else:
+        code += """def test_one():
+    if DEFAULT == 5:
+        pytest.skip("new skip")
+"""
+    (tmp_path / "test_tiny.py").write_text(code)
+    times = checks.baseline(tmp_path, ["test_tiny.py"])
+    change = next(
+        c for c in checks.Source(tmp_path, MODULE).changes() if c.line == 2
+    )
+    result = checks.try_change(tmp_path, (change, times))
+    assert bool(result) is vanishes
+
+
+def test_named_review_and_unreached_line(tmp_path, checks):
+    """Even a reviewer cannot excuse an untested line."""
+    path = tmp_path / "review.json"
+    row = {"id": "a", "reason": "unchanged", "tests": ["test_one"]}
+    checks.save(path, {"origin": {}, "survivors": [row]})
+    with pytest.raises(ValueError, match="reviewer"):
+        checks.reviewed(path, {})
+    row["reviewer"] = "Reader"
+    checks.save(path, {"origin": {}, "survivors": [row]})
+    reasons = checks.reviewed(path, {})
+    package(tmp_path)
+    changes = list(checks.Source(tmp_path, MODULE).changes())
+    row.update(file=MODULE, line=12, tests=[])
+    results = {changes[0]: "unreached", changes[1]: "exit 1"}
+    with pytest.raises(ValueError, match="unreached"):
+        checks.scores(results, [row], reasons)

@@ -1,4 +1,4 @@
-"""Measure jobs, line coverage and the share of deliberate errors found."""
+"""Measure jobs, Python line coverage and deliberate errors. Excludes JavaScript."""
 
 import argparse
 import datetime
@@ -12,7 +12,7 @@ import subprocess
 import sys
 import tempfile
 import time
-from collections import defaultdict
+from collections import Counter, defaultdict
 from collections.abc import Sequence
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from contextlib import ExitStack
@@ -191,6 +191,8 @@ def execute(folder, paths, times):
     save(folder / "selection", list(times))
     result = folder / "times.json"
     result.unlink(missing_ok=True)
+    missing = folder / "missing"
+    missing.unlink(missing_ok=True)
     env = dict(
         os.environ,
         PYTHONPATH=str(folder / "src"),
@@ -217,6 +219,8 @@ def execute(folder, paths, times):
         finally:
             if child.poll() is None:
                 child.kill()
+    if child.returncode == 5 and times and missing.exists():
+        return "missing " + missing.read_text("utf-8"), {}
     # A broken package import in conftest is also reported as a usage error.
     if child.returncode in (3, 5) or (
         child.returncode == 4 and "loading conftest" not in log.read_text()
@@ -269,8 +273,8 @@ def read_part(path, origin):
 def context_files(pool, directory, origin, supplied):
     """Return only parts of a complete run, reusing finished parts on restart."""
     folders = origin["folders"]
-    count = 6 if folders else PARTS
-    paths = [str(PACKAGE / f) for f in folders]
+    paths = origin.get("tests") or [str(PACKAGE / f) for f in folders]
+    count = 3 if origin.get("tests") else 6 if folders else PARTS
     manifest = supplied or directory / "coverage.json"
     if (supplied or manifest.exists()) and json.loads(
         manifest.read_text("utf-8")
@@ -306,12 +310,18 @@ class Tests:
     def selection(self, change):
         """An import can affect any test. Unexecuted lines have no witnesses."""
         names = self.reached.get((change.file, change.line), set())
-        if "" in names:
+        direct = names & self.times.keys()
+        modules = {n[:-7] for n in names if n.endswith("|module")}
+        related = {k for k in self.times if k.partition("::")[0] in modules}
+        if "" in names or (names and change.shared):
             names = self.times.keys()
-        names = names & self.times.keys()
+        else:
+            names = direct | related
         return {
             k: self.times[k]
-            for k in sorted(names, key=lambda k: (self.times[k], k))
+            for k in sorted(
+                names, key=lambda k: (k not in direct, self.times[k], k)
+            )
         }
 
 
@@ -360,9 +370,13 @@ def add_names(data, name, file, parser, wanted, reached):
     """Match test setup, body and teardown to the same test."""
     by_line = defaultdict(set)
     for line, names in data.contexts_by_lineno(name).items():
-        by_line[parser.first_line(line)].update(
-            n.rpartition("|")[0] for n in names
-        )
+        witnesses = by_line[parser.first_line(line)]
+        witnesses.update(n.rpartition("|")[0] for n in names)
+        if any(n.endswith("|shared") for n in names):
+            witnesses.add("")
+        for n in names:
+            if n.endswith("|module"):
+                witnesses.add(n.partition("::")[0] + "|module")
     for line in wanted:
         reached[file, line].update(by_line[parser.first_line(line)])
 
@@ -376,7 +390,7 @@ def try_change(folder, task):
     source = target.read_bytes()
     try:
         target.write_bytes(change.apply(source))
-        error, passed = execute(folder, [], times)
+        error, _ = execute(folder, [], times)
     finally:
         target.write_bytes(source)
     if error:
@@ -385,7 +399,11 @@ def try_change(folder, task):
             json.loads(line)
             for line in (folder / "progress").read_text().splitlines()
         ]
-        prefix = ran or [next(iter(times))]
+        prefix = ran or [
+            error.removeprefix("missing ")
+            if error.startswith("missing ")
+            else next(iter(times))
+        ]
         check = {name: times[name] for name in prefix}
         problem, clean = execute(folder, [], check)
         if problem or list(clean) != prefix:
@@ -393,8 +411,6 @@ def try_change(folder, task):
                 f"Unchanged copy failed ({problem})\n"
                 + (folder / "worker.log").read_text()[-3000:]
             )
-    elif list(passed) != list(times):
-        raise RuntimeError(f"Tests skipped or missing for {change}")
     return error
 
 
@@ -424,11 +440,16 @@ def measure(pool, directory, changes, tests):
     return {c: done[c] for c in changes}
 
 
+def identifier(change):
+    """Identify the exact edit a reviewer saw."""
+    return hashlib.sha256(repr(change).encode()).hexdigest()
+
+
 def survivors(results, tests, root):
     """Give the reviewer a stable ID and the evidence for each miss."""
     return [
         {
-            "id": hashlib.sha256(repr(change).encode()).hexdigest(),
+            "id": identifier(change),
             "file": change.file,
             "line": change.line,
             "diff": change.diff(root),
@@ -448,11 +469,14 @@ def reviewed(path, origin):
         raise ValueError("Review is for another measurement")
     reasons = {}
     for row in review["survivors"]:
-        if "reason" in row:
-            reason = row["reason"]
+        if "reason" in row or "reviewer" in row:
+            reason = row.get("reason")
             if not isinstance(reason, str) or not reason.strip():
                 raise ValueError("An equivalent change needs a reason")
-            reasons[row["id"]] = reason
+            reviewer = row.get("reviewer")
+            if not isinstance(reviewer, str) or not reviewer.strip():
+                raise ValueError("An equivalent change needs a named reviewer")
+            reasons[row["id"]] = (reviewer.strip(), reason.strip())
     return reasons
 
 
@@ -460,6 +484,8 @@ def scores(results, misses, reasons):
     """Exclude only reviewed equivalents. Show both denominators."""
     if reasons.keys() - {row["id"] for row in misses}:
         raise ValueError("Review contains an unknown survivor")
+    if any(not row["tests"] and row["id"] in reasons for row in misses):
+        raise ValueError("An unreached line cannot be excused")
     raw = len(results)
     count = raw - len(reasons)
     if not count:
@@ -471,11 +497,18 @@ def scores(results, misses, reasons):
         f"{len(reasons)} equivalent, {len(misses) - len(reasons)} missed, "
         f"{sum(not row['tests'] for row in misses)} unreached before review.",
     ]
-    notes += [
-        f"{r['file']} line {r['line']} excluded. {reasons[r['id']]}"
-        for r in misses
-        if r["id"] in reasons
-    ]
+    kinds = Counter(c.kind for c in results if identifier(c) not in reasons)
+    notes.append(
+        "Python only, excluding JavaScript. Counted "
+        + ", ".join(f"{n} {kind}" for kind, n in sorted(kinds.items()))
+    )
+    for row in misses:
+        if row["id"] in reasons:
+            reviewer, reason = reasons[row["id"]]
+            notes.append(
+                f"{row['file']} line {row['line']} excluded by "
+                f"{reviewer}. {reason}"
+            )
     notes += [
         f"{c.file} line {c.line} {why}"
         for c, why in results.items()
@@ -484,8 +517,8 @@ def scores(results, misses, reasons):
     return count, 100 * found / count, notes
 
 
-def sample(folders, seed, count):
-    """Sample uniformly without replacement over the eligible edits."""
+def sample(folders, seed, count, reviewed_ids=()):
+    """Draw without replacement, capping each kind at a quarter."""
     roots = [PACKAGE / f for f in folders] or [PACKAGE]
     files = sorted(
         str(p.relative_to(record.ROOT))
@@ -495,9 +528,28 @@ def sample(folders, seed, count):
     )
     choices = [c for file in files for c in Source(record.ROOT, file).changes()]
     random.Random(seed).shuffle(choices)
-    if count > len(choices):
-        raise ValueError(f"Only {len(choices)} changes available")
-    chosen = choices[:count]
+    chosen = []
+    kinds = Counter()
+    counted = 0
+    for change in choices:
+        if kinds[change.kind] >= max(1, count // 4):
+            continue
+        chosen.append(change)
+        kinds[change.kind] += 1
+        counted += 1
+        # Finish the original draw before opening places for replacements.
+        if len(chosen) == count and reviewed_ids:
+            for c in chosen:
+                if identifier(c) in reviewed_ids:
+                    kinds[c.kind] -= 1
+                    counted -= 1
+        elif len(chosen) > count and identifier(change) in reviewed_ids:
+            kinds[change.kind] -= 1
+            counted -= 1
+        if counted == count:
+            break
+    if kinds.total() != count:
+        raise ValueError(f"Only {kinds.total()} changes available")
     for change in chosen:
         data = (record.ROOT / change.file).read_bytes()
         compile(change.apply(data), change.file, "exec")
@@ -528,6 +580,9 @@ def main(arguments: Sequence[str]) -> None:
     parser.add_argument("--seed", type=int, default=SEED)
     parser.add_argument("--folders", nargs="+", default=[], help="trial only")
     parser.add_argument(
+        "--sample", type=Path, help="trial test paths, one per line"
+    )
+    parser.add_argument(
         "--coverage", type=Path, help="saved coverage.json beside its parts"
     )
     parser.add_argument(
@@ -542,15 +597,25 @@ def main(arguments: Sequence[str]) -> None:
         for f in folders
     ):
         parser.error("Give folder names under src/pormake")
-    trial = bool(folders or args.seed != SEED or args.errors < 200)
+    trial = bool(
+        folders or args.sample or args.seed != SEED or args.errors < 200
+    )
     origin = identity(folders)
+    if args.sample:
+        paths = args.sample.read_text("utf-8").splitlines()
+        if not paths or any(
+            not p.startswith(("src/", "tests/")) or ".." in Path(p).parts
+            for p in paths
+        ):
+            parser.error("Supply test paths under src/ or tests/")
+        origin["tests"] = paths
     commit = origin["commit"]
     passed, failed, notes = (
         (0, 0, ["Trial without GitHub"]) if trial else jobs(commit)
     )
     scope = dict(**origin, seed=args.seed, errors=args.errors)
     reasons = reviewed(args.reviewed, scope)
-    files, changes = sample(folders, args.seed, args.errors + len(reasons))
+    files, changes = sample(folders, args.seed, args.errors, reasons)
     key = hashlib.sha256(json.dumps(origin).encode()).hexdigest()
     directory = args.out / f"checks-{key}"
     directory.mkdir(parents=True, exist_ok=True)
@@ -567,11 +632,11 @@ def main(arguments: Sequence[str]) -> None:
         results = measure(pool, cases, changes, tests)
     misses = survivors(results, tests, record.ROOT)
     count, percent, summary = scores(results, misses, reasons)
-    if identity(folders) != origin:
+    if identity(folders) != {k: v for k, v in origin.items() if k != "tests"}:
         sys.exit("Commit or files changed during measurement")
     for miss in misses:
         if miss["id"] in reasons:
-            miss["reason"] = reasons[miss["id"]]
+            miss["reviewer"], miss["reason"] = reasons[miss["id"]]
     save(args.out / "survivors.json", {"origin": scope, "survivors": misses})
     values = {
         "jobs that passed": passed,
