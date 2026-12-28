@@ -722,3 +722,28 @@ def test_a_hydrogen_leaves_with_its_distant_carbon(gate, gap):
     else:
         with pytest.raises(checks.Difference, match="omission of H7"):
             _dropped_from_methane(more, [6, 7])
+
+
+@pytest.mark.parametrize(
+    ("symbols", "gap", "is_known"),
+    [("FF", 1.3, True), ("SeSe", 1.95, True), ("SeSe", 2.3, False)],
+)
+def test_one_of_two_positions_can_be_left_out(gate, symbols, gap, is_known):
+    """Both atoms are bonded to phosphorus. A Se-Se bond is no evidence."""
+    import crystal_checks as checks
+
+    symbol = symbols[: len(symbols) // 2]
+    side = 1.55 if symbol == "F" else 2.2
+    x = np.sqrt(side**2 - gap**2 / 4)
+    points = [[0, 0, 0], [x, gap / 2, 0], [x, -gap / 2, 0]]
+    sites = [
+        (f"{element}{i}", element, np.array(point) / 10)
+        for i, (element, point) in enumerate(
+            zip(["P", symbol, symbol], points, strict=True)
+        )
+    ]
+    if is_known:
+        checks._omissions(checks.Lattice.cubic(10), sites, {}, [0, 1])
+    else:
+        with pytest.raises(checks.Difference, match="omission of Se2"):
+            checks._omissions(checks.Lattice.cubic(10), sites, {}, [0, 1])

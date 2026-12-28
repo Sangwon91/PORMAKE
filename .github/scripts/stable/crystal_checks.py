@@ -110,18 +110,37 @@ def _match(expected, actual, cell, tolerance):
 
 
 def _crowded(near, symbols, radii):
-    """Return the neighbors of every carbon that has more than four.
+    """Return the neighbors of every C or F that has too many of them.
 
     The hydrogens of two alternative groups can share one carbon. It then
     has a fifth neighbor: S at 1.98 Å in 19170N2, Cl at 2.01 Å in 20441N3.
-    So allow 0.3 Å more than the radii, except for metals.
+    A fluorine has a second one beside phosphorus, another F at 1.30 Å in
+    GIWCOF. So allow 0.3 Å more than the radii, except for metals.
     """
+    most = {"C": 4, "F": 1}
     around = defaultdict(set)
     for i, j, _, length in near:
         margin = 0 if Element(symbols[j]).is_metal else 0.3
-        if symbols[i] == "C" and length < radii[i] + radii[j] + margin:
+        if symbols[i] in most and length < radii[i] + radii[j] + margin:
             around[i].add(j)
-    return {j for found in around.values() if len(found) > 4 for j in found}
+    crowded = [
+        i for i, found in around.items() if len(found) > most[symbols[i]]
+    ]
+    return {j for i in crowded for j in (i, *around[i])}
+
+
+def _closest(one, other, total):
+    """Return the length below which two atoms cannot both be there.
+
+    Multiple bonds between C, N and O are as short as 80% of the radii.
+    Two atoms of any other element have no such bond. In DACSEI two
+    positions of Se are 1.95 Å apart, while a Se-Se bond has 2.3 Å.
+    """
+    if one != other:
+        return 0.8 * total
+    return {"H": 1.2, "C": 0.8 * total, "N": 0.8 * total, "O": 0.8 * total}.get(
+        one, 0.9 * total
+    )
 
 
 def _alternatives(structure, symbols, missing):
@@ -142,8 +161,7 @@ def _alternatives(structure, symbols, missing):
     evidence = _crowded(near, symbols, radii)
     for i, j, _, length in near:
         total = radii[i] + radii[j]
-        minimum = 1.2 if symbols[i] == symbols[j] == "H" else 0.8 * total
-        if length < minimum:
+        if length < _closest(symbols[i], symbols[j], total):
             evidence.add(i)
         if length < total + 0.12 and i in missing and j in missing:
             graph.add_edge(i, j)
