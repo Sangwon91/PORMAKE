@@ -1,7 +1,7 @@
 """Compare a proposed bond with the cuts at its two ends."""
 
-from collections import Counter
-from collections.abc import Iterable
+from collections import Counter, defaultdict
+from collections.abc import Iterable, Sequence
 from typing import NamedTuple
 
 import numpy as np
@@ -18,6 +18,8 @@ class End(NamedTuple):
 
     own: str
     partner: str = ""
+    copies: tuple[str, ...] = ()
+    holder: tuple[int, int] | None = None
 
     def difference(self, other: "End") -> tuple[int, int]:
         """Count changes of element first, then of other neighbors."""
@@ -40,7 +42,16 @@ class Point(NamedTuple):
     counts: tuple[int, ...]
 
 
-def points_of(block: Block) -> list[Point]:
+def _holders(block: Block) -> Sequence[Sequence[int]]:
+    """Atoms at each point in holder order, excluding open ends."""
+    match block:
+        case BuildingBlock():
+            return block.holders
+        case PeriodicBlock():
+            return [[i] if i >= 0 else [] for i in block.anchors.tolist()]
+
+
+def points_of(block: Block, *, slot: int | None = None) -> list[Point]:
     """Describe the points in block order, their ends in holder order."""
     atoms = block.atoms
     records = atoms.arrays.get(PARTNERS)
@@ -54,24 +65,32 @@ def points_of(block: Block) -> list[Point]:
         elif atoms.numbers[i] or atoms.numbers[j]:
             x, atom = (i, j) if not atoms.numbers[i] else (j, i)
             listed[x].append(atom)
-    match block:
-        case BuildingBlock():
-            holders = block.holders
-        case PeriodicBlock():
-            holders = [[i] for i in block.anchors.tolist()]
+    holders = _holders(block)
     result = []
     for x, held in zip(block.connection_point_indices, holders, strict=True):
         saved = str(records[x]) if records is not None else ""
         own = [surroundings(symbols[i], neighbors[i]) for i in held if i >= 0]
-        ends = _restore(own, saved, listed[x])
+        raw = _restore(own, saved, listed[x])
+        ends = tuple(
+            _in_slot(end, slot, i) for end, i in zip(raw, held, strict=True)
+        )
         counts = tuple(sorted(Counter(held).values(), reverse=True))
         result.append(Point(ends, counts))
     return result
 
 
+def _in_slot(end: End, slot: int | None, atom: int) -> End:
+    """Only reporting needs the other copies and which atom holds a bond."""
+    first, *others = end.partner.split("~")
+    if slot is None or not first:
+        return End(end.own, first)
+    return End(end.own, first, (element(first), *others), (slot, atom))
+
+
 def _restore(own: list[str], saved: str, listed: list[int]) -> tuple[End, ...]:
     """Put the recorded bonds in holder order, even after renumbering."""
-    partners = [pair.split("-")[1] for pair in saved.split(",") if pair]
+    pairs = [pair.split("-") for pair in saved.split(",") if pair]
+    partners = [pair[1] for pair in pairs]
     # Someone who edits a block can give a point other bonds. The record
     # then no longer says which atom had which partner.
     if len(partners) != len(own):
@@ -79,6 +98,15 @@ def _restore(own: list[str], saved: str, listed: list[int]) -> tuple[End, ...]:
     # Entries follow the bonds to this X. Holders follow atom numbers.
     if len(partners) > 1:
         order = sorted(range(len(listed)), key=listed.__getitem__)
+        # Recover differing elements even if the file's bond lines moved.
+        # For equivalent atoms only their order in the list distinguishes them.
+        expected = [element(pairs[i][0]) for i in order]
+        actual = list(map(element, own))
+        if sorted(expected) == sorted(actual):
+            by_element: dict[str, list[int]] = defaultdict(list)
+            for i in reversed(order):
+                by_element[element(pairs[i][0])].append(i)
+            order = [by_element[s].pop() for s in actual]
         partners = [partners[i] for i in order]
     return tuple(map(End, own, partners))
 
@@ -97,7 +125,7 @@ def differences(a: Point, b: Point) -> NDArray[np.int64]:
 
 
 def on_bonds(
-    point: Point, holders: list[int], actual: list[int], others: list[str]
+    point: Point, holders: Sequence[int], actual: list[int], others: list[str]
 ) -> list[End]:
     """Match repeated occurrences of one holder to its actual neighbors."""
     if len(holders) == 1:
@@ -116,17 +144,100 @@ def on_bonds(
     return [point.ends[k] for k in order]
 
 
+def paired_ends(
+    one: Block,
+    first: Point,
+    p: int,
+    other: Block,
+    second: Point,
+    q: int,
+    pairs: list[tuple[int, int]],
+) -> list[tuple[End, End]]:
+    """Pair the remembered ends in the order of the actual bonds."""
+    if (
+        one.caps is not None
+        or other.caps is not None
+        or not first.ends
+        or not second.ends
+        or not pairs
+    ):
+        return []
+    if len(first.ends) == len(second.ends) == 1:
+        return [(first.ends[0], second.ends[0])]
+    left, right = _holders(one)[p], _holders(other)[q]
+    xs, ys = map(list, zip(*pairs, strict=True))
+    ends = on_bonds(first, left, xs, [other.atoms[y].symbol for y in ys])
+    partners = on_bonds(second, right, ys, [one.atoms[x].symbol for x in xs])
+    return list(zip(ends, partners, strict=True))
+
+
+def _originals(
+    bonds: list[tuple[End, End]],
+) -> dict[tuple[int, int], str]:
+    """Match actual neighbors to the distribution on equivalent source atoms.
+
+    A unit can stand for, e.g., equal numbers of Ag bonded to two C and
+    Ag bonded to two N. An exchange between them can leave the totals
+    unchanged. Compare sets of neighbors of individual atoms first.
+    """
+    atoms = defaultdict(list)
+    for k, pair in enumerate(bonds):
+        for side, end in enumerate(pair):
+            if end.holder is not None:
+                atoms[end.holder].append((k, side))
+    groups = defaultdict(list)
+    for entries in atoms.values():
+        copies = [bonds[k][s].copies for k, s in entries]
+        size = max(map(len, copies))
+        columns = [c * size if len(c) == 1 else c for c in copies]
+        wanted = tuple(
+            sorted(tuple(sorted(row)) for row in zip(*columns, strict=True))
+        )
+        actual = tuple(sorted(element(bonds[k][1 - s].own) for k, s in entries))
+        own = bonds[entries[0][0]][entries[0][1]].own
+        groups[own, wanted].append((actual, entries))
+    original = {}
+    for (_, wanted), observed in groups.items():
+        counts = Counter(wanted)
+        n, m = len(observed), len(wanted)
+        # A smaller cell, a different net or a vacancy need not admit
+        # the original proportions. Then accept any known environment.
+        exact = all(count * n % m == 0 for count in counts.values())
+        left = {w: c * n // m for w, c in counts.items()}
+        for actual, entries in sorted(
+            observed, key=lambda item: item[0] not in counts
+        ):
+            best = min(
+                (w for w in left if not exact or left[w]),
+                key=lambda w: (Counter(w) - Counter(actual)).total(),
+            )
+            left[best] -= 1
+            missing = list(best)
+            changed = []
+            for k, s in entries:
+                symbol = element(bonds[k][1 - s].own)
+                if symbol in missing:
+                    missing.remove(symbol)
+                    original[k, s] = symbol
+                else:
+                    changed.append((k, s))
+            original.update(zip(changed, missing, strict=True))
+    return original
+
+
 def describe_changes(
     bonds: Iterable[tuple[End, End]], *, periodic: bool = False
 ) -> list[str]:
     """Name each changed bond once, even if both blocks record the cut."""
     changes: Counter[tuple[str, str]] = Counter()
-    for a, b in bonds:
-        old = {
-            _bond(here.own, here.partner)
-            for here, there in ((a, b), (b, a))
-            if here.difference(there)[0]
-        }
+    pairs = list(bonds)
+    original = _originals(pairs)
+    for k, (a, b) in enumerate(pairs):
+        old = set()
+        for s, (here, there) in enumerate(((a, b), (b, a))):
+            expected = original.get((k, s), here.partner)
+            if expected and element(expected) != element(there.own):
+                old.add(_bond(here.own, expected))
         if old:
             changes[_bond(a.own, b.own), " and ".join(sorted(old))] += 1
     if not changes:
@@ -136,6 +247,8 @@ def describe_changes(
         for (new, old), count in sorted(changes.items())
     )
     advice = "Use parts.build() to keep the bonds of the original crystal"
+    if any(len(end.copies) > 1 for pair in pairs for end in pair):
+        details += ". One block represents copies with different partners"
     if not periodic:
         advice += " or specify permutations to choose the connections"
     return [

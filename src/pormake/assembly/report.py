@@ -14,7 +14,7 @@ from ..blocks.building_block import BuildingBlock
 from ..nets.topology import Topology
 from ..platform.log import logger
 from .bond_lengths import describe_odd_lengths
-from .bond_partners import End, describe_changes, on_bonds, points_of
+from .bond_partners import End, describe_changes, paired_ends, points_of
 from .cells import Structure
 from .donors import describe_carbon_on_metals
 from .doubts import NO_ROOM
@@ -138,28 +138,20 @@ def describe_doubts(
 def _changes(structure: Structure, draft: Draft) -> list[str]:
     """Compare both ends of the bonds actually made, after exchanges."""
     blocks = draft.located_bbs
-    points = {i: points_of(b) for i, b in enumerate(blocks) if b is not None}
+    points = {
+        i: points_of(b, slot=i) for i, b in enumerate(blocks) if b is not None
+    }
     bonds: list[tuple[End, End]] = []
     for i, p, j, q, image in list_joints(
         structure.task.edges, blocks, draft.permutations
     ):
-        a, b = points[i][p].ends, points[j][q].ends
-        if not a or not b:
-            continue
-        if len(a) == len(b) == 1:
-            bonds.append((a[0], b[0]))
-            continue
         one, other = filled(blocks, i), filled(blocks, j)
-        left, right = list(one.holders[p]), list(other.holders[q])
+        if not points[i][p].ends or not points[j][q].ends:
+            continue
         pairs = join(one, p, other, q, image @ draft.atoms.cell.array)
-        xs, ys = map(list, zip(*pairs, strict=True))
-        ends = on_bonds(
-            points[i][p], left, xs, [other.atoms[y].symbol for y in ys]
+        bonds.extend(
+            paired_ends(one, points[i][p], p, other, points[j][q], q, pairs)
         )
-        partners = on_bonds(
-            points[j][q], right, ys, [one.atoms[x].symbol for x in xs]
-        )
-        bonds.extend(zip(ends, partners, strict=True))
     return describe_changes(bonds)
 
 

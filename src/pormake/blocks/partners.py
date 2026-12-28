@@ -37,27 +37,80 @@ def _store(atoms: ase.Atoms, points: Sequence[str]) -> None:
     atoms.new_array(PARTNERS, records)
 
 
-def read_partners(atoms: ase.Atoms, comment: str) -> None:
-    """Read and check the optional entry in the second line of a block."""
-    for word in comment.split():
-        if word.startswith(PARTNERS + "="):
-            points = word.split("=", 1)[1].split("/")
-            for point in points:
-                for pair in point.split(","):
-                    ends = pair.split("-")
-                    if len(ends) != 2 or any(
-                        not atomic_numbers.get(s)
-                        for end in ends
-                        for s in end.split(".")
-                    ):
-                        raise ValueError(f"Invalid pair of partners: {pair}")
-            _store(atoms, points)
+def _counts(
+    atoms: ase.Atoms,
+    bonds: Iterable[Iterable[int]] | None,
+    several: bool,
+) -> list[int]:
+    """Count the bonds used at each X, including older single-bond files."""
+    counts = [0] * len(atoms)
+    if bonds is not None:
+        for i, j in bonds:
+            if atoms.numbers[i] or atoms.numbers[j]:
+                counts[i] += 1
+                counts[j] += 1
+    return [
+        1 if bonds is None else counts[i] if several else min(counts[i], 1)
+        for i in np.flatnonzero(atoms.numbers == 0)
+    ]
 
 
-def with_partners(atoms: ase.Atoms, comment: str) -> str:
-    """Add the partners in file order if the block came from a crystal."""
-    if PARTNERS in atoms.arrays:
-        points = atoms.arrays[PARTNERS][atoms.numbers == 0]
-        if len(points):
-            return f"{comment} {PARTNERS}={'/'.join(points)}"
+def read_partners(
+    atoms: ase.Atoms,
+    comment: str,
+    bonds: Iterable[Iterable[int]] | None,
+    several: bool,
+) -> None:
+    """Read the optional record. An empty point carries no information."""
+    entries = [
+        word for word in comment.split() if word.startswith(PARTNERS + "=")
+    ]
+    if not entries:
+        return
+    error = (
+        f"Invalid bond partners. Remove {PARTNERS}= or give one pair per "
+        "bond and one group per X."
+    )
+    points = entries[0].split("=", 1)[1].split("/")
+    counts = _counts(atoms, bonds, several)
+    if len(entries) != 1 or len(points) != len(counts):
+        raise ValueError(error)
+    copies = set()
+    for point, count in zip(points, counts, strict=True):
+        if not point:
+            continue
+        pairs = point.split(",")
+        if len(pairs) != count:
+            raise ValueError(error)
+        for pair in pairs:
+            own, _, partner = pair.partition("-")
+            if "~" in partner:
+                copies.add(partner.count("~"))
+            if "~" in own or any(
+                not atomic_numbers.get(s)
+                for s in (own + "." + partner.replace("~", ".")).split(".")
+            ):
+                raise ValueError(error)
+    if len(copies) > 1:
+        raise ValueError(error)
+    _store(atoms, points)
+
+
+def with_partners(
+    atoms: ase.Atoms,
+    comment: str,
+    bonds: Iterable[Iterable[int]],
+    several: bool,
+) -> str:
+    """Omit records that no longer describe the number of bonds written."""
+    if PARTNERS not in atoms.arrays:
+        return comment
+    saved = atoms.arrays[PARTNERS][atoms.numbers == 0]
+    counts = _counts(atoms, bonds, several)
+    points = [
+        p if len(p.split(",")) == n else ""
+        for p, n in zip(saved, counts, strict=True)
+    ]
+    if any(points):
+        return f"{comment} {PARTNERS}={'/'.join(points)}"
     return comment

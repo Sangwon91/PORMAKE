@@ -90,7 +90,7 @@ PORMAKE does not know which defects, how many interpenetrating nets, or which st
 | Ranks the blocks that could take the place of a unit | 1.0 | `Decomposition.rank_blocks` | | Find the best | [Taking a crystal apart](examples.md#14-taking-a-crystal-apart) |
 | Cuts by another convention, or at bonds that you choose | 1.0 | `decompose(convention=)`, `Decomposition.nets`, `decompose(block=)`, `cut_blocks` | | Nets under other conventions, Cut by hand | [Taking a crystal apart](examples.md#14-taking-a-crystal-apart) |
 | Reads disordered and incomplete files | 1.0 | `decompose(ambiguous=)`, `decompose(solvent=)`, `decompose(hydrogen=)`, `decompose(bonds=)`, `decompose(hydrogen_bonds=)`, `DecompositionError` | | More options | [Taking a crystal apart](examples.md#14-taking-a-crystal-apart) |
-| Saves the net and blocks with the partners at each cut | 1.0 | `Decomposition.write` | | Download all | [Taking a crystal apart](examples.md#14-taking-a-crystal-apart) |
+| Saves the net and blocks with the partners of all copies at each cut | 1.0 | `Decomposition.write` | | Download all | [Taking a crystal apart](examples.md#14-taking-a-crystal-apart) |
 
 ## 6. Can I work without a script, or with thousands of structures?
 

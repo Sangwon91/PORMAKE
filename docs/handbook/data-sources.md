@@ -212,9 +212,14 @@ comment. For example, `pormake_partners=C.N-Fe/N.C-Cu` says that the carbon
 of a cyanide was bonded to iron and the nitrogen to copper. Dots introduce
 the other neighbors of each atom within its block, in alphabetical order.
 Slashes separate points in the order of the `X` atoms. Commas separate
-bonds at one point in the order of the bond list. Keep those orders together
-when editing a file. Older readers ignore this entry. Older files and the
-bundled blocks give no preference for partners.
+bonds at one point in the order of the bond list. An empty group means
+that a point has no record. In `Ag-C~N` the representative copy had a C
+neighbor and a second copy had N. Further elements after `~` give the
+partners in the remaining copies, always in the same order.
+When editing a file, keep the bonds and entries in the same order,
+especially for two atoms of the same element. Remove the entry if the
+original cuts no longer apply. Older files and the bundled blocks give
+no preference for partners.
 
 A partial charge can follow the coordinates as a fifth value in the line.
 

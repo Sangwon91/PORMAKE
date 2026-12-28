@@ -506,12 +506,41 @@ def block_of(
 
 
 def _partners(
-    graph: BondGraph, fragment: Fragment, kinds: Sequence[str]
+    graph: BondGraph,
+    parts: Sequence[Part],
+    members: Sequence[Member],
+    kinds: Sequence[str],
 ) -> Iterator[tuple[int, str, str]]:
-    """Follow the cuts of the representative copy in bond order."""
-    for point, end in zip(fragment.point_of, fragment.ends, strict=True):
-        pair = graph.bonds[end.bond][:2]
-        yield point, kinds[pair[end.side]], kinds[pair[1 - end.side]]
+    """Align the cuts of every copy to the atoms and points of the block."""
+    copies = []
+    for member in members:
+        fragment = parts[member.part].fragments[member.fragment]
+        atoms = {atom: i for i, atom in enumerate(member.atoms.tolist())}
+        points = np.argsort(member.points)
+        cuts = {}
+        counts: Counter[tuple[int, int]] = Counter()
+        for p, end in zip(fragment.point_of, fragment.ends, strict=True):
+            pair = graph.bonds[end.bond][:2]
+            atom = pair[end.side]
+            key = (int(points[p]), atoms[atom])
+            cuts[*key, counts[key]] = kinds[atom], kinds[pair[1 - end.side]]
+            counts[key] += 1
+        copies.append(cuts)
+    varying = {
+        key[1]
+        for key, (_, partner) in copies[0].items()
+        if any(
+            copy[key][1].partition(".")[0] != partner.partition(".")[0]
+            for copy in copies[1:]
+        )
+    }
+    for key, (own, partner) in copies[0].items():
+        # Repeated neighbors of the same atom can trade places. Only the
+        # set of its partners in each copy will be compared.
+        if key[1] in varying:
+            others = [copy[key][1].partition(".")[0] for copy in copies[1:]]
+            partner = "~".join([partner, *others])
+        yield key[0], own, partner
 
 
 def find_units(
@@ -575,11 +604,9 @@ def find_units(
         for k, (shape, members) in enumerate(shapes):
             name = family + (_letters(k) if len(shapes) > 1 else "")
             block = block_of(name, shape)
-            first = members[0]
-            fragment = parts[first.part].fragments[first.fragment]
             remember(
                 block.atoms,
-                _partners(crystal.graph, fragment, kinds_of_atoms),
+                _partners(crystal.graph, parts, members, kinds_of_atoms),
             )
             units.append(
                 Unit(

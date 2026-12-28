@@ -333,16 +333,20 @@ topology for the recipe, with a node for each linker in the chain. This leaves
 the slot of the whole chain in `parts.net.topology` intact.
 
 The net says who is next to whom. To choose which end of a cyanide faces a
-metal, the builder can also use the bonds recorded on the blocks. If the metal
-was bonded to N, it prefers the N end even on a new linker. Among N atoms,
-it prefers one with the same neighbors inside the linker. An explicit
-permutation takes precedence. The log and `find_doubts` list bonds where a
-partner element changed. A change of surroundings alone needs no warning.
+metal, the builder first looks for orientations that fit the net about
+equally well. If the metal was bonded to N, it prefers the N end even on
+a new linker. Among N atoms, it prefers one with the same neighbors inside
+the linker. An explicit permutation takes precedence. The log and
+`find_doubts` list changes of partner element. A cap or a change of
+surroundings alone needs no warning.
 
-Each unit records the cuts of its representative copy. Other copies in the
-same crystal can have different partners, and two atoms can have the same
-surroundings. Use `parts.build()` to keep the assignment of every bond in
-the crystal.
+The representative copy guides the choice of orientation. Other copies of
+the same unit can have different partners. Where the same metal had two C
+neighbors in half the copies and two N neighbors in the rest, the builder
+checks those proportions. One C and one N at every metal would change bonds
+in both directions. If a different net has too few copies to keep the
+proportions, any recorded set of neighbors is accepted. Use `parts.build()`
+to keep the assignment of every bond in the crystal.
 
 A **proof** consists of five **checks**. The first two say whether the decomposition is
 right. The blocks are laid back into the crystal, where they have to hold every atom and bond

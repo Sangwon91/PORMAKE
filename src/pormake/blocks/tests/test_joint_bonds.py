@@ -45,3 +45,20 @@ def test_invalid_partners_are_refused(tmp_path, partners):
     )
     with pytest.raises(ValueError, match="partners"):
         pm.BuildingBlock(path)
+
+
+@pytest.mark.parametrize("text", ["Fe-N pormake_partners=Fe-O", "Fe-N,Fe-O"])
+def test_bad_records_are_refused_when_read(tmp_path, text):
+    path = tmp_path / "iron.xyz"
+    path.write_text(f"2\npormake_partners={text}\nFe 0 0 0\nX 1 0 0\n0 1 S\n")
+    with pytest.raises(ValueError, match="Remove"):
+        pm.BuildingBlock(path)
+
+
+def test_a_point_can_have_no_record(tmp_path):
+    path = tmp_path / "iron.xyz"
+    path.write_text(
+        "3\npormake_partners=Fe-N/\nFe 0 0 0\nX 1 0 0\nX -1 0 0\n0 1 S\n0 2 S\n"
+    )
+    pm.BuildingBlock(path).write(path)
+    assert "pormake_partners=Fe-N/" in path.read_text().splitlines()[1]
