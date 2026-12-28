@@ -53,6 +53,10 @@ SAME_LENGTH = 1e-3
 # place. Rounding errors are smaller, and other blocks are farther apart.
 SAME_PLACE = 1e-6
 
+# If the squares of all fractional vectors between joined blocks add up to
+# less than this, all are zero but for rounding errors.
+CLOSED = 1e-12
+
 
 class JointNet(NetSlots):
     """Blocks as nodes and joints as edges.
@@ -106,6 +110,10 @@ class JointNet(NetSlots):
         # blocks, the one with this metric is the largest. Moving the blocks
         # away from the mean of their neighbors makes that sum larger.
         spread, axes = np.linalg.eigh(vectors.T @ vectors)
+        if spread[-1] < CLOSED:
+            # Nothing repeats, as in a cage. Then all vectors are zero.
+            self._stay_closed(x, placed)
+            return
         flat = spread < 1e-9 * spread[-1]
         self.layers, self.connected = axes[:, flat].T, axes[:, ~flat].T
         spread[flat] = spread[-1]
@@ -119,6 +127,22 @@ class JointNet(NetSlots):
         self.is_simple = bool(lengths.min() > 10 * self.tolerance)
         if self.parts.any():
             self._place(x + self._shifts(x, placed), self.tolerance)
+
+    def _stay_closed(
+        self, x: NDArray[np.float64], placed: NDArray[np.float64]
+    ) -> None:
+        """Describe closed parts, of which each has all blocks at one place.
+
+        The joints tell nothing about the cell and which blocks are
+        equivalent. So no direction is connected and no block has a place of
+        its own.
+        """
+        self.layers, self.connected = np.eye(3), np.empty((0, 3))
+        self.cell = np.eye(3)
+        self.is_simple = False
+        self._place(x, SAME_PLACE)
+        if self.parts.any():
+            self._place(x + self._shifts(x, placed), SAME_PLACE)
 
     def _place(self, x: NDArray[np.float64], tolerance: float) -> None:
         """Set the positions and how far apart equal ones may be."""
@@ -342,6 +366,8 @@ def _metric(net: JointNet, cell: NDArray[np.float64]) -> NDArray[np.float64]:
     """
     if not len(net.layers):
         return net.cell @ net.cell.T
+    if not len(net.connected):
+        return cell @ cell.T
     vectors = net.vectors()
     normals = net.layers @ np.linalg.inv(cell).T
     apart = np.linalg.svd(normals)[2][: len(normals)] @ np.linalg.inv(cell)

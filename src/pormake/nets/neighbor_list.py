@@ -168,9 +168,9 @@ def covalent_neighbor_list(
     Wraps :func:`ase.neighborlist.neighbor_list` using per-atom cutoffs
     derived from ASE's natural (covalent) radii, scaled by ``scale`` so
     that atoms within roughly bonding distance are treated as
-    neighbors. Selected species or indices can be excluded from bonding
-    by zeroing their cutoff, which is useful for ignoring connection
-    markers or specific atoms when inferring molecular bonds.
+    neighbors. Selected species or indices can be excluded from bonding,
+    which is useful for ignoring connection markers or specific atoms when
+    inferring molecular bonds.
 
     Parameters
     ----------
@@ -189,18 +189,13 @@ def covalent_neighbor_list(
         The ``("ijD")`` neighbor-list arrays: first-atom indices,
         second-atom indices, and the distance vectors between them.
     """
-    cutoffs = natural_cutoffs(atoms)
-    cutoffs = [scale * c for c in cutoffs]
-    # Remove radii to neglect them.
-    species_indices = [
-        i for i, a in enumerate(atoms) if a.symbol in neglected_species
-    ]
-
-    for i in [*neglected_indices, *species_indices]:
-        cutoffs[i] = 0.0
-
+    cutoffs = [scale * c for c in natural_cutoffs(atoms)]
     first: NDArray[np.int64]
     second: NDArray[np.int64]
     vectors: NDArray[np.float64]
     first, second, vectors = neighbor_list("ijD", atoms, cutoff=cutoffs)
-    return first, second, vectors
+    # Without a radius, an atom would still be within that of the other one.
+    is_kept = ~np.isin(atoms.get_chemical_symbols(), list(neglected_species))
+    is_kept[list(neglected_indices)] = False
+    pairs = is_kept[first] & is_kept[second]
+    return first[pairs], second[pairs], vectors[pairs]

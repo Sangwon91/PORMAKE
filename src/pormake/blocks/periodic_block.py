@@ -45,6 +45,7 @@ from ..platform.input_checks import (
     check_atoms,
     check_positions,
     check_type,
+    read_bond_types,
     read_bonds,
     read_turn,
 )
@@ -166,7 +167,8 @@ class PeriodicBlock:
         bonds : array_like of int, shape (n_bonds, 2), optional
             Bonded pairs. Found from the distances if omitted.
         bond_types : list of str, optional
-            Type of each bond, single bonds if omitted.
+            Type of each bond, single bonds if omitted. As for
+            :meth:`BuildingBlock.from_atoms`.
         may_be_open : bool, optional
             Whether a connection point may have no atom. Such a block can only
             take the place of a missing one.
@@ -225,7 +227,7 @@ class PeriodicBlock:
         if bonds is None:
             bonds = _find_bonds(atoms)
         self.bonds = read_bonds(bonds, len(atoms), name)
-        self.bond_types = list(bond_types or ["S"] * len(self.bonds))
+        self.bond_types = read_bond_types(bond_types, len(self.bonds), name)
         self.bond_vectors = _nearest_images(atoms, self.bonds)
         for point in self.connection_point_indices:
             n = np.count_nonzero(self.bonds == point)

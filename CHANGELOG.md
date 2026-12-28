@@ -600,6 +600,14 @@ the older decomposer. Please check these points:
   what is needed and how to get it.
 - `Topology.write_cif` wrote a useless file for a `scale` of zero, below zero or `nan`. It refuses
   such a value now.
+- `Topology.get_edge_length` says so if the slot is a node. Before, it stopped with "too many values
+  to unpack".
+- `utils.covalent_neighbor_list` still returned the bonds of an atom in `neglected_species` or
+  `neglected_indices` if it was within the radius of the other atom alone, as connection points are.
+- `Scaler` refuses a `length_weight` below zero, `nan` and infinity. Such a number ended in an error of
+  SciPy, or in a structure without a meaning.
+- The comments of a CIF file show the type of an edge as `(0, 1)` and no longer as
+  `(np.int64(0), np.int64(1))`.
 - `write_cif` stopped with an `IndexError` if atoms had been removed from a framework but not their
   bonds, and wrote files that no program can read if an atom had no position or the cell no volume.
   It now raises a `ValueError` that names the bond or atom and says what to do. A negative number

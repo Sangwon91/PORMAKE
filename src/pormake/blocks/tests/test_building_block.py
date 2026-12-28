@@ -165,10 +165,25 @@ def test_block_from_atoms_is_independent_and_finds_bonds(database):
     assert block.atoms.positions[0, 0] == pytest.approx(
         original.atoms.positions[0, 0] + 1.0
     )
-    with pytest.raises(ValueError, match="1 types were given for 2 bonds"):
+    with pytest.raises(ValueError, match="1 bond types were given for 2 bonds"):
         pormake.BuildingBlock.from_atoms(
             original.atoms, "x", [(0, 1), (1, 2)], ["S"]
         )
+
+
+@pytest.mark.parametrize("wrong", ["", "one half", 1, None])
+def test_a_bond_type_that_no_file_can_hold_is_refused(wrong):
+    """The columns of the file would no longer be bonds."""
+    atoms = ase.Atoms("XCX", [(0, 0, -0.75), (0, 0, 0), (0, 0, 0.75)])
+    bonds, types = [(0, 1), (1, 2)], ["S", wrong]
+    with pytest.raises(ValueError, match="type of bond 1 must be one word"):
+        pormake.BuildingBlock.from_atoms(atoms, "x", bonds, types)
+    with pytest.raises(ValueError, match="bond_types needs an explicit list"):
+        pormake.BuildingBlock.from_atoms(atoms, "x", bond_types=types)
+    rod = ase.Atoms("CX", [(0, 0, 0), (0.75, 0, 0)], cell=[9, 9, 2])
+    rod.pbc = (False, False, True)
+    with pytest.raises(ValueError, match="type of bond 0 must be one word"):
+        pormake.PeriodicBlock.from_atoms(rod, "x", [(0, 1)], [wrong])
 
 
 @pytest.mark.parametrize("charged", [False, True])

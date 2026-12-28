@@ -126,9 +126,10 @@ class Library:
     Parameters
     ----------
     folder : str or pathlib.Path
-        Where the library is or will be. The finite blocks are in its folder
-        ``blocks``, which ``Database(bb_dir=...)`` can read, and rods and sheets
-        in ``periodic_blocks``.
+        Where the library is or will be. Its folder ``blocks`` has the finite
+        blocks that do not come with PORMAKE, and ``Database(bb_dir=...)`` can
+        read it. Rods and sheets are in ``periodic_blocks``. A block that
+        comes with PORMAKE has no file, and ``Database()`` has it by its name.
 
     Attributes
     ----------
@@ -486,7 +487,8 @@ class Library:
 
     def _write(self, entry: Entry) -> None:
         """Add a line to the index."""
-        self.folder.mkdir(parents=True, exist_ok=True)
+        for name in _FOLDERS.values():
+            (self.folder / name).mkdir(parents=True, exist_ok=True)
         path = self.folder / _INDEX
         line = json.dumps(entry, ensure_ascii=False) + "\n"
         with path.open("ab+") as file:

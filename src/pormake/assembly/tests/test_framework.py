@@ -458,3 +458,19 @@ def test_a_framework_of_unknown_origin_can_be_written(tmp_path, missing):
     path = tmp_path / "unknown.cif"
     given.write_cif(path)
     assert len(written_bonds(path)) == 1
+
+
+def test_the_comments_of_a_file_say_which_block_is_in_which_slot(tmp_path):
+    """People read them, so types are plain numbers."""
+    database = pormake.Database()
+    node, linker = database.get_bb("N16"), database.get_bb("E14")
+    built = pormake.Builder().build_by_type(
+        database.get_topo("pcu"),
+        {0: node},
+        {(0, 0): linker},
+        max_enlarged_atoms=0,
+    )
+    built.write_cif(tmp_path / "pcu.cif")
+    text = (tmp_path / "pcu.cif").read_text("utf-8")
+    assert f"Node 0, Type 0, {node}" in text
+    assert f"Edge 3, Type (0, 0), {linker}" in text

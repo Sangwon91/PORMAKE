@@ -22,7 +22,12 @@ from ase.neighborlist import natural_cutoffs
 from numpy.typing import ArrayLike, NDArray
 
 from ..platform.cif import write_molecule_cif
-from ..platform.input_checks import check_atoms, read_bonds, read_turn
+from ..platform.input_checks import (
+    check_atoms,
+    read_bond_types,
+    read_bonds,
+    read_turn,
+)
 from ..platform.local_structure import LocalStructure, Normalization
 from ..platform.log import logger
 from .block_file import (
@@ -134,7 +139,9 @@ class BuildingBlock:
             Pairs of bonded atom indices. By default, bonds are inferred from
             interatomic distances.
         bond_types : sequence of str, optional
-            One label per bond, by default ``"S"``.
+            One word per bond, by default ``"S"`` for a single bond. ``"D"``
+            is a double, ``"T"`` a triple and ``"A"`` an aromatic one. They
+            are only written to files.
         joint_bonds : bool, optional
             Use every listed bond to an X atom, see :attr:`holders`.
 
@@ -162,13 +169,11 @@ class BuildingBlock:
         atoms = atoms.copy()
         if joint_bonds and bonds is None:
             raise ValueError("joint_bonds needs an explicit list of bonds")
+        if bond_types is not None and bonds is None:
+            raise ValueError("bond_types needs an explicit list of bonds")
         if bonds is not None:
             bonds = read_bonds(bonds, len(atoms), name)
-            bond_types = list(bond_types or ["S"] * len(bonds))
-            if len(bonds) != len(bond_types):
-                raise ValueError(
-                    f"{len(bond_types)} types were given for {len(bonds)} bonds"
-                )
+            bond_types = read_bond_types(bond_types, len(bonds), name)
         atoms.info = {
             "name": name,
             "cpi": np.flatnonzero(atoms.symbols == "X"),

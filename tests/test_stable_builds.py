@@ -412,7 +412,16 @@ def sheets(gate):
     return (net, nodes, linker), fw
 
 
-def test_long_joints_need_a_warning(gate, sheets, tmp_path, monkeypatch):
+@pytest.mark.parametrize(
+    "warning",
+    [
+        "Bonds between blocks have an unusual length: 17 angstrom.",
+        "The unit cell is too small. The structure is not usable.",
+    ],
+)
+def test_long_joints_need_a_warning(
+    gate, sheets, tmp_path, monkeypatch, warning
+):
     """A long joint without a matching warning is a defect."""
     given, fw = sheets
     fw.atoms.positions[fw.atom_slots == 1, 2] += 15
@@ -420,11 +429,7 @@ def test_long_joints_need_a_warning(gate, sheets, tmp_path, monkeypatch):
     assert not pm.find_doubts(fw)
     with pytest.raises(gate.Defect, match="long"):
         gate.check(*given, fw, tmp_path / "bad.cif")
-    monkeypatch.setattr(
-        pm,
-        "find_doubts",
-        lambda _: ["Bonds between blocks have an unusual length: 17 angstrom."],
-    )
+    monkeypatch.setattr(pm, "find_doubts", lambda _: [warning])
     gate.check(*given, fw, tmp_path / "warned.cif")
 
 

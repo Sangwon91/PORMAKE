@@ -659,7 +659,9 @@ def _typed_bonds(block: CIFBlock) -> list[tuple[str, str, Cell, float, str]]:
         a, b, length = _image(start), _image(end), _number(length)
         if a is None or b is None or length is None:
             return []
-        bonds.append((str(i), str(j), subtract(b, a), length, str(kind)))
+        # A block file has one word for the type.
+        word = "_".join(str(kind).split()) or "S"
+        bonds.append((str(i), str(j), subtract(b, a), length, word))
     return bonds
 
 
