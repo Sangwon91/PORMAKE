@@ -396,3 +396,7 @@ def test_frameworks_with_rods_keep_their_description(inverted, caplog):
         slots + (other if inverted else mirrored),
     )
     assert new["min_contact"] == pytest.approx(new["packing"]["room"])
+    # With three copies, reversing their order swaps the last two rods.
+    if not inverted:
+        three = pm.interpenetrate(single, 3, shift=(0.3, 0.3, 0.1))
+        assert_packed(single, three)

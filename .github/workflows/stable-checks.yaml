@@ -1,0 +1,151 @@
+name: Stable checks
+
+on:
+  workflow_dispatch:
+    inputs:
+      draw:
+        description: Draw number for a measurement
+        type: number
+        default: 1
+      seed:
+        description: Trial seed (leave empty for a measurement)
+        type: string
+      errors:
+        description: Number of changes
+        type: number
+        default: 200
+      reviewed:
+        description: Optional path of the reviewed survivors in this repository
+        type: string
+      review_ref:
+        description: Branch or commit holding the review
+        type: string
+        default: main
+  workflow_call:
+    inputs:
+      seed:
+        type: string
+        required: true
+      draw:
+        type: number
+        default: 1
+      errors:
+        type: number
+        default: 200
+      reviewed:
+        type: string
+      review_ref:
+        type: string
+        default: main
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: stable-checks
+  cancel-in-progress: false
+
+env:
+  UV_NO_SYNC: "1"
+  PORMAKE_OFFLINE: "1"
+  OPENBLAS_NUM_THREADS: "1"
+  DRAW: ${{ inputs.draw }}
+  SEED: ${{ inputs.seed }}
+  ERRORS: ${{ inputs.errors }}
+  REVIEWED: ${{ inputs.reviewed }}
+
+jobs:
+  coverage:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 60
+    strategy:
+      matrix:
+        part: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12,
+               13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # The review is written later. Fetch it once so all jobs see the same file.
+      - if: matrix.part == 1 && inputs.reviewed != ''
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          ref: ${{ inputs.review_ref }}
+          path: review
+          sparse-checkout: ${{ inputs.reviewed }}
+          sparse-checkout-cone-mode: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          python-version: "3.12"
+          enable-cache: true
+      - run: make install
+      - run: make stable ARGS='checks --out parts --part ${{ matrix.part }} --draw "$$DRAW" --errors "$$ERRORS" $${SEED:+--seed "$$SEED"} $${REVIEW:+--reviewed "review/$$REVIEW"}'
+        env:
+          GH_TOKEN: ${{ matrix.part == 1 && github.token || '' }}
+          REVIEW: ${{ matrix.part == 1 && inputs.reviewed || '' }}
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: coverage-${{ matrix.part }}
+          path: parts/
+          retention-days: 7
+          if-no-files-found: error
+
+  changes:
+    needs: coverage
+    runs-on: ubuntu-22.04
+    timeout-minutes: 330
+    strategy:
+      fail-fast: false
+      matrix:
+        share: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          python-version: "3.12"
+          enable-cache: true
+      - run: make install
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: coverage-*
+          path: parts
+          merge-multiple: true
+      - run: make stable ARGS='checks --out result --coverage parts/coverage.json --share ${{ matrix.share }}/18 --draw "$$DRAW" --errors "$$ERRORS" $${SEED:+--seed "$$SEED"} $${REVIEWED:+--reviewed parts/reviewed.json}'
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: share-${{ matrix.share }}
+          path: result/share-*.json
+          if-no-files-found: error
+
+  join:
+    needs: changes
+    runs-on: ubuntu-22.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          python-version: "3.12"
+          enable-cache: true
+      - run: make install
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          path: result
+          merge-multiple: true
+      - run: make stable ARGS='checks --out result --coverage result/coverage.json --join 18 --draw "$$DRAW" --errors "$$ERRORS" $${SEED:+--seed "$$SEED"} $${REVIEWED:+--reviewed result/reviewed.json}'
+        env:
+          GH_TOKEN: ${{ github.token }}
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: outcome
+          path: |
+            result/limit-6.json
+            result/trial-6.json
+            result/survivors.json
+          if-no-files-found: error

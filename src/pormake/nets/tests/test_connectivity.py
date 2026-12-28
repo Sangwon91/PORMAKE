@@ -513,6 +513,17 @@ def test_copies_within_one_cell_are_counted():
     assert count_copies(expand(double)) == 2
 
 
+def test_images_must_agree_on_the_multiplicity_of_a_node():
+    """Near a twofold axis, only one of three pairs rounds to a single site."""
+    net = pcu(
+        space_group="P6",
+        cell=(1.0, 1.0, 1.0, 90.0, 90.0, 120.0),
+        nodes=(NetNode("V1", 6, (0.5012, 0.0006, 0.0)),),
+    )
+    with pytest.raises(NetConnectivityError, match="special position"):
+        expand(net)
+
+
 @pytest.mark.parametrize("nearest", [False, True])
 def test_six_equal_neighbors_keep_their_slots(nearest):
     """The length of the third diagonal may differ in the last bit."""
