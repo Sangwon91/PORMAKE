@@ -39,7 +39,7 @@ def checks(monkeypatch):
     import checks
 
     yield checks
-    for name in ("checks", "_changes", "limits", "record"):
+    for name in ("checks", "_changes", "limits", "record", "structures"):
         sys.modules.pop(name, None)
 
 
@@ -92,9 +92,10 @@ def test_changes_on_a_copy(tmp_path, checks, monkeypatch):
     misses[0]["reviewer"] = "Reader"
     misses[0]["reason"] = "DEFAULT is never read."
     checks.save(review, {"origin": {}, "survivors": misses})
-    reasons = checks.reviewed(review, {})
-    count, percent, notes = checks.scores(results, misses, reasons)
+    reasons, _, _ = checks.reviewed(review, {})
+    count, percent, changed, notes = checks.scores(results, misses, reasons)
     assert (count, percent) == (4, 75)
+    assert changed == 25
     assert any(
         "Reader" in note and "DEFAULT is never read." in note for note in notes
     )
@@ -364,7 +365,7 @@ def test_named_review_and_unreached_line(tmp_path, checks):
         checks.reviewed(path, {})
     row["reviewer"] = "Reader"
     checks.save(path, {"origin": {}, "survivors": [row]})
-    reasons = checks.reviewed(path, {})
+    reasons, _, _ = checks.reviewed(path, {})
     package(tmp_path)
     changes = list(checks.Source(tmp_path, MODULE).changes())
     row.update(file=MODULE, line=12, tests=[])
@@ -539,3 +540,197 @@ def test_a_cached_case_can_run_first(checks, monkeypatch, tmp_path):
         SimpleNamespace(monotonic=lambda: next(clock), sleep=lambda _: None),
     )
     assert checks.watch(child, progress, {"lookup": 0.001}) == ""
+
+
+def test_structure_cases(checks, tmp_path, monkeypatch):
+    """Test names and alternate spellings must never enter either sample."""
+    import results
+    import structures
+
+    data = tmp_path / "data"
+    data.mkdir()
+    samples = data / "samples"
+    samples.mkdir()
+    (data / "known").mkdir()
+    (data / "known/ABCDEF.cif").touch()
+    known = ["in_results.cif", "in_systems.cif"]
+    expected = []
+    for kind, size in (("mofs", 120), ("cofs", 30)):
+        names = [f"{kind}{i}.cif" for i in range(2 * size)]
+        expected.extend((kind, name) for name in names[1::2])
+        listed = ["ABCDEF01_clean.cif", *known, *names]
+        (samples / f"{kind}-development.txt").write_text("\n".join(listed))
+    assert list(structures.development(data, known)) == expected
+    monkeypatch.setattr(structures, "TESTS", tmp_path)
+    monkeypatch.setattr(results, "CASES", dict.fromkeys(known))
+    for _, name in expected:
+        (tmp_path / name).touch()
+    chosen = structures.cases([tmp_path])
+    assert len(chosen) == 210
+    assert all(name in chosen for _, name in expected)
+    recipes = structures.package()
+    assert len(set(recipes)) == 60
+    assert sum(c.kind == "nets" for c in recipes) == 40
+    assert sum(c.kind in ("rods", "sheets") for c in recipes) == 20
+    assert structures.package() == recipes
+
+
+def test_structure_origin(checks, monkeypatch, tmp_path):
+    """Reject stale evidence before opening any crystal."""
+    path = tmp_path / "old.json"
+    checks.save(path, {"origin": {"commit": "old"}, "survivors": []})
+    monkeypatch.setattr(checks, "identity", lambda _: {"commit": "new"})
+    with pytest.raises(ValueError, match="another commit"):
+        checks.main(
+            ["--try", str(path), "--out", str(tmp_path), "--crystals", "."]
+        )
+
+
+def test_structure_scores(checks, tmp_path, monkeypatch):
+    """The replacement for an excused error can itself escape the tests."""
+    package(tmp_path)
+    monkeypatch.setattr(checks.record, "ROOT", tmp_path)
+    edits = list(checks.Source(tmp_path, MODULE).changes())[:6]
+    results = dict.fromkeys(edits, "")
+    results[edits[-1]] = "exit 1"
+    names = {(MODULE, c.line): {"a"} for c in edits}
+    tests = checks.Tests({"a": 1}, names, 100)
+    rows = checks.survivors(results, tests, tmp_path)
+    rows[0].update(reviewer="A", reason="unused")
+    rows[0]["structure"] = {"result": "same"}
+    rows[1]["structure"] = {"result": "same"}
+    rows[2]["structure"] = {"result": "unreached"}
+    rows[3]["structure"] = {
+        "result": "changed",
+        "case": "example",
+        "why": "cell",
+    }
+    review = tmp_path / "review.json"
+    scope = {"commit": "a", "folders": [], "seed": checks.SEED, "errors": 200}
+    checks.save(review, {"origin": scope, "survivors": rows[:4]})
+    monkeypatch.setattr(
+        checks, "identity", lambda _: {"commit": "a", "folders": []}
+    )
+    monkeypatch.setattr(checks, "sample", lambda *_: ([], edits))
+    monkeypatch.setattr(checks, "jobs", lambda _: (22, 0, []))
+    monkeypatch.setattr(checks, "run_cases", lambda *_: (tests, results))
+    monkeypatch.setattr(checks.record, "git", lambda *_: "")
+    monkeypatch.setattr(checks.record, "hash_sources", lambda: "")
+    args = ["--out", str(tmp_path), "--reviewed", str(review)]
+    checks.main(args)
+    outcome = json.loads((tmp_path / "trial-6.json").read_text())
+    values = outcome["values"]
+    assert values["errors found in %"] == 20
+    assert values["missed errors that change a structure in %"] == 40
+    notes = "\n".join(outcome["notes"])
+    assert "changed a structure: 1" in notes and "Changed nothing: 1" in notes
+    assert "On lines no structure ran: 1" in notes
+    assert "example cell" in notes and "Untried, counted as changed: 1" in notes
+    saved = json.loads((tmp_path / "survivors.json").read_text())
+    assert saved["survivors"] == rows
+    assert not (tmp_path / "limit-6.json").exists()
+    rows[-1]["structure"] = {"result": "same"}
+    checks.save(review, {"origin": scope, "survivors": rows})
+    checks.main(args)
+    final = json.loads((tmp_path / "limit-6.json").read_text())
+    assert final["values"]["missed errors that change a structure in %"] == 20
+    rows[3].update(reviewer="A", reason="unused")
+    checks.save(review, {"origin": scope, "survivors": rows})
+    with pytest.raises(ValueError, match=rows[3]["id"]):
+        checks.main(args)
+
+
+def test_structure_baseline(checks, tmp_path, monkeypatch):
+    """At exactly a tenth we can continue, but a second loss must stop us."""
+    import structures
+
+    pool = Queue()
+    pool.put(tmp_path)
+    cases = {str(i): i for i in range(10)}
+    seen = set()
+
+    def run(folder, tasks, clean):
+        """The first case differs within tolerance, the second is slow."""
+        case = tasks[0]["case"]
+        value = 0.00001 if case in seen else 0
+        seen.add(case)
+        return {"seconds": 21 if case == 1 else 20, "answer": value}
+
+    monkeypatch.setattr(structures, "run", run)
+    kept, notes = structures.baseline(pool, tmp_path, cases)
+    assert len(kept) == 9 and notes == ["Left out 1: over 20 seconds"]
+    checks.save(tmp_path / "0-1.json", {"seconds": 1, "answer": 1})
+    monkeypatch.setattr(structures, "run", pytest.fail)
+    with pytest.raises(ValueError, match="different answers"):
+        structures.baseline(pool, tmp_path, cases)
+
+
+def test_survivors_on_structures(checks, tmp_path, monkeypatch):
+    """Use real worker processes, including a crash and an infinite loop."""
+    from contextlib import ExitStack
+
+    import structures
+
+    package(tmp_path)
+    monkeypatch.setattr(structures.record, "ROOT", tmp_path)
+    monkeypatch.setattr(structures, "TESTS", tmp_path)
+    monkeypatch.setattr(structures, "SECONDS", 1)
+    code = (
+        CODE
+        + """
+from types import SimpleNamespace
+log = SimpleNamespace(disable_print=lambda: None)
+def decompose(path):
+    return SimpleNamespace(frameworks=[], build=lambda: count(1))
+"""
+    )
+    (tmp_path / MODULE).write_text(code)
+    rods = tmp_path / "src/pormake/rods_sheets"
+    rods.mkdir()
+    (rods / "periodic_builder.py").write_text("PeriodicBuildError = ValueError")
+    (tmp_path / "results.py").write_text("""
+def describe(value): return value
+def as_written(value): return value
+def find_change(a, b): return "different build" if a != b else ""
+""")
+    changes = {
+        c.line: c
+        for c in checks.Source(tmp_path, MODULE).changes()
+        if c.replacement in ("5", "pass", "==", "4", "8")
+    }
+    rows = checks.survivors(
+        dict.fromkeys(changes.values(), ""), checks.Tests({}, {}, 0), tmp_path
+    )
+    rows[0].update(reviewer="Reader", reason="unused")
+    review = {"origin": {"commit": "a"}, "survivors": rows}
+    path = tmp_path / "survivors.json"
+    with ExitStack() as stack:
+        pool = structures.copies(stack, 1)
+        kept, notes = structures.baseline(pool, tmp_path, {"tiny": "tiny.cif"})
+        assert not notes
+        assert kept[0]["runs"][0]["answer"]["build"] == 3
+        selected = structures.edits(rows)
+        structures.compare(pool, review, path, "suite", selected, kept)
+        saved = json.loads(path.read_text())
+        answers = {r["line"]: r["structure"] for r in saved["survivors"]}
+        assert answers[2]["result"] == "same"
+        assert answers[6]["why"] == "timeout"
+        assert answers[7]["why"] == "exit 17"
+        assert answers[9].pop("seconds") > 0
+        assert answers[9] == {
+            "suite": "suite",
+            "result": "changed",
+            "case": "tiny",
+            "why": "different build",
+        }
+        assert answers[12]["result"] == "unreached"
+        assert (tmp_path / MODULE).read_text() == code
+        for row in rows:
+            del row["structure"]
+        assert not list(
+            structures.remaining(review, path, "suite", selected, kept)
+        )
+        assert (
+            len(list(structures.remaining(review, path, "new", selected, kept)))
+            == 5
+        )

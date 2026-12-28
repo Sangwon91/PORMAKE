@@ -32,7 +32,7 @@ function a name, a number, `None` and empty containers in place of each argument
 | 3 | Known materials | The cell lengths of the 10 materials that are [checked by hand](verification.md#check-a-build-by-hand) are off by at most 1.5 % | Quartz is the worst with 1.0 % |
 | 4 | Everything in the package | All 2404 nets, 903 building blocks, 1694 rods and 405 sheets are tried at least once, without a serious defect. At least 95 % of the nets and of the building blocks can be built. No build takes more than 10 minutes or 4 GB | Users choose any of them. A laptop has 8 GB |
 | 5 | The same everywhere | 100 builds and the 35 test crystals come out with the same atoms and bonds, and with cell lengths within 0.001 Å, in 5 environments on 3 operating systems, with the oldest and the newest libraries | One paper, two computers. Files are written with more digits than that |
-| 6 | Tests that notice errors | All 22 jobs on GitHub pass; one that did not run has not passed. The tests reach 95 % of the lines, and find 90 % of 200 errors that were put into the code on purpose | Lines that are reached are not yet checked. Only errors on purpose show that |
+| 6 | Tests that notice errors | All 22 jobs on GitHub pass. The tests reach 95 % of the lines and find at least 80 % of 200 errors put in on purpose. At most 2 % of the 200 escape the tests and change a structure | Tests with structures from crystals reach 80 %. We measure the rest directly. 2 % allows 4 of 200 |
 | 7 | Old scripts | All 38 pieces of code in the README, the scripts and the notebooks of 0.2.3 run, unless the changelog names the change. The record of the interface has no loss | They are what users copied |
 | 8 | Speed | The 10 known materials take at most 1.5 times the recorded time and memory on the same computer | Less is within the noise of a shared computer |
 | 9 | Installation | The package from PyPI works in 9 clean environments: 3 operating systems with 3 versions of Python each | A file on PyPI can never be replaced |
@@ -106,9 +106,19 @@ changes that are in no commit.
   affect later tests too, so those tests follow. A failure, crash, hang or lost test counts
   as found. A new skip alone does not. A line never reached always counts as missed.
   Somebody who did not write the program reviews a copy of `survivors.json` and adds a
-  `reviewer` name and a `reason` to each change that cannot affect the result. Run again
-  with `--reviewed FILE` to replace those changes with fresh ones. Every other survivor
-  counts as missed. The notes give the counts by kind and list who excluded what and why.
+  `reviewer` name and a `reason` to each change that cannot affect the result.
+  Run `make stable ARGS="checks --try FILE --crystals DATA --out FOLDER"` on that copy.
+  Give the same data folder as for limit 1 or repeat `--crystals` for separate folders.
+  Every survivor is tried on 120 MOFs and 30 COFs spread over the development lists,
+  leaving out test crystals, and on 40 nets and 20 builds with rods or sheets from
+  limit 4. Run each twice first. Leave out any that take over 20 seconds or disagree.
+  Stop if more than a tenth drop out. Compare the [recorded numbers](verification.md#when-a-recorded-result-changes)
+  and the words of refusals. A crash or hang counts as a change.
+  Run checks again with `--reviewed FOLDER/survivors.json`. A change seen in any
+  structure cannot be excused. Replace excused errors with fresh ones and repeat
+  both steps for any new survivors. Both shares use the 200 errors after review.
+  A miss still untried counts as changing a structure. Until every survivor has an
+  answer the result is a trial.
   Tests that are written for a missed error prove nothing about the next one, so afterwards
   `--draw 2` takes 200 others, and so on. The notes say which draw it was.
   On GitHub, start **Stable checks** on the commit to measure. Leave the seed empty for

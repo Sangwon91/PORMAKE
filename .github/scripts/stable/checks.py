@@ -1,4 +1,4 @@
-"""Measure jobs, Python line coverage and deliberate errors. Excludes JavaScript."""
+"""Measure jobs, Python line coverage and deliberate errors in Python."""
 
 import argparse
 import hashlib
@@ -110,6 +110,7 @@ def identity(folders):
                 Path(__file__),
                 WORKER,
                 WORKER.with_name("_changes.py"),
+                WORKER.with_name("structures.py"),
             )
         ],
         "python": sys.version,
@@ -290,7 +291,7 @@ def part_count(origin):
 
 
 def context_files(pool, directory, origin, supplied, number=None):
-    """Return only parts of a complete run, reusing finished parts on restart."""
+    """Reuse finished parts on restart, but require a complete run."""
     folders = origin["folders"]
     paths = origin.get("tests") or [str(PACKAGE / f) for f in folders]
     count = part_count(origin)
@@ -581,15 +582,24 @@ def survivors(results, tests, root):
     ]
 
 
+def check_exclusion(key, result):
+    """A witness outweighs a reviewer's judgement, even before a rerun."""
+    if result == "changed":
+        raise ValueError(f"{key} changes a structure, cannot exclude")
+
+
 def reviewed(path, origin):
-    """Read the reviewer's copy of survivors.json with reasons added."""
+    """Keep the evidence together with the reasons for exclusions."""
     if not path:
-        return {}
+        return {}, {}, []
     review = json.loads(path.read_text("utf-8"))
     if review["origin"] != origin:
         raise ValueError("Review is for another measurement")
     reasons = {}
+    answers = {}
     for row in review["survivors"]:
+        if "structure" in row:
+            answers[row["id"]] = row["structure"]
         if "reason" in row or "reviewer" in row:
             reason = row.get("reason")
             if not isinstance(reason, str) or not reason.strip():
@@ -598,7 +608,38 @@ def reviewed(path, origin):
             if not isinstance(reviewer, str) or not reviewer.strip():
                 raise ValueError("An equivalent change needs a named reviewer")
             reasons[row["id"]] = (reviewer.strip(), reason.strip())
-    return reasons
+    for key in reasons.keys() & answers.keys():
+        check_exclusion(key, answers[key]["result"])
+    return reasons, answers, review.get("structure_notes", [])
+
+
+def impact(misses, reasons, count):
+    """Count untried misses against the limit, including replacements."""
+    totals = Counter()
+    details = []
+    for row in misses:
+        key = row["id"]
+        answer = row.get("structure", {})
+        result = answer.get("result", "missing")
+        if result not in ("changed", "same", "unreached", "missing"):
+            raise ValueError(f"Unknown structure result for {key}")
+        if key in reasons:
+            check_exclusion(key, result)
+            continue
+        totals[result] += 1
+        if result == "changed":
+            details.append(
+                f"{row['file']} line {row['line']} ({key}) "
+                f"{answer['case']} {answer['why']}"
+            )
+    notes = [
+        f"Misses that changed a structure: {totals['changed']}. "
+        f"Changed nothing: {totals['same']}. "
+        f"On lines no structure ran: {totals['unreached']}. "
+        f"Untried, counted as changed: {totals['missing']}.",
+        *details,
+    ]
+    return 100 * (totals["changed"] + totals["missing"]) / count, notes
 
 
 def scores(results, misses, reasons):
@@ -635,7 +676,8 @@ def scores(results, misses, reasons):
         for c, why in results.items()
         if why.startswith(("memory", "timeout", "exit -"))
     ]
-    return count, 100 * found / count, notes
+    changed, evidence = impact(misses, reasons, count)
+    return count, 100 * found / count, changed, notes + evidence
 
 
 def sample(folders, seed, count, reviewed_ids=()):
@@ -682,7 +724,8 @@ def options(arguments):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--out", type=Path, required=True)
     parser.add_argument("--errors", type=int, default=200)
-    parser.add_argument("--processes", type=int, default=2)
+    parser.add_argument("--processes", type=int)
+    parser.add_argument("--crystals", type=Path, action="append")
     parser.add_argument(
         "--draw",
         type=int,
@@ -701,10 +744,15 @@ def options(arguments):
         "--reviewed", type=Path, help="annotated survivors.json"
     )
     stage = parser.add_mutually_exclusive_group()
+    stage.add_argument("--try", dest="survivors", type=Path)
     stage.add_argument("--part", type=int, help="collect coverage part N only")
     stage.add_argument("--share", type=share_number, help="run share I/N")
     stage.add_argument("--join", type=int, help="join N shares in --out")
     args = parser.parse_args(arguments)
+    if args.processes is None:
+        args.processes = 4 if args.survivors else 2
+    if bool(args.survivors) != bool(args.crystals):
+        parser.error("Give --try FILE and --crystals FOLDER together")
     if args.join is not None and args.join < 1:
         parser.error("Give a positive number of shares")
     if (args.join or args.share) and not args.coverage:
@@ -731,9 +779,24 @@ def options(arguments):
     return args, origin
 
 
+def annotate(misses, reasons, answers):
+    """Keep previous answers and leave new replacements visibly untried."""
+    for miss in misses:
+        key = miss["id"]
+        if key in answers:
+            miss["structure"] = answers[key]
+        if key in reasons:
+            miss["reviewer"], miss["reason"] = reasons[key]
+
+
 def main(arguments: Sequence[str]) -> None:
     """Run limit six. A smaller sample, other seed or folder is a trial."""
     args, origin = options(arguments)
+    if args.survivors:
+        import structures
+
+        structures.measure(args, origin)
+        return
     seed = SEED + args.draw - 1 if args.seed is None else args.seed
     folders = args.folders
     trial = bool(
@@ -743,7 +806,7 @@ def main(arguments: Sequence[str]) -> None:
     if not trial and not args.share and args.part in (None, 1):
         passed, failed, notes = jobs(origin["commit"])
     scope = dict(**origin, seed=seed, errors=args.errors)
-    reasons = reviewed(args.reviewed, scope)
+    reasons, answers, exclusions = reviewed(args.reviewed, scope)
     if args.part is not None:
         args.out.mkdir(parents=True, exist_ok=True)
         if args.part == 1 and args.reviewed:
@@ -757,23 +820,32 @@ def main(arguments: Sequence[str]) -> None:
     if args.share:
         return
     misses = survivors(results, tests, record.ROOT)
-    count, percent, summary = scores(results, misses, reasons)
+    annotate(misses, reasons, answers)
+    count, percent, changed, summary = scores(results, misses, reasons)
     if identity(folders) != {k: v for k, v in origin.items() if k != "tests"}:
         sys.exit("Commit or files changed during measurement")
-    for miss in misses:
-        if miss["id"] in reasons:
-            miss["reviewer"], miss["reason"] = reasons[miss["id"]]
-    save(args.out / "survivors.json", {"origin": scope, "survivors": misses})
+    save(
+        args.out / "survivors.json",
+        {"origin": scope, "survivors": misses, "structure_notes": exclusions},
+    )
     values = {
         "jobs that passed": passed,
         "jobs that did not": failed,
         "coverage in %": tests.percent,
         "errors put in": count,
         "errors found in %": percent,
+        "missed errors that change a structure in %": changed,
     }
     notes += [
         f"Draw {args.draw}, seed {seed}.",
         f"{len(tests.times)} tests passed on unchanged code.",
         *summary,
+        *exclusions,
     ]
-    record.write_outcome(args.out, 6, values, notes, is_trial=trial)
+    # Even a draw with at most four survivors needs evidence for release.
+    incomplete = any("structure" not in row for row in misses)
+    if incomplete:
+        notes.append("Try the remaining survivors before release.")
+    record.write_outcome(
+        args.out, 6, values, notes, is_trial=trial or incomplete
+    )
