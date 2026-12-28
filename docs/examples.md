@@ -679,7 +679,7 @@ X    2.6144 1.8609 0.0000
 ```
 
 The first two columns are the indices of the bonded atoms, starting from 0, and the third is the bond type.
-Supported bond types include single (`S`), double (`D`), triple (`T`), and aromatic (`A`).
+Supported bond types include single (`S`), double (`D`), triple (`T`), quadruple (`Q`), and aromatic (`A`). Another type is written to the CIF file as it is, after a warning.
 Put each `X` in the direction of the bond that will join the blocks, at the covalent radius of its atom: 0.75 Å for carbon.
 If no bond information is provided, bonds are generated automatically from a distance threshold and all bond types are set to single (`S`).
 

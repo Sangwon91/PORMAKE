@@ -376,7 +376,8 @@ def read_upload(filename: str, text: str) -> Block:
     if problem := _find_dense_lattice(text):
         raise SelectionError(f"{filename} cannot be used: {problem}")
     with tempfile.TemporaryDirectory(prefix="pormake-") as directory:
-        path = Path(directory) / "block.xyz"
+        # Warnings name the block by this.
+        path = Path(directory) / "This block.xyz"
         path.write_text(text, encoding="utf-8", newline="\n")
         try:
             block = read_block_file(path)

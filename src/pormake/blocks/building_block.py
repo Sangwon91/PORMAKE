@@ -9,7 +9,7 @@ the placed blocks into a periodic framework.
 """
 
 import copy
-from collections.abc import Iterable, Sequence
+from collections.abc import Sequence
 from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any, Self, override
@@ -24,6 +24,7 @@ from numpy.typing import ArrayLike, NDArray
 from ..platform.cif import write_molecule_cif
 from ..platform.input_checks import (
     check_atoms,
+    check_positions,
     read_bond_types,
     read_bonds,
     read_turn,
@@ -36,14 +37,12 @@ from .block_file import (
     write_building_block_xyz,
 )
 from .block_symmetry import MAX_SHIFT, PointGroup, find_point_group
+from .bond_checks import warn_about_long_bonds, warn_about_unbonded_atoms
 from .metals import METAL_LIKE
 
 # A block has not been moved if its connection points are within this
 # (angstrom) of where they were.
 SAME_PLACE = 1e-6
-
-# Two atoms closer than this (angstrom) have no direction between them.
-MIN_DISTANCE = 1e-3
 
 # Two atoms are equally far from a connection point if their distances, in units of
 # the covalent radii, differ by less than this. Then the first bond counts.
@@ -140,8 +139,8 @@ class BuildingBlock:
             interatomic distances.
         bond_types : sequence of str, optional
             One word per bond, by default ``"S"`` for a single bond. ``"D"``
-            is a double, ``"T"`` a triple and ``"A"`` an aromatic one. They
-            are only written to files.
+            is a double, ``"T"`` a triple, ``"Q"`` a quadruple and ``"A"`` an
+            aromatic one. They are only written to files.
         joint_bonds : bool, optional
             Use every listed bond to an X atom, see :attr:`holders`.
 
@@ -191,6 +190,7 @@ class BuildingBlock:
         """Take over atoms whose ``info`` holds what a file says."""
         self.atoms = atoms
         self.name: str = self.atoms.info["name"]
+        check_positions(atoms.positions, self.name)
         self.connection_point_indices: NDArray[np.int64] = np.array(
             self.atoms.info["cpi"]
         )
@@ -764,11 +764,12 @@ class BuildingBlock:
         return len(self.atoms)
 
     def check_bonds(self) -> None:
-        """Warn about atoms that participate in no bond.
+        """Warn about atoms without a bond, and about very long bonds.
 
         Run at construction time as a sanity check: every atom in a well-formed
         fragment should appear in at least one bond. Any dangling atoms are
-        logged as a warning (this commonly flags a malformed ``.xyz``).
+        logged as a warning (this commonly flags a malformed ``.xyz``). The
+        same holds for two bonded atoms that are far away from each other.
         Connection points without a bond are treated as open ends and not
         reported, unless the bonds were only inferred from interatomic
         distances.
@@ -777,22 +778,13 @@ class BuildingBlock:
         if guessed:
             self.calculate_bonds()
 
-        # Check whether all atoms has bond or not.
-        indices = set(np.array(self._bonds).reshape(-1))
-        points = set(self.connection_point_indices.tolist())
-        atom_indices = set(range(self.n_atoms))
+        bonds = self.bonds.reshape(-1, 2)
+        warn_about_unbonded_atoms(self.name, self.atoms, bonds)
+        first, second = self.atoms.positions[bonds.T]
+        warn_about_long_bonds(self.name, self.atoms, bonds, second - first)
 
-        sub = sorted(atom_indices - indices - points)
-
-        if len(sub) != 0:
-            pair = [(i, self.atoms.symbols[i]) for i in sub]
-            logger.warning(
-                "There are unbonded atoms: %s, %s.",
-                self.name,
-                pair,
-            )
-
-        if guessed and len(points) < self.n_atoms and self.open_ends.size:
+        n_points = self.n_connection_points
+        if guessed and n_points < self.n_atoms and self.open_ends.size:
             logger.warning(
                 "The X atoms %s of %s are too far from all other atoms for a "
                 "bond, so they are open ends: nothing will be bonded there. "
@@ -888,45 +880,6 @@ class BuildingBlock:
             Destination path for the CIF file.
         """
         write_molecule_cif(filename, self.atoms, self.bonds, self.bond_types)
-
-
-def find_defect(block: BuildingBlock) -> str:
-    """Return why nothing can be built with a block, or an empty string.
-
-    A block is placed by the directions from the center of its connection
-    points to each of them, and turned by those of its bonds. None of these
-    lines may have the length zero.
-    """
-    positions, bonds = block.atoms.positions, block.bonds.reshape(-1, 2)
-    if not np.isfinite(positions).all():
-        return "a coordinate is not a finite number."
-    if ((bonds < 0) | (bonds >= block.n_atoms)).any():
-        return f"a bond names an atom outside 0 to {block.n_atoms - 1}."
-    if block.n_connection_points > 1 and (block.lengths < MIN_DISTANCE).any():
-        return "a connection point lies at the center of all connection points."
-    first, second = positions[bonds.T]
-    short = np.linalg.norm(first - second, axis=1) < MIN_DISTANCE
-    if not short.any():
-        return ""
-    # Connection points are atoms of the element 0.
-    point, atom = sorted(
-        bonds[short.argmax()].tolist(), key=lambda k: block.atoms.numbers[k]
-    )
-    if block.atoms.numbers[point] == 0:
-        return (
-            f"connection point {point} lies on atom {atom}. Move it to the "
-            "middle of the bond to the next block."
-        )
-    return f"the bonded atoms {point} and {atom} are at the same position."
-
-
-def refuse_defects(blocks: Iterable[BuildingBlock | None]) -> None:
-    """Raise a ``ValueError`` if nothing can be built with one of the blocks."""
-    # A block is usually on many slots.
-    distinct = {id(block): block for block in blocks if block is not None}
-    for block in distinct.values():
-        if defect := find_defect(block):
-            raise ValueError(f"{block.name} cannot be used: {defect}")
 
 
 @dataclass(frozen=True, eq=False)

@@ -25,7 +25,8 @@ from ..assembly.contacts import CLASH_FRACTION
 from ..assembly.doubts import find_doubts
 from ..assembly.fits import good_fits, mirror_gain
 from ..assembly.framework import Framework
-from ..blocks.building_block import BuildingBlock, refuse_defects
+from ..blocks.block_defects import refuse_defects
+from ..blocks.building_block import BuildingBlock
 from ..blocks.periodic_block import Block, PeriodicBlock
 from ..blocks.periodic_index import load_periodic_block, periodic_block_index
 from ..database import Database

@@ -44,7 +44,17 @@ Write each task as a script `tasks/01.py` to `tasks/36.py` that
   Printing an answer is no check.
 
 Afterwards somebody reads all scripts and turns down those whose `assert` would also hold for a wrong
-answer.
+answer. **So try every check:** spoil the answer in a copy of the script and see that it fails. Move an
+atom, exchange an element, leave a bond out, change the type of a bond, double the cell. These checks
+were turned down before:
+
+- `np.allclose(a, b, atol=1e-11)` still allows a relative error of 1e-5. Pass `rtol` as well.
+- The number of neighbors says nothing about the angles between them, and a count of bonds nothing
+  about which atoms they join.
+- A command that ended without an error need not have done what you wanted. Look at what it wrote.
+- A check behind an `if` or in a `try` that was skipped without a word.
+- The report spoke of two structures or of a whole formula, and the script looked at one structure or at
+  two elements. Say only what you checked, and check everything that you say.
 
 If PORMAKE refuses to do something and says why, and the documents agree, that is a right answer: let
 the script expect this error.
@@ -82,3 +92,9 @@ Write `report.json`, and run every script once more before you finish:
 
 `kind` is the number of the serious defect, or 0. Every `.py` file in `tasks/` and `findings/` must be
 in the report, so write no helper files there.
+
+## If tasks are turned down
+
+You may get your report back with the tasks that do not count and the reasons. Write another one for each
+that is missing, as `tasks/37.py` and so on, under the same rules, and add them to `report.json`, together
+with what goes wrong in them. Leave everything else as it is, the tasks that were turned down as well.

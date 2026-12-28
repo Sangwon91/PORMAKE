@@ -42,7 +42,8 @@ from ..assembly.builder import Builder
 from ..assembly.contacts import CLASH_FRACTION
 from ..assembly.locator import Locator
 from ..assembly.twist import STRETCH_WEIGHT
-from ..blocks.building_block import BuildingBlock, refuse_defects
+from ..blocks.block_defects import refuse_defects
+from ..blocks.building_block import BuildingBlock
 from ..blocks.periodic_block import Block, PeriodicBlock, check_block
 from ..database import Database, check_database
 from ..database.net_identity import graph_from_topology

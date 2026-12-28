@@ -19,8 +19,9 @@ from scipy.sparse.csgraph import connected_components
 from ..assembly.fits import good_fits, mirror_gain
 from ..assembly.locator import Locator
 from ..blocks import single_atoms
+from ..blocks.block_defects import find_defect
 from ..blocks.block_file import read_building_block_xyz
-from ..blocks.building_block import BuildingBlock, find_defect
+from ..blocks.building_block import BuildingBlock
 from ..blocks.periodic_block import Block, PeriodicBlock
 from ..blocks.periodic_index import (
     load_periodic_block,
@@ -177,11 +178,8 @@ def read_block_file(path: Path) -> Block:
         text = path.read_text(encoding="utf-8")
         has_lattice = "Lattice=" in _header(text)
         repeats = read_lattice(text) is not None
-        n_declared = int(text.split("\n", 1)[0])
-        if n_declared < 1:
-            raise ValueError("the number of atoms must be positive")
         atoms = read_building_block_xyz(path)
-        problem = _find_problem_in_file(atoms, n_declared)
+        problem = _find_problem_in_file(atoms)
         block: Block | None = None
         if not problem and repeats:
             block = PeriodicBlock(path)
@@ -241,18 +239,12 @@ def read_lattice(text: str) -> NDArray[np.float64] | None:
     return vectors
 
 
-def _find_problem_in_file(atoms: ase.Atoms, n_declared: int) -> str:
+def _find_problem_in_file(atoms: ase.Atoms) -> str:
     """Return what is wrong with the atoms of a file, or an empty string."""
-    n_atoms = len(atoms)
-    if n_atoms != n_declared:
-        return f"it declares {n_declared} atoms but lists {n_atoms}."
     if not np.isfinite(atoms.positions).all():
         return "a coordinate is not a finite number."
     if not len(atoms.info["cpi"]):
         return "it has no connection points (atoms called X)."
-    bonds = atoms.info["bonds"]
-    if bonds is not None and ((bonds < 0) | (bonds >= n_atoms)).any():
-        return f"a bond names an atom outside 0 to {n_atoms - 1}."
     return ""
 
 

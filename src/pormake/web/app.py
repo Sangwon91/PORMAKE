@@ -580,15 +580,18 @@ class Application:
 
         The file is not kept. The page sends it again with each build.
         """
-        block = read_upload(
-            read_text(body, "filename"), read_text(body, "text")
-        )
+        with collect_warnings() as warnings:
+            block = read_upload(
+                read_text(body, "filename"), read_text(body, "text")
+            )
         fits: dict[int, float] = {}
         if "topology" in body:
             _, opened, _ = self._open_net(body)
             fits = _compare(opened.topology, block)
         return json_response(
-            describe_block(block) | block_structure(block) | {"fits": fits}
+            describe_block(block)
+            | block_structure(block)
+            | {"fits": fits, "warnings": warnings}
         )
 
     def _load_block(self, uploads: dict[str, str]) -> Callable[[str], Block]:

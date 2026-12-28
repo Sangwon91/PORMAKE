@@ -581,6 +581,18 @@ database that were built in place of the own one:
 ZIF-8, MOF-5 and zinc formate give way, and take linkers whose bonds miss by more than that. So the bend only
 chooses what is built, and then the strain decides.
 
+## Slips in the files of blocks
+
+People draw blocks and write their files by hand. `src/pormake/blocks/block_file.py` names the
+line that it cannot read. These constants find numbers that can be read and are wrong.
+
+| Constant | Value | Place | Meaning and reason |
+| --- | --- | --- | --- |
+| `FARTHEST` | 1e6 | `src/pormake/platform/input_checks.py` | An atom farther (ångström) from the origin is refused. Distances to it would lose the digits that matter |
+| `MAX_GAP` | 20 | `src/pormake/blocks/block_defects.py` | Nothing is built with a block in which an atom is farther (ångström) from all others. The search for close atoms would take all the memory. In the bundled blocks the largest such distance is 3.25 |
+| `LONGEST_BOND` | 1.5 | `src/pormake/blocks/bond_checks.py` | A bond inside a block that is this many times as long as the sum of the covalent radii gives a warning. Of the 162,197 bonds in the bundled blocks, the longest is 1.32 times as long, an O–O bond of `N370` |
+| `MIN_DISTANCE` | 1e-3 | `src/pormake/blocks/block_defects.py` | Two atoms closer than this (ångström) have no direction between them, and nothing is built with the block |
+
 ## Caps and open ends
 
 | Constant | Value | Place | Meaning and reason |

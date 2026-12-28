@@ -1006,6 +1006,18 @@ def test_upload_may_have_open_ends(client, text, facts):
     assert block["connection_points"] == text.count("X")
 
 
+def test_an_upload_that_can_be_used_but_looks_wrong_gives_warnings(client):
+    """The file is taken, and whoever adds it learns what to look at."""
+    text = (
+        "4\n\nX 0 0 0\nC 0.7 0 0\nC 3.2 0 0\nX 3.9 0 0\n0 1 S\n1 2 S\n2 3 S\n"
+    )
+    body = {"filename": "odd.xyz", "text": text}
+    (said,) = client.post("/api/building-blocks", body).json["warnings"]
+    assert said.startswith("This block: 1 bonds are much longer than usual.")
+    body["text"] = text.replace("3.2", "2.2").replace("3.9", "2.9")
+    assert client.post("/api/building-blocks", body).json["warnings"] == []
+
+
 def test_hydrogen_bonded_linkers_can_be_told(client):
     """Their formulas do not show that they are pairs of molecules."""
     blocks = client.get("/api/building-blocks").json["blocks"]
@@ -1066,7 +1078,7 @@ def test_unsuitable_file_names_are_refused(client, filename):
     [
         ("", "not a readable"),
         ("<html>", "not a readable"),
-        ("2\n\nX 0 0 0\n", "declares 2 atoms but lists 1"),
+        ("2\n\nX 0 0 0\n", "2 atoms, but only 1 lines"),
         ("1\n\nC 0 0 0\n", "has no connection points"),
         ("3\n\nX 0 0 0\nC nan 0 0\nX 2 0 0\n", "not a finite number"),
         ("3\n\nX 0 0 0\nQq 1 0 0\nX 2 0 0\n", "Qq"),
@@ -1074,14 +1086,16 @@ def test_unsuitable_file_names_are_refused(client, filename):
             "3\n\nX 0 0 0\nC 1 0 0\nX 9 0 0\n",
             "connection point 2 is too far from all atoms for a bond. Move",
         ),
-        ("3\n\nX 0 0 0\nC 1 0 0\nX 2 0 0\n0 1 S\n1 7 S\n", "outside 0 to 2"),
+        (
+            "3\n\nX 0 0 0\nC 1 0 0\nX 2 0 0\n0 1 S\n1 7 S\n",
+            "numbered from 0 to 2",
+        ),
         ("3\n\nX 1 0 0\nC 1 1 0\nX 1 0 0\n0 1 S\n1 2 S\n", "at the center"),
         ("1001\n" + N10, "more than 1000 atoms"),
         ("99999999999\n", "more than 1000 atoms"),
         # Python reads these as line ends in a file, so they count as such.
         (N10.replace("12\n", "1001\n", 1).replace("\n", "\r"), "1000 atoms"),
-        # The reader would take this for "all atoms but the last".
-        (N10.replace("12\n", "-3\n", 1), "must be positive"),
+        (N10.replace("12\n", "-3\n", 1), "must be the number of atoms"),
         (
             "30\n\nC 0 0 0\n" + "X 1 0 0\nX -1 0 0\n" * 14 + "X 0 1 0\n",
             "At most",
@@ -1645,8 +1659,8 @@ def many_atoms(n, lattice, pbc):
         (MOF_74_ROD.replace("6.7962", "abc"), "9 numbers"),
         (MOF_74_ROD.replace("6.7962", "0"), "at least 1 angstrom"),
         (MOF_74_ROD.replace("6.7962", "0.01"), "at least 1 angstrom"),
-        (MOF_74_ROD[: MOF_74_ROD.index("X ")], "declares 21 atoms"),
-        (MOF_74_ROD.replace("14   20 S", "14   99 S"), "outside 0 to 20"),
+        (MOF_74_ROD[: MOF_74_ROD.index("X ")], "21 atoms, but only 15 lines"),
+        (MOF_74_ROD.replace("14   20 S", "14   99 S"), "numbered from 0 to 20"),
         (MOF_74_ROD.replace("  14   20 S\n", ""), "point 20 has 0 bonds"),
         (MOF_74_ROD.replace("14   20 S", "19   20 S"), "point 19 has 2 bonds"),
         # Vectors that nearly coincide leave as little room as short ones.

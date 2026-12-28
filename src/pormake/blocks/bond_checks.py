@@ -1,0 +1,75 @@
+"""Warn about bonds inside a block that point to a slip in its file.
+
+A block with a wrong coordinate can still be placed. The atom then lies in the
+wrong place of every structure, and nothing else would say so.
+"""
+
+import ase
+import numpy as np
+from ase.data import covalent_radii
+from numpy.typing import NDArray
+
+from ..platform.log import logger
+
+# A bond inside a block may be this many times as long as the sum of the
+# covalent radii. The longest of all bundled blocks is 1.32 times as long.
+LONGEST_BOND = 1.5
+
+
+def warn_about_long_bonds(
+    name: str,
+    atoms: ase.Atoms,
+    bonds: NDArray[np.int64],
+    vectors: NDArray[np.float64],
+) -> None:
+    """Log a warning if atoms with a bond are far away from each other.
+
+    Bonds to connection points do not count. How long the bond to the next
+    block becomes is checked when the structure is built.
+
+    Parameters
+    ----------
+    name : str
+        Name of the block.
+    atoms : ase.Atoms
+        Its atoms, with connection points.
+    bonds : numpy.ndarray of int, shape (n, 2)
+        Pairs of indices of atoms.
+    vectors : numpy.ndarray of shape (n, 3)
+        From the first to the second atom of each bond.
+    """
+    numbers = atoms.numbers[bonds]
+    lengths = np.linalg.norm(vectors, axis=1)
+    typical = covalent_radii[numbers].sum(axis=1)
+    long = np.flatnonzero(
+        (lengths > LONGEST_BOND * typical) & (numbers != 0).all(axis=1)
+    )
+    if not long.size:
+        return
+    worst = long[np.argmax(lengths[long] / typical[long])]
+    first, second = bonds[worst]
+    logger.warning(
+        "%s: %d bonds are much longer than usual. Atoms %d (%s) and %d (%s) "
+        "are %.2f angstrom apart. Check their coordinates and the list of "
+        "bonds.",
+        name,
+        long.size,
+        first,
+        atoms.symbols[first],
+        second,
+        atoms.symbols[second],
+        lengths[worst],
+    )
+
+
+def warn_about_unbonded_atoms(
+    name: str, atoms: ase.Atoms, bonds: NDArray[np.int64]
+) -> None:
+    """Log a warning if atoms other than connection points have no bond."""
+    lonely = np.setdiff1d(np.flatnonzero(atoms.numbers), bonds)
+    if lonely.size:
+        logger.warning(
+            "There are unbonded atoms: %s, %s.",
+            name,
+            [(int(i), atoms.symbols[i]) for i in lonely],
+        )
