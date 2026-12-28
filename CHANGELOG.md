@@ -527,7 +527,9 @@ the older decomposer. Please check these points:
 
 - `decompose` keeps both metal–carbon bonds when a metal binds the face of a ring or the
   side of an alkyne. It distinguishes split oxygen sites from dioxygen and water, rules out
-  impossibly short metal–oxygen bonds and keeps hydrogen on its carrier near a disordered ion.
+  impossible metal–oxygen contacts while preserving short terminal oxo bonds, and
+  keeps hydrides beside disordered solvent. A shared proton no longer makes a peroxide
+  look like water.
   It warns about oxygen pairs still closer than 1.2 Å. Files that list
   incompatible positions at full occupancy can now raise
   `DecompositionError`. Check the named sites before using `ambiguous="accept"`.

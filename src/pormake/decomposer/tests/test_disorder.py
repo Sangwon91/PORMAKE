@@ -3,12 +3,16 @@
 from collections import Counter, defaultdict
 from pathlib import Path
 
+import ase
 import numpy as np
 import pytest
+from ase.data import covalent_radii
 
 import pormake as pm
 from pormake.decomposer import DecompositionError, disorder
 from pormake.decomposer.crystal import read_crystal
+from pormake.decomposer.positions import Positions
+from pormake.decomposer.puzzle import Puzzle
 from pormake.decomposer.selection import select
 
 
@@ -200,6 +204,90 @@ def test_split_oxygen_prefers_two_ordinary_zinc_bonds(tmp_path):
     assert [entry.label for entry in crystal.set_aside] == ["O15"]
 
 
+def positions_of(atoms):
+    return Positions(
+        atoms.numbers,
+        atoms.get_scaled_positions(),
+        atoms.cell.array,
+        np.ones(len(atoms)),
+        [None] * len(atoms),
+        list(atoms.symbols),
+        None,
+    )
+
+
+def test_short_contact_at_a_bridging_oxygen_has_some_weight():
+    # Stretch one Zn–O bond through the whole interval. The ordinary
+    # bond to the second Zn contributes the same amount throughout.
+    def weight(ratio):
+        distance = ratio * (covalent_radii[30] + covalent_radii[8])
+        atoms = ase.Atoms(
+            "OZn2",
+            [(0, 0, 0), (distance, 0, 0), (-1.94, 0, 0)],
+            cell=[12] * 3,
+            pbc=True,
+        )
+        return Puzzle(positions_of(atoms), [0]).problem.value[0]
+
+    full = weight(0.8)
+    assert full > 0
+    assert weight(0.631) < weight(0.675) < weight(0.719) < full
+    assert weight(0.675) == pytest.approx(0.75 * full)
+    assert weight(0.721) == pytest.approx(full)
+
+
+@pytest.mark.parametrize(
+    "distance, follows_metal",
+    [(0.58, True), (0.59, False), (1.16, False), (1.17, True)],
+)
+def test_only_a_possible_nonmetal_bond_excludes_a_hydride(
+    distance, follows_metal
+):
+    atoms = ase.Atoms(
+        "ZrHO",
+        [(0, 0, 0), (1.85, 0, 0), (1.85 + distance, 0, 0)],
+        cell=[12] * 3,
+        pbc=True,
+    )
+    sites = positions_of(atoms)
+    assert sites.follows(1, 0) == follows_metal
+    sites.drop(2, "other solvent position chosen")
+    assert sites.follows(1, 0)
+
+
+@pytest.mark.parametrize("length, compatible", [(1.19, False), (1.21, True)])
+def test_unusually_close_oxygens_are_not_called_compatible(
+    tmp_path, length, compatible
+):
+    rows = [
+        ("O1", "O", (-length / 2, 0, 0)),
+        ("O2", "O", (length / 2, 0, 0)),
+        ("C1", "C", (0, 0.5, 0)),
+    ]
+    crystal = read_crystal(write(tmp_path / "a.cif", rows, []))
+
+    assert crystal.labels == ["O1", "O2"]
+    ((_, text),) = crystal.conflicts
+    assert ("compatible" in text) == compatible
+    assert any("dioxygen" in w for w in crystal.warnings) != compatible
+
+
+def test_an_extra_half_occupied_hydrogen_does_not_establish_water(tmp_path):
+    rows = [
+        ("O1", "O", (0, 0, 0), 1),
+        ("O2", "O", (1.47, 0, 0), 1),
+        ("H1", "H", (-0.96, 0, 0), 1),
+        ("H2", "H", (0, 0.96, 0), 0.5),
+    ]
+    crystal = read_crystal(write(tmp_path / "a.cif", rows, ["occupancy"]))
+
+    assert crystal.atoms.symbols.count("O") == 2
+    assert any(
+        {crystal.labels[i], crystal.labels[j]} == {"O1", "O2"}
+        for i, j in crystal.bonds
+    )
+
+
 @pytest.mark.parametrize("length", [1.21, 1.33, 1.48])
 def test_oxygen_bonds_from_dioxygen_to_peroxide(tmp_path, length):
     rows = [("O1", "O", (0, 0, 0)), ("O2", "O", (length, 0, 0))]
@@ -212,25 +300,117 @@ def test_oxygen_bonds_from_dioxygen_to_peroxide(tmp_path, length):
     assert len(crystal.bonds) == len(rows) - 1
 
 
-def test_unusually_short_dioxygen_is_named_but_kept(tmp_path):
-    rows = [("O49", "O", (0, 0, 0)), ("O70", "O", (1.192, 0, 0))]
+@pytest.mark.parametrize(
+    "length, bonded", [(1.08, False), (1.09, True), (1.192, True)]
+)
+def test_split_sites_and_unusually_short_dioxygen(tmp_path, length, bonded):
+    rows = [("O49", "O", (0, 0, 0)), ("O70", "O", (length, 0, 0))]
     crystal = read_crystal(write(tmp_path / "a.cif", rows, []))
 
-    assert len(crystal.bonds) == 1
+    assert len(crystal.bonds) == int(bonded)
+    assert bool(crystal.set_aside) != bonded
     assert any(
-        "O49" in w and "O70" in w and "1.19" in w for w in crystal.warnings
+        "O49" in w and "O70" in w and f"{length:.2f}" in w
+        for w in crystal.warnings
     )
 
 
-def test_short_axial_bonds_in_uranyl(tmp_path):
+@pytest.mark.parametrize("length", [1.68, 1.70, 1.756])
+def test_short_axial_bonds_in_uranyl(tmp_path, length):
     rows = [
         ("U1", "U", (0, 0, 0)),
-        ("O1", "O", (-1.756, 0, 0)),
-        ("O2", "O", (1.756, 0, 0)),
+        ("O1", "O", (-length, 0, 0)),
+        ("O2", "O", (length, 0, 0)),
     ]
     crystal = read_crystal(write(tmp_path / "a.cif", rows, []))
 
     assert len(crystal.bonds) == 2
+
+
+@pytest.mark.parametrize("length, bonded", [(1.65, False), (1.66, True)])
+def test_limit_below_uranyl(tmp_path, length, bonded):
+    # 0.63 of the sum of the U and O radii is 1.6506 Å.
+    rows = [("U1", "U", (0, 0, 0)), ("O1", "O", (length, 0, 0))]
+    crystal = read_crystal(write(tmp_path / "a.cif", rows, []))
+
+    assert bool(len(crystal.bonds)) == bonded
+    assert bool(crystal.set_aside) != bonded
+
+
+@pytest.mark.parametrize(
+    "metal, short, long", [("U", 1.76, 2.39), ("V", 1.58, 2.25)]
+)
+def test_terminal_oxo_is_worth_a_full_bond(tmp_path, metal, short, long):
+    rows = [
+        (metal + "1", metal, (0, 0, 0), 1),
+        ("O1", "O", (short, 0, 0), 0.5),
+        ("O2", "O", (np.sqrt(long**2 - 0.8**2), 0.8, 0), 0.5),
+    ]
+    crystal = read_crystal(write(tmp_path / "a.cif", rows, ["occupancy"]))
+
+    assert [entry.label for entry in crystal.set_aside] == ["O2"]
+
+
+def test_uranyl_near_a_counterion(tmp_path):
+    # As in ZARQAM, a short U–O bond can also have a long K–O contact.
+    # K is 2.91 Å from either site. It cannot distinguish them.
+    rows = [
+        ("U1", "U", (0, 0, 0), 1),
+        ("O1", "O", (1.76, 0, 0), 0.5),
+        ("O2", "O", (2.252, 0.8, 0), 0.5),
+        ("K1", "K", (4.452, -1.105, 0), 1),
+    ]
+    crystal = read_crystal(write(tmp_path / "a.cif", rows, ["occupancy"]))
+
+    assert [entry.label for entry in crystal.set_aside] == ["O2"]
+
+
+@pytest.mark.parametrize("donor, distance", [("Fe", 1.14), ("H", 1.10)])
+def test_a_hydrogen_bond_does_not_split_peroxide(tmp_path, donor, distance):
+    # O2 accepts a short or symmetric hydrogen bond from O3. H3 is not
+    # evidence that O2 is a water molecule.
+    rows = [
+        (donor + "1", donor, (-1.85 if donor == "Fe" else -0.96, 0, 0)),
+        ("O1", "O", (0, 0, 0)),
+        ("O2", "O", (1.47, 0, 0)),
+        ("H2", "H", (1.71, 0.93, 0)),
+        ("H3", "H", (1.47, -distance, 0)),
+        ("O3", "O", (1.47, -2.2, 0)),
+    ]
+    crystal = read_crystal(write(tmp_path / "a.cif", rows, [], size=10))
+
+    assert not crystal.set_aside
+    assert any(
+        {crystal.labels[i], crystal.labels[j]} == {"O1", "O2"}
+        for i, j in crystal.bonds
+    )
+
+
+def test_partial_carbon_next_to_two_positions_of_one_oxygen(tmp_path):
+    rows = [
+        ("C1", "C", (1.2, 0, 0), 0.5),
+        ("C2", "C", (2.72, 0, 0), 1),
+        ("O1", "O", (0, 0.45, 0), 1),
+        ("O2", "O", (0, -0.45, 0), 1),
+    ]
+    crystal = read_crystal(write(tmp_path / "a.cif", rows, ["occupancy"]))
+
+    assert "C1" in crystal.labels
+    assert crystal.atoms.symbols.count("O") == 1
+    assert len(crystal.bonds) == 2
+
+
+def test_equal_oxygen_sites_in_atoms_do_not_depend_on_input_order():
+    atoms = ase.Atoms(
+        "O2", positions=[(4, 3, 1), (4, 3, 1.95)], cell=[12] * 3, pbc=True
+    )
+    forward = read_crystal(atoms)
+    backward = read_crystal(atoms[::-1])
+
+    assert len(forward.atoms) == 1
+    np.testing.assert_allclose(
+        forward.atoms.positions, backward.atoms.positions
+    )
 
 
 def test_a_split_metal_site_cannot_collide_with_oxygen(tmp_path):
@@ -249,7 +429,8 @@ def test_a_split_metal_site_cannot_collide_with_oxygen(tmp_path):
     assert any("Mn10" in text and "O2" in text for _, text in crystal.conflicts)
 
 
-def test_water_on_a_metal_cannot_hold_another_oxygen(tmp_path):
+@pytest.mark.parametrize("split", [False, True])
+def test_water_on_a_metal_cannot_hold_another_oxygen(tmp_path, split):
     # GAHSEQ. O37 lies between two water molecules on Pr, 1.30 Å from each.
     rows = [
         ("Pr3", "Pr", (0, 0, 0)),
@@ -261,12 +442,38 @@ def test_water_on_a_metal_cannot_hold_another_oxygen(tmp_path):
         ("H61", "H", (-1.997, -2.430, 0.097)),
         ("H62", "H", (-0.909, -2.774, 1.142)),
     ]
-    crystal = read_crystal(write(tmp_path / "a.cif", rows, []))
+    sites = [
+        (*row, 0.5 if split and row[0] in {"H31", "H62"} else 1) for row in rows
+    ]
+    if split:
+        sites += [
+            ("H32", "H", (0.85, -2.63, -1.26), 0.5),
+            ("H63", "H", (-0.85, -2.63, 1.26), 0.5),
+        ]
+    crystal = read_crystal(write(tmp_path / "a.cif", sites, ["occupancy"]))
 
-    assert [a.label for a in crystal.set_aside] == ["O37"]
+    assert [a.label for a in crystal.set_aside if a.symbol == "O"] == ["O37"]
+    assert crystal.atoms.symbols.count("H") == 4
     pr = crystal.labels.index("Pr3")
     assert np.count_nonzero(crystal.bonds == pr) == 2
     assert any("O37" in text for _, text in crystal.conflicts)
+
+
+@pytest.mark.parametrize("grouped", [False, True])
+def test_hydride_beside_a_disordered_solvent(tmp_path, grouped):
+    # The minor oxygen site lies 1.05 Å from a terminal hydride. Resolve
+    # the solvent both by geometry and by the groups in the file.
+    rows = [
+        ("Zr1", "Zr", (0, 0, 0), 1, "."),
+        ("H1", "H", (1.85, 0, 0), 1, "."),
+        ("O1", "O", (3.6, 0, 0), 0.7, 1 if grouped else "."),
+        ("O2", "O", (2.9, 0, 0), 0.3, 2 if grouped else "."),
+    ]
+    path = write(tmp_path / "a.cif", rows, ["occupancy", "disorder_group"])
+    crystal = read_crystal(path)
+
+    assert [a.label for a in crystal.set_aside] == ["O2"]
+    assert {crystal.labels[i] for i in crystal.bonds[0]} == {"H1", "Zr1"}
 
 
 def test_hydrogen_on_carbon_is_not_an_alternative_to_an_ion(tmp_path):

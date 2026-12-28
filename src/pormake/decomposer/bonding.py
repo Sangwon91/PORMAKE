@@ -42,6 +42,8 @@ CONTACT_SCALE = 1.35
 # In a triangle of a metal atom and two bonded atoms, the farther one is only
 # behind the nearer one if its relative distance is larger by this factor.
 _BEHIND = 1.05
+# Adjacent carbons held side by side have similar metal–carbon distances.
+_SIDE_ON = 1.10
 
 # Elements that donate electrons to metal atoms.
 _DONORS = frozenset({7, 8, 9, 15, 16, 17, 34, 35, 53})
@@ -205,13 +207,14 @@ def _drop_atoms_behind_others(
                     continue
                 if numbers[a] == numbers[b] == CARBON:
                     # On the face of a ring or beside an alkyne the metal
-                    # projects onto the C-C bond. Only an obtuse angle at
-                    # the nearer carbon puts the other one behind it.
+                    # projects onto the C-C bond. A beta carbon can also
+                    # meet that test, but is much farther from the metal.
                     carbon = covalent_radii[CARBON]
                     scale = covalent_radii[numbers[i]] + carbon
-                    hidden = (far**2 - close**2) * scale**2 > (
-                        2 * carbon * between
-                    ) ** 2
+                    hidden = far > close * _SIDE_ON or (
+                        (far**2 - close**2) * scale**2
+                        > (2 * carbon * between) ** 2
+                    )
                 else:
                     # A carbon atom holds no metal atom beside its own donor.
                     has_donor = numbers[b] == CARBON and numbers[a] in _DONORS

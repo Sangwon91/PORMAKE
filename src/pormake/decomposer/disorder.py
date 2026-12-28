@@ -30,24 +30,24 @@ from collections.abc import Collection, Hashable, Iterator, Sequence
 from dataclasses import dataclass
 
 import numpy as np
-from ase.data import chemical_symbols, covalent_radii
+from ase.data import chemical_symbols
 from numpy.typing import ArrayLike, NDArray
 from scipy.sparse import csr_array
 
 from ..assembly.contacts import touching_pairs
 from .common_symmetry import Place, PositionSymmetry, arrange
 from .connecting import connect, repeats
-from .elements import BORON, HYDROGEN, is_metal
+from .elements import BORON, HYDROGEN, OXYGEN, is_metal
 from .equal_parts import find_equal_atoms
 from .graph import Copy, add
 from .positions import (
-    COUNT_METALS,
     MAX_BOND,
     MIN_BOND,
     MIN_BOND_DISORDERED,
     MOST_NEIGHBORS,
     Positions,
 )
+from .positions import count_impossible as count_impossible
 from .puzzle import Puzzle
 from .selection import Problem, select
 
@@ -444,6 +444,23 @@ class _Arrangement(Positions):
         open_atoms = {
             i for i in np.flatnonzero(self.kept).tolist() if self.is_partial(i)
         }
+        # A partly occupied site and two positions of one oxygen can
+        # look like a ring of three. Choose the sites together before
+        # such a ring would force us to leave the partial atom out.
+        for i in list(open_atoms):
+            if is_metal(self.numbers[i]) or self.numbers[i] == HYDROGEN:
+                continue
+            around = set(self._full_neighbors(i, MIN_BOND))
+            for j, image in around:
+                if self.numbers[j] != OXYGEN:
+                    continue
+                for k, step, _, ratio in self.near[j]:
+                    if (
+                        self.numbers[k] == OXYGEN
+                        and ratio < MIN_BOND_DISORDERED
+                        and (k, add(image, step)) in around
+                    ):
+                        open_atoms.update((j, k))
         # Full atoms can only be in doubt if they are too close to others.
         for i in np.flatnonzero(self.kept).tolist():
             for j, _, _, ratio in self.near[i]:
@@ -724,6 +741,15 @@ class _Arrangement(Positions):
         self.report_twins()
         self.twins.clear()
         for region in self._open(atoms):
+            # A split hydrogen was already chosen. Its position now
+            # counts once if the oxygen carrying it stays.
+            for i in region:
+                if self.numbers[i] == HYDROGEN:
+                    self.shares[i] = 1.0
+            if self.copies is None:
+                # ASE has no site labels to settle ties independently
+                # of input order. Retain the original atom indices.
+                region.sort(key=lambda i: tuple(self.fractional[i] % 1))
             chosen, best = self._settle(region)
             # Name the oxygen sites before their hydrogens in the warning.
             region.sort(key=lambda i: self.numbers[i] == HYDROGEN)
@@ -960,41 +986,3 @@ def _unite(
                 united[here] += moved
                 number.update(dict.fromkeys(moved, here))
     return [sorted(region) for region in united.values()]
-
-
-def count_impossible(
-    numbers: NDArray[np.int64],
-    positions: NDArray[np.float64],
-    cell: NDArray[np.float64],
-) -> int:
-    """Return how much of a structure cannot exist.
-
-    Parameters
-    ----------
-    numbers : numpy.ndarray of int
-        Atomic numbers.
-    positions : numpy.ndarray of shape (n, 3)
-        Cartesian coordinates in angstrom.
-    cell : numpy.ndarray of shape (3, 3)
-        Lattice vectors as rows.
-
-    Returns
-    -------
-    int
-        Number of atoms that overlap with others or have more neighbors than
-        their element can have.
-    """
-    radii = covalent_radii[numbers]
-    first, second, distances, _ = touching_pairs(
-        positions, cell, MAX_BOND * radii
-    )
-    metal = np.array([is_metal(n) for n in numbers.tolist()], dtype=bool)
-    counted = ~metal[second] | np.isin(numbers[first], COUNT_METALS)
-    neighbors = np.bincount(first[counted], minlength=len(numbers))
-    limits = np.array(
-        [MOST_NEIGHBORS.get(n, len(numbers)) for n in numbers.tolist()]
-    )
-    overlaps = distances < MIN_BOND * (radii[first] + radii[second])
-    wrong = neighbors > limits
-    wrong[first[overlaps]] = True
-    return int(wrong.sum())

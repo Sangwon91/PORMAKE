@@ -10,13 +10,12 @@ from collections.abc import Sequence
 
 import numpy as np
 
-from .elements import HYDROGEN, is_metal
+from .elements import HYDROGEN, OXYGEN, is_metal
 from .graph import Copy, add
 from .positions import (
     COUNT_METALS,
     FULL,
     MAX_BOND,
-    MIN_BOND_DISORDERED,
     MIN_METAL_OXYGEN,
     MOST_NEIGHBORS,
     Positions,
@@ -36,6 +35,8 @@ _GAIN_BOND = 0.5
 _GAIN_UNEQUAL = 0.3
 # Bonds longer than this multiple of the radii count less, down to nothing.
 _LONG_BOND = 1.05
+# Full credit for a metal–oxygen bond shared with another atom starts here.
+_SHARED_OXYGEN = 0.72
 # Occupancies that differ by less are equal.
 _SAME_SHARE = 0.02
 # So many more positions than atoms leave a choice.
@@ -153,14 +154,24 @@ class Puzzle:
         gain = _GAIN_BOND
         if partial and abs(shares[0] - shares[1]) > _SAME_SHARE:
             gain = _GAIN_UNEQUAL
-        # A very short metal-oxygen bond is possible, but weaker evidence
-        # for a site than a normal bond when both fit.
-        if ratio < MIN_BOND_DISORDERED and positions.metal_oxygen(i, j):
-            return (
-                gain
-                * (ratio - MIN_METAL_OXYGEN)
-                / (MIN_BOND_DISORDERED - MIN_METAL_OXYGEN)
-            )
+        # A short terminal oxo bond is normal in uranyl and vanadyl.
+        # Discount it only if another fixed atom also binds the oxygen
+        # at a normal distance. A long contact to a counterion can coexist
+        # with an oxo bond.
+        if ratio < _SHARED_OXYGEN and positions.metal_oxygen(i, j):
+            oxygen, metal = (i, j) if positions.numbers[i] == OXYGEN else (j, i)
+            if any(
+                k != metal
+                and k not in self.index
+                and other <= _LONG_BOND
+                and (k, image) in self._bonds_of(oxygen)
+                for k, image, _, other in positions.near[oxygen]
+            ):
+                return (
+                    gain
+                    * (ratio - MIN_METAL_OXYGEN)
+                    / (_SHARED_OXYGEN - MIN_METAL_OXYGEN)
+                )
         return gain * min(1.0, (MAX_BOND - ratio) / (MAX_BOND - _LONG_BOND))
 
     def _add_rings(self, region: Sequence[int]) -> None:
