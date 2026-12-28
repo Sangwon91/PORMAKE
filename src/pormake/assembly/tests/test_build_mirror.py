@@ -11,6 +11,7 @@ import numpy as np
 import pytest
 
 import pormake
+from pormake.assembly import mirroring
 from pormake.assembly.build_input import report_unused_mirror_images
 from pormake.assembly.fits import superimpose
 
@@ -164,6 +165,38 @@ def test_only_an_inverted_environment_needs_a_warning(
         report_unused_mirror_images(net, [block], {}, {id(block): np.inf})
     warnings = [m for m in messages(caplog, logging.INFO) if "mirror" in m]
     assert len(warnings) == int(hand < 0)
+
+
+@pytest.mark.parametrize(
+    "gain, room, inverted",
+    [
+        (0, True, False),
+        (0.01, True, False),
+        (0.05, True, True),
+        (0, False, True),
+    ],
+)
+def test_a_mirror_image_must_earn_its_place(
+    monkeypatch, conformer, gain, room, inverted
+):
+    """The original hand wins a near tie unless only the mirror has room."""
+    task = SimpleNamespace(
+        gains={id(conformer): 0.03}, bbs=[conformer], points={}
+    )
+
+    def trial(task, gains, built):
+        """Two final fits, the mirror image having the smaller RMSD."""
+        allowed = np.isfinite(gains[id(conformer)])
+        draft = SimpleNamespace(
+            mirrored=(0,) if allowed else (),
+            has_room=allowed or room,
+            rmsds=np.array([0.1 if allowed else 0.1 + gain]),
+            permutations=[],
+        )
+        return mirroring.Found(draft, None, built)
+
+    monkeypatch.setattr(mirroring, "_find_draft", trial)
+    assert bool(mirroring.choose_hands(task).draft.mirrored) == inverted
 
 
 def test_block_with_a_stereocenter_keeps_its_hand(build, stereocenter, caplog):

@@ -382,6 +382,36 @@ def test_pairs_of_atoms_have_distinct_codes_with_short_integers():
     assert len(np.unique(codes)) == len(codes)
     np.testing.assert_array_equal(short, codes)
 
+    # Adjacent digits in the code cannot overlap within the image limit.
+    images = np.array(
+        [
+            [1, 0, 0],
+            [0, 512 - 1, 0],
+            [0, -1, 0],
+            [1, -1, 0],
+            [0, 1, 0],
+            [0, 0, 511],
+            [0, 0, -511],
+        ]
+    )
+    first = np.zeros(len(images), int)
+    codes = model._pairs._pair_codes(first, first + 1, images)
+    assert len(set(codes)) == len(images)
+
+
+def test_curvature_along_one_translation_is_the_second_derivative():
+    """Displace one block along x. Its displacement is also the step length."""
+    model = model_of(MOF5)
+    at = model.placed
+    axis = np.eye(model.n_motions)[:, :1]
+    step, curvature = model.softest_motion(at, scipy.sparse.csr_matrix(axis))
+    np.testing.assert_allclose(abs(step), axis[:, 0])
+    h = 1e-4
+    above, below = [model.strain(model.moved(at, s * step)) for s in (h, -h)]
+    expected = (above + below - 2 * model.strain(at)) / h**2
+    assert expected > 0
+    assert curvature == pytest.approx(expected, rel=1e-4)
+
 
 class TestDescent:
     """A search that is one of many ends where going on is not worth it."""

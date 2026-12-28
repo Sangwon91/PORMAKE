@@ -171,6 +171,28 @@ def test_the_plane_of_a_cap_is_that_of_the_linker(database, carboxylate):
     assert np.abs(across).max() < 0.05
 
 
+@pytest.mark.parametrize("order", [(0, 1, 2), (2, 0, 1), (1, 2, 0)])
+def test_an_isolated_cap_cannot_hide_a_clash_between_two_others(
+    monkeypatch, order
+):
+    """Three atoms of unit radius. Only the middle one has to turn."""
+
+    def turns(cap, block, end):
+        """Give each cap a preferred position and a less favorable one."""
+        positions = [[0, -1], [1, 2], [6, 7]][end]
+        points = np.zeros((2, 1, 3))
+        points[:, 0, 0] = positions
+        return cap_places._Turned(
+            points, np.array([0, 1.0 + (end == 0)]), np.ones(1)
+        )
+
+    monkeypatch.setattr(cap_places, "_turn", turns)
+    placed = cap_places.place_caps([None] * 3, None, order, np.zeros((0, 3)))
+    np.testing.assert_array_equal(
+        np.array(placed)[np.argsort(order), 0, 0], [0, 2, 6]
+    )
+
+
 def test_caps_that_overlap_are_turned_together(database, carboxylate):
     """Two of them are too large for the place of a benzene ring in one plane.
 

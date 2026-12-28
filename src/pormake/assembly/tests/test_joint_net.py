@@ -84,6 +84,16 @@ def test_two_blocks_at_one_place_are_not_told_apart(n):
 
 
 class TestStandardFrame:
+    def test_reading_the_joints_backwards_preserves_the_frame(self):
+        """The midpoint of a bond belongs to both ends, also across a face."""
+        blocks, joints, cell = joined_blocks(build(*QUARTZ))
+        backwards = np.array(joints)[:, [2, 3, 0, 1, 4, 5, 6]]
+        backwards[:, 4:] *= -1
+        first = standard_frame(blocks, joints, cell)
+        second = standard_frame(blocks, backwards, cell)
+        np.testing.assert_array_equal(first.basis, second.basis)
+        np.testing.assert_array_equal(first.order, second.order)
+
     def test_blocks_stay_where_they_are(self):
         blocks, joints, cell = joined_blocks(build(*QUARTZ))
         frame = standard_frame(blocks, joints, cell)

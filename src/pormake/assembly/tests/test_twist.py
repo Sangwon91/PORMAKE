@@ -5,7 +5,9 @@ from scipy.spatial.transform import Rotation
 import pormake
 from pormake.assembly.tests.ring_tools import TwoRings, make_block, ring
 from pormake.assembly.twist import (
+    CONTACT_WEIGHT,
     TWISTS,
+    VDW_RADII,
     Tips,
     axis_frame,
     connection_groups,
@@ -15,6 +17,31 @@ from pormake.assembly.twist import (
     measure_joints,
     preferred_twist,
 )
+
+
+@pytest.mark.parametrize("number", [1, 6, 7, 8, 9, 10, 16, 17])
+@pytest.mark.parametrize("bonds", [1, 2])
+def test_hydrogen_contacts_across_a_joint(number, bonds):
+    """Only H with N, O or F is exempt beyond the third bond."""
+
+    def tip(element, distance):
+        """One atom, half an angstrom behind the cut, with no plane."""
+        return Tips(
+            np.array(0j),
+            np.array([0.5]),
+            np.array([0j]),
+            np.array([distance]),
+            np.array([element]),
+        )
+
+    one, other = tip(1, 1), tip(number, bonds)
+    overlap = VDW_RADII[1] + VDW_RADII[number] - 1
+    cost = (
+        0 if bonds == 1 or number in (7, 8, 9) else CONTACT_WEIGHT * overlap**2
+    )
+    for a, b in ((one, other), (other, one)):
+        assert joint_energy(a, b) == pytest.approx(cost)
+        assert joint_energy(a, b, gap=5) == 0
 
 
 def test_normals_of_an_aromatic_ring_are_perpendicular_to_it(database):

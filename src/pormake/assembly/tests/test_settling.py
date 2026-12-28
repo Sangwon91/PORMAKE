@@ -9,7 +9,7 @@ from ase.geometry import cell_to_cellpar
 from net_tools import layer_net
 
 import pormake
-from pormake.assembly import settling
+from pormake.assembly import cells, settling
 from pormake.assembly.block_images import Shapes
 from pormake.assembly.candidates import choose_candidate
 from pormake.assembly.fits import good_fits
@@ -459,6 +459,61 @@ def test_a_symmetric_cell_costs_less_than_the_shapes_are_known():
         for strain in (settled.strain_before, settled.strain)
     )
     assert before < after < before + SAME_STRAIN**0.5
+
+
+@pytest.mark.parametrize(
+    "changes, strain, room, wins",
+    [(1, 1, 1, True), (2, 1, 1, False), (1, 2, 1, False), (0, 1, 0.5, False)],
+)
+def test_fewer_changed_partners_per_cell_cannot_cost_a_clash_or_strain(
+    monkeypatch, changes, strain, room, wins
+):
+    """Doubling the cell doubles both the joint count and the budget."""
+
+    def structure(n, changed, average, contact):
+        """One bond per primitive cell, with a known number of changed ends."""
+        task = SimpleNamespace(points=True, changed=changed)
+        draft = SimpleNamespace(
+            outcome=SimpleNamespace(strain=n * average),
+            joint_lengths=[1.5] * n,
+            contact=contact,
+            located_bbs=[],
+            permutations=[],
+        )
+        return cells.Structure(task, draft, draft)
+
+    monkeypatch.setattr(
+        cells, "changed_ends", lambda task, orders: task.changed
+    )
+    primitive = structure(1, 1, 1, 1)
+    double = structure(2, changes, strain, room)
+    assert double.keeps_more_bonds(primitive, 2) == wins
+
+
+@pytest.mark.parametrize("next_strain, expected", [(1, 3), (3.9, 2), (5, 2)])
+def test_a_descent_can_leave_more_than_one_ridge(
+    monkeypatch, next_strain, expected
+):
+    """A further loss of symmetry needs a gain beyond the shape uncertainty."""
+
+    def state(order, strain):
+        """An already relaxed cubic cell with a given residual strain."""
+        return SimpleNamespace(
+            order=order,
+            strain=strain,
+            turn=0,
+            arrangement=SimpleNamespace(cell=np.eye(3)),
+        )
+
+    lower = {4: state(2, next_strain), 2: state(1, 0)}
+    monkeypatch.setattr(
+        settling, "relaxed_to_the_end", lambda given, best: best
+    )
+    monkeypatch.setattr(
+        settling, "_pushed", lambda given, best: [lower[best.order]]
+    )
+    found = settling._leave_ridges(None, [state(4, 4)], 0.01)
+    assert [c.order for c in found] == [4, 2, 1][:expected]
 
 
 def test_very_irregular_blocks_get_the_cell_they_need():

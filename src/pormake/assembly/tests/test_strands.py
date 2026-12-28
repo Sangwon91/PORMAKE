@@ -3,7 +3,7 @@ import pytest
 
 from pormake.assembly.joint_symmetry import Symmetry
 from pormake.assembly.rigid_blocks import RigidBlocks
-from pormake.assembly.strands import is_relinked
+from pormake.assembly.strands import _meet, is_relinked
 
 from .settling_tools import (
     joined_blocks,
@@ -26,6 +26,17 @@ def moved(blocks, shifts):
     for block, shift in zip(copies, shifts, strict=True):
         block.atoms.translate(shift)
     return copies
+
+
+@pytest.mark.parametrize("x", [-1, 0, 0.5, 1, 2])
+def test_only_a_crossing_inside_both_segments_counts(x):
+    """Touching an end does not pass one strand through another."""
+    horizontal = np.array([[0, 0, 0], [1, 0, 0]])
+    vertical = np.array([[x, -1, 0], [x, 1, 0]])
+    for a in (horizontal, horizontal[::-1]):
+        for b in (vertical, vertical[::-1]):
+            for one, other in ((a, b), (b, a)):
+                assert _meet(one[None], other[None]).item() == (0 < x < 1)
 
 
 def test_a_net_that_moves_through_another_one(cubic_nets):

@@ -14,8 +14,26 @@ import spglib
 from pormake import BuildingBlock
 from pormake.assembly import cells
 from pormake.assembly import scaler as scaler_module
+from pormake.assembly.alike import _laid_like
 from pormake.assembly.linker_states import Linkers
 from pormake.nets.subgroups import lower_symmetry, maximal_subgroups
+
+
+def test_a_changed_arm_follows_a_rigid_turn_and_translation(database):
+    """One adjusted point follows the block even far from the origin."""
+    here = database.get_bb("N10").copy()
+    here.atoms.translate([2, 3, -5])
+    there, changed = here.copy(), here.copy()
+    turn = np.array([[0, 1, 0], [-1, 0, 0], [0, 0, 1]])
+    shift = [7, -8, 3]
+    there.atoms.positions[:] = here.atoms.positions @ turn + shift
+    changed.atoms.positions[0] += [0.5, 0.25, -0.1]
+    result = _laid_like(changed, here, there)
+    np.testing.assert_allclose(
+        result.atoms.positions,
+        changed.atoms.positions @ turn + shift,
+        atol=1e-10,
+    )
 
 
 def build(builder, database, net, nodes, linker, **options):
