@@ -168,7 +168,8 @@ class Scaler:
     length_weight : float, optional
         Relative weight given to length (self dot-product) terms versus
         angle (cross dot-product) terms in the optimization objective.
-        Values above 1 emphasize matching edge lengths over angles.
+        Values above 1 emphasize matching edge lengths over angles. It must be
+        a finite number, and not below 0.
 
     Attributes
     ----------
@@ -181,6 +182,11 @@ class Scaler:
 
     def __init__(self, length_weight: float = 1.0) -> None:
         """Store the length-versus-angle weighting for the objective."""
+        if not 0 <= length_weight < np.inf:
+            raise ValueError(
+                "length_weight must be a finite number from 0 up, not "
+                f"{length_weight}"
+            )
         self.length_weight = length_weight
 
     @overload

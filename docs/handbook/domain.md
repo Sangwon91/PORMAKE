@@ -374,7 +374,7 @@ cell. A chiral crystal is not reproduced by its mirror image.
 
 A `Framework` (`src/pormake/assembly/framework.py`) is the result: atoms with a cell,
 bonds, bond types and `info`, a dictionary that says how the build went. Bond
-types follow the block files: `S` single, `D` double, `T` triple, `A` aromatic.
+types follow the block files: `S` single, `D` double, `T` triple, `Q` quadruple, `A` aromatic.
 
 A bond is two atom numbers and a lattice image, which `Framework.bond_images` holds.
 Without the image, a bond that leaves the cell would be ambiguous: the nearest copy of

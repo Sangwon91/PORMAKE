@@ -36,7 +36,7 @@ import ase.neighborlist
 import ase.visualize
 import numpy as np
 from ase.data import atomic_numbers, covalent_radii
-from ase.io.extxyz import key_val_dict_to_str, key_val_str_to_dict
+from ase.io.extxyz import key_val_dict_to_str
 from numpy.typing import ArrayLike, NDArray
 
 from ..platform.ase_values import cell_of
@@ -45,10 +45,16 @@ from ..platform.input_checks import (
     check_atoms,
     check_positions,
     check_type,
+    read_bond_types,
     read_bonds,
     read_turn,
 )
-from .block_file import read_building_block_xyz, write_building_block_xyz
+from .block_file import (
+    read_building_block_xyz,
+    read_lattice,
+    write_building_block_xyz,
+)
+from .bond_checks import warn_about_long_bonds, warn_about_unbonded_atoms
 from .building_block import BuildingBlock, Caps, number_caps
 from .metals import METAL_LIKE
 from .partners import PARTNERS, remember, surroundings
@@ -129,9 +135,7 @@ class PeriodicBlock:
         atoms = read_building_block_xyz(path)
         with path.open(encoding="utf-8") as file:
             next(file)
-            header = key_val_str_to_dict(next(file))
-        if "Lattice" not in header:
-            raise ValueError(f"{path}: the second line has no Lattice entry")
+            lattice, pbc, header = read_lattice(next(file), path.stem)
 
         bonds, bond_types = atoms.info["bonds"], atoms.info["bond_types"]
         atoms.info = {
@@ -139,9 +143,8 @@ class PeriodicBlock:
             for key, value in header.items()
             if key not in ("Lattice", "pbc", "Properties", PARTNERS)
         }
-        # The extended XYZ format stores the lattice vectors as columns.
-        atoms.set_cell(np.asarray(header["Lattice"]).T)
-        atoms.set_pbc(header.get("pbc", True))
+        atoms.set_cell(lattice)
+        atoms.set_pbc(pbc)
         self._set(path.stem, atoms, bonds, bond_types)
 
     @classmethod
@@ -166,7 +169,8 @@ class PeriodicBlock:
         bonds : array_like of int, shape (n_bonds, 2), optional
             Bonded pairs. Found from the distances if omitted.
         bond_types : list of str, optional
-            Type of each bond, single bonds if omitted.
+            Type of each bond, single bonds if omitted. As for
+            :meth:`BuildingBlock.from_atoms`.
         may_be_open : bool, optional
             Whether a connection point may have no atom. Such a block can only
             take the place of a missing one.
@@ -225,8 +229,10 @@ class PeriodicBlock:
         if bonds is None:
             bonds = _find_bonds(atoms)
         self.bonds = read_bonds(bonds, len(atoms), name)
-        self.bond_types = list(bond_types or ["S"] * len(self.bonds))
+        self.bond_types = read_bond_types(bond_types, len(self.bonds), name)
         self.bond_vectors = _nearest_images(atoms, self.bonds)
+        warn_about_unbonded_atoms(name, atoms, self.bonds)
+        warn_about_long_bonds(name, atoms, self.bonds, self.bond_vectors)
         for point in self.connection_point_indices:
             n = np.count_nonzero(self.bonds == point)
             if n != 1 and not (may_be_open and n == 0):
@@ -650,8 +656,8 @@ def is_periodic_file(path: str | Path) -> bool:
         line = next(file, "")
     if "Lattice=" not in line:
         return False
-    pbc = key_val_str_to_dict(line).get("pbc", True)
-    return tuple(np.broadcast_to(pbc, 3).tolist()) in (_ROD, _SHEET)
+    _, pbc, _ = read_lattice(line, Path(path).stem)
+    return tuple(pbc.tolist()) in (_ROD, _SHEET)
 
 
 def _find_bonds(atoms: ase.Atoms) -> NDArray[np.int64]:

@@ -7,10 +7,21 @@ same holds for the name of a block or net in place of the block or net.
 """
 
 import reprlib
+from collections.abc import Iterable
 
 import ase
 import numpy as np
 from numpy.typing import ArrayLike, NDArray
+
+from .log import logger
+
+# No atom is farther away than this (angstrom). Distances would lose the digits
+# that matter, and the number is a mistake in any case.
+FARTHEST = 1e6
+
+# What CIF files have as the type of a bond: single, double, triple, quadruple,
+# aromatic, polymeric, delocalized, and pi.
+BOND_TYPES = frozenset("SDTQACEP")
 
 
 def check_type(
@@ -50,7 +61,7 @@ def check_atoms(given: object) -> None:
 
 
 def check_positions(positions: NDArray[np.float64], owner: str) -> None:
-    """Refuse atoms without a position.
+    """Refuse atoms without a position, or with one that is far too large.
 
     Parameters
     ----------
@@ -62,13 +73,19 @@ def check_positions(positions: NDArray[np.float64], owner: str) -> None:
     Raises
     ------
     ValueError
-        If a coordinate is infinite or not a number.
+        If a coordinate is infinite, not a number, or beyond ``FARTHEST``.
     """
     lost = np.flatnonzero(~np.isfinite(positions).all(axis=1))
     if lost.size:
         raise ValueError(
             f"{owner}: atom {lost[0]} has no position, its coordinates are "
             f"{positions[lost[0]].tolist()}"
+        )
+    far = np.flatnonzero((np.abs(positions) > FARTHEST).any(axis=1))
+    if far.size:
+        raise ValueError(
+            f"{owner}: atom {far[0]} is too far away, its coordinates are "
+            f"{positions[far[0]].tolist()} angstrom"
         )
 
 
@@ -146,3 +163,49 @@ def read_bonds(
             f"{advice}".strip()
         )
     return pairs.astype(int)
+
+
+def read_bond_types(
+    bond_types: Iterable[object] | None, n_bonds: int, owner: str
+) -> list[str]:
+    """Return the types of bonds after checking that a file can hold them.
+
+    A type that CIF files do not have is kept, and a warning is logged.
+
+    Parameters
+    ----------
+    bond_types : iterable of str or None
+        One type per bond. All bonds are single by default.
+    n_bonds : int
+        Number of bonds.
+    owner : str
+        What they are the bonds of, for the message.
+
+    Raises
+    ------
+    ValueError
+        If the number is wrong, or a type is no single word.
+    """
+    if bond_types is None:
+        return ["S"] * n_bonds
+    types = list(bond_types)
+    if len(types) != n_bonds:
+        raise ValueError(
+            f"{owner}: {len(types)} bond types were given for {n_bonds} bonds"
+        )
+    for k, name in enumerate(types):
+        if not isinstance(name, str) or len(name.split()) != 1:
+            raise ValueError(
+                f"{owner}: the type of bond {k} must be one word like 'S', "
+                f"'D', 'T' or 'A', not {name!r}"
+            )
+    words = [str(name).strip() for name in types]
+    if unknown := sorted(set(words) - BOND_TYPES):
+        logger.warning(
+            "%s: %s is no usual type of a bond. Programs that read CIF files "
+            "know S (single), D (double), T (triple), Q (quadruple) and "
+            "A (aromatic).",
+            owner,
+            ", ".join(map(repr, unknown)),
+        )
+    return words

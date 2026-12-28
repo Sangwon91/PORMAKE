@@ -61,7 +61,8 @@ from ..assembly.contacts import has_room
 from ..assembly.doubts import find_doubts
 from ..assembly.edge_ends import check_slots
 from ..assembly.framework import Framework
-from ..blocks.building_block import BuildingBlock, refuse_defects
+from ..blocks.block_defects import refuse_defects
+from ..blocks.building_block import BuildingBlock
 from ..blocks.periodic_block import Block
 from ..nets.net import NetDescription, NetEdge, NetNode
 from ..nets.repeats import repeat

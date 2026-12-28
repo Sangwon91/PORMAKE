@@ -39,6 +39,19 @@ def test_neglected_atoms_form_no_bond(neglected, expected):
     assert bonded_pairs(**neglected) == expected
 
 
+@pytest.mark.parametrize(
+    "neglected", [{"neglected_indices": [2]}, {"neglected_species": ["X"]}]
+)
+def test_a_neglected_atom_inside_the_radius_of_another_has_no_bond(neglected):
+    """A connection point is 0.75 angstrom from its carbon atom."""
+    atoms = ase.Atoms("OCX", [(-1.2, 0, 0), (0, 0, 0), (0.75, 0, 0)])
+    first, second, _ = utils.covalent_neighbor_list(atoms, **neglected)
+    assert {*zip(first.tolist(), second.tolist(), strict=True)} == {
+        (0, 1),
+        (1, 0),
+    }
+
+
 def test_bound_values_moves_only_values_on_the_boundary():
     """Interior coordinates are not touched."""
     np.testing.assert_allclose(

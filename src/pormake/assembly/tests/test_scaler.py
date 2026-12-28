@@ -142,6 +142,13 @@ def test_edge_slots_lie_halfway_between_their_nodes(hkust1):
         np.testing.assert_allclose(images, np.rint(images), atol=1e-4)
 
 
+@pytest.mark.parametrize("weight", [-1.0, np.nan, np.inf])
+def test_a_weight_without_a_meaning_is_refused(weight):
+    """The search did not end with it, or in an error of SciPy."""
+    with pytest.raises(ValueError, match=r"length_weight must be .* not"):
+        Scaler(length_weight=weight)
+
+
 def test_length_weight_favors_lengths_over_angles(database, locator):
     """A tetrahedral block on square slots cannot have both."""
     topology = database.get_topo("nbo")

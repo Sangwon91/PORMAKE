@@ -159,18 +159,18 @@ function normalAnswer({ path, body }) {
     };
   }
   if (path === "/api/building-blocks" && body.filename.startsWith("rod")) {
-    return { ...describeRod(body.filename, 6), atoms: [], bonds: [], repeats: 3, open_bonds: [], fits: {} };
+    return { ...describeRod(body.filename, 6), atoms: [], bonds: [], repeats: 3, open_bonds: [], fits: {}, warnings: [] };
   }
   if (path === "/api/building-blocks" && body.filename === "sheet.xyz") {
-    return { ...describe(body.filename, 2), kind: "sheet", periods: [9, 9], atoms: [], bonds: [], fits: {} };
+    return { ...describe(body.filename, 2), kind: "sheet", periods: [9, 9], atoms: [], bonds: [], fits: {}, warnings: [] };
   }
   if (path === "/api/building-blocks" && body.filename.startsWith("cap")) {
-    return { ...describe(body.filename, 1), atoms: [], bonds: [], fits: {} };
+    return { ...describe(body.filename, 1), atoms: [], bonds: [], fits: {}, warnings: [] };
   }
   if (path === "/api/building-blocks" && body.filename.includes("linker")) {
-    return { ...describe(body.filename, 2), atoms: [], bonds: [], fits: {} };
+    return { ...describe(body.filename, 2), atoms: [], bonds: [], fits: {}, warnings: [] };
   }
-  if (path === "/api/building-blocks") return { ...describe(body.filename, 3), atoms: [], bonds: [], fits: { 0: 0.1 } };
+  if (path === "/api/building-blocks") return { ...describe(body.filename, 3), atoms: [], bonds: [], fits: { 0: 0.1 }, warnings: body.filename === "odd.xyz" ? ["A bond is long."] : [] };
   if (path === "/api/crystals") return describeCrystal(body);
   if (path === "/api/crystals/blocks") return { units: [describeUnit(0, "C6", 3), describeUnit(3, "H2O", 0)], n_units: 4, warnings: [] };
   if (path === "/api/decompositions") return [describeParts(body), { proof: PROOF }, REST];
@@ -402,12 +402,24 @@ const CHECKS = {
     const check = await until(() => requests.find((r) => r.body?.filename), "the upload");
     $("slot-edge-0-0").click();
     $("filter").value = "L2";
-    check.answer({ ...describe("mine", 2), atoms: [], bonds: [], fits: {} });
+    check.answer({ ...describe("mine", 2), atoms: [], bonds: [], fits: {}, warnings: [] });
     await until(() => row("mine.xyz"), "the file in the list");
     equal(chosenFor("edge-0-0"), "no linker", "the linker");
     equal(chosenFor("node-0"), "choose", "the node");
     equal($("filter").value, "L2", "the filter");
     equal($("upload-message").textContent.includes("mine.xyz"), true, "message about the file");
+  },
+
+  async upload_that_looks_wrong_is_taken_with_a_warning() {
+    await open("one");
+    $("slot-node-0").click();
+    upload("mine.xyz");
+    await until(() => chosenFor("node-0") === "mine.xyz", "the block without a warning");
+    equal($("upload-message").textContent, "", "no message");
+    upload("odd.xyz");
+    await until(() => $("upload-message").textContent, "the message");
+    equal($("upload-message").textContent, "A bond is long.", "the warning");
+    equal(chosenFor("node-0"), "odd.xyz", "the block with a warning");
   },
 
   async upload_is_compared_with_the_net_that_is_open() {

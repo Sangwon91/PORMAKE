@@ -406,6 +406,27 @@ def test_file_without_a_crystal_is_refused(tmp_path, text):
         read_cif(path)
 
 
+@pytest.mark.parametrize("angles", ["1.5 90 120", "120 120 120", "0 90 90"])
+def test_angles_between_which_no_cell_fits_are_refused(tmp_path, angles):
+    """ASE stops at them with an assertion."""
+    path = write(tmp_path / "a.cif", ["C1 0 0 0"])
+    old = ("alpha 90", "beta 90", "gamma 90")
+    text = path.read_text()
+    for tag, angle in zip(old, angles.split(), strict=True):
+        text = text.replace(tag, f"{tag.split()[0]} {angle}")
+    path.write_text(text)
+    with pytest.raises(DecompositionError, match="has no volume"):
+        read_cif(path)
+
+
+def test_a_cell_in_which_no_atom_has_room_is_refused(tmp_path):
+    """One wrong digit in an angle makes the cell this thin."""
+    path = write(tmp_path / "a.cif", ["C1 0.2 0.2 0.2"])
+    path.write_text(path.read_text().replace("gamma 90", "gamma 2"))
+    with pytest.raises(DecompositionError, match=r"no atom of a\.cif can be"):
+        read_crystal(path)
+
+
 def test_atom_near_its_own_copy_is_one_atom(tmp_path):
     header = "loop_\n_symmetry_equiv_pos_as_xyz\n'x,y,z'\n'-x,-y,-z'\n"
     path = write(

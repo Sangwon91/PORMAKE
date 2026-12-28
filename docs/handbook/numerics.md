@@ -336,6 +336,7 @@ derivative.
 | `PART_TOLERANCES` | 0.2, 0.05, 0.01 | `src/pormake/assembly/joint_net.py` | Layers in one cell and nets that interpenetrate are not joined, so where they are is measured. They have a symmetry if every block is this close to the image of another one, in units of the distance between joined blocks. The first value that gives a group is used, and the parts are moved to where the symmetry is exact |
 | `SAME_LENGTH` | 1e-3 | `src/pormake/assembly/joint_net.py` | Lattice vectors of a net are equally short if they differ by less than this fraction. Of these, the net alone chooses the ones that all calculations use. Those between which the net does not decide are taken in a fixed order, and not in that of the reduction, which rounding decides |
 | `SAME_PLACE` | 1e-6 | `src/pormake/assembly/joint_net.py` | Two linkers side by side between the same nodes have the same mean of their neighbors. Blocks closer than this fraction of the lattice vectors are at one place, and then the arrangement is found without the symmetry of the net, because a place does not tell which block is the image. Rounding errors are about 1e-15 |
+| `CLOSED` | 1e-12 | `src/pormake/assembly/joint_net.py` | In a ring or cage, the mean of the neighbors is the same place for all blocks. If the squares of all fractional vectors between joined blocks add up to less than this, nothing repeats in the net, and the given cell stays as it is. Rounding errors give about 1e-30, and the smallest cell that repeats gives far more |
 | `MAX_IMAGES` | 1,000,000 | `src/pormake/assembly/joint_symmetry.py` | Bound for the operations times the blocks of one net; limits memory |
 | `HINGE_WEIGHT` | `BEND_WEIGHT / 12` | `src/pormake/assembly/rigid_blocks.py` | How strongly a single atom between two blocks, such as the oxygen of a zeolite, keeps its angle. Five silica crystals have 139 to 160 degrees there. Their cells change by less than 1 % for weights between 0.4 and 3 |
 | `MIN_BEND` | 15 | `src/pormake/assembly/rigid_blocks.py` | A linker is bent if its two bonds deviate from a straight line by more than this (degrees). Then the side to which it points is searched |
@@ -579,6 +580,18 @@ database that were built in place of the own one:
 
 ZIF-8, MOF-5 and zinc formate give way, and take linkers whose bonds miss by more than that. So the bend only
 chooses what is built, and then the strain decides.
+
+## Slips in the files of blocks
+
+People draw blocks and write their files by hand. `src/pormake/blocks/block_file.py` names the
+line that it cannot read. These constants find numbers that can be read and are wrong.
+
+| Constant | Value | Place | Meaning and reason |
+| --- | --- | --- | --- |
+| `FARTHEST` | 1e6 | `src/pormake/platform/input_checks.py` | An atom farther (ångström) from the origin is refused. Distances to it would lose the digits that matter |
+| `MAX_GAP` | 20 | `src/pormake/blocks/block_defects.py` | Nothing is built with a block in which an atom is farther (ångström) from all others. The search for close atoms would take all the memory. In the bundled blocks the largest such distance is 3.25 |
+| `LONGEST_BOND` | 1.5 | `src/pormake/blocks/bond_checks.py` | A bond inside a block that is this many times as long as the sum of the covalent radii gives a warning. Of the 162,197 bonds in the bundled blocks, the longest is 1.32 times as long, an O–O bond of `N370` |
+| `MIN_DISTANCE` | 1e-3 | `src/pormake/blocks/block_defects.py` | Two atoms closer than this (ångström) have no direction between them, and nothing is built with the block |
 
 ## Caps and open ends
 

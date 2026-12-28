@@ -31,10 +31,15 @@ same cause.
 Read every script. Turn a task down if
 
 - its checks would also hold for a wrong answer, or only compare PORMAKE with itself,
-- the check in the script is not the one that the report describes,
+- the check in the script is not the one that the report describes. If a task has several parts, each
+  needs a check,
 - it is the same call as in another task of either tester with another number or name. Turn down the one
-  that checks less. A script that does this call among other things is another task,
+  that checks less. A script that does this call among other things is another task, provided that it
+  checks these other things,
 - no user would want it.
+
+Name a wrong answer that the checks would let pass, and try it if you are not sure. If you find none, the
+task counts.
 
 A path that exists only on the computer of the tester is no reason. The program notices what
 cannot be repeated.
@@ -42,7 +47,11 @@ cannot be repeated.
 Five tasks of each tester count for each question, and more do not hurt. Among them, at least one follows a
 passage of the documents, which include the README, the skill and `help()`, one combines functions, and one
 gives something unusual or wrong. One task can be two of these. If a kind is missing, the question does not
-count: turn down all its tasks, and give the missing kind as the reason.
+count: turn down all its tasks, and give the missing kind as the reason. You need not count: the program
+does.
+
+If fewer than five are left for a question, the same tester gets your reasons and writes other tasks, from
+`tasks/37.py` on. Read these in the same way and add your answer to `judged.json`.
 
 ## The findings
 

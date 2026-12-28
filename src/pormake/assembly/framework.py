@@ -29,6 +29,7 @@ from ..platform.input_checks import (
     check_atoms,
     check_positions,
     check_type,
+    read_bond_types,
     read_bonds,
 )
 from .owners import find_owners
@@ -423,15 +424,11 @@ class Framework:
 
     def _bonds_for_cif(self, fractional: NDArray[np.float64]) -> list[cif.Bond]:
         """Return the bonds between atoms at given fractional coordinates."""
-        if len(self.bond_types) != len(self.bonds):
-            raise ValueError(
-                f"{len(self.bond_types)} bond types were given for "
-                f"{len(self.bonds)} bonds"
-            )
         cell = self.atoms.cell.array
         bonds = _checked_bonds(self.atoms, self.bonds)
+        types = read_bond_types(self.bond_types, len(bonds), "The framework")
         if self._bond_vectors is None:
-            return _periodic_bonds(cell, fractional, bonds, self.bond_types)
+            return _periodic_bonds(cell, fractional, bonds, types)
         images = self._images(fractional)
         i, j = bonds.T
         vectors = (fractional[j] + images - fractional[i]) @ cell
@@ -442,7 +439,7 @@ class Framework:
                 j,
                 np.linalg.norm(vectors, axis=1),
                 images.tolist(),
-                self.bond_types,
+                types,
                 strict=True,
             )
         ]
@@ -505,7 +502,7 @@ class Framework:
                 t = topology.node_types[i]
                 comments.append(f"    Node {i}, Type {t}, {located_bbs[i]}")
             for i in topology.edge_indices:
-                t = tuple(topology.edge_types[i])
+                t = tuple(topology.edge_types[i].tolist())
                 comments.append(f"    Edge {i}, Type {t}, {located_bbs[i]}")
 
         for key, name in (

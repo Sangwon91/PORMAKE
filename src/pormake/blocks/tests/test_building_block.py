@@ -5,7 +5,7 @@ import numpy as np
 import pytest
 
 import pormake
-from pormake.blocks.building_block import refuse_defects
+from pormake.blocks.block_defects import refuse_defects
 
 
 def test_node_bb_basic_properties(database):
@@ -165,10 +165,25 @@ def test_block_from_atoms_is_independent_and_finds_bonds(database):
     assert block.atoms.positions[0, 0] == pytest.approx(
         original.atoms.positions[0, 0] + 1.0
     )
-    with pytest.raises(ValueError, match="1 types were given for 2 bonds"):
+    with pytest.raises(ValueError, match="1 bond types were given for 2 bonds"):
         pormake.BuildingBlock.from_atoms(
             original.atoms, "x", [(0, 1), (1, 2)], ["S"]
         )
+
+
+@pytest.mark.parametrize("wrong", ["", "one half", 1, None])
+def test_a_bond_type_that_no_file_can_hold_is_refused(wrong):
+    """The columns of the file would no longer be bonds."""
+    atoms = ase.Atoms("XCX", [(0, 0, -0.75), (0, 0, 0), (0, 0, 0.75)])
+    bonds, types = [(0, 1), (1, 2)], ["S", wrong]
+    with pytest.raises(ValueError, match="type of bond 1 must be one word"):
+        pormake.BuildingBlock.from_atoms(atoms, "x", bonds, types)
+    with pytest.raises(ValueError, match="bond_types needs an explicit list"):
+        pormake.BuildingBlock.from_atoms(atoms, "x", bond_types=types)
+    rod = ase.Atoms("CX", [(0, 0, 0), (0.75, 0, 0)], cell=[9, 9, 2])
+    rod.pbc = (False, False, True)
+    with pytest.raises(ValueError, match="type of bond 0 must be one word"):
+        pormake.PeriodicBlock.from_atoms(rod, "x", [(0, 1)], [wrong])
 
 
 @pytest.mark.parametrize("charged", [False, True])
@@ -311,7 +326,6 @@ def test_open_ends_can_be_looked_at(make_block, tmp_path):
 @pytest.mark.parametrize(
     ("symbols", "positions", "bonds", "said"),
     [
-        ("CX2", [np.nan, 1, -1], [(0, 1), (0, 2)], "not a finite number"),
         ("CX2", [0, 1, 1], [(0, 1), (0, 2)], "at the center of all"),
         ("CX2", [0, 0, 0], [(0, 1), (0, 2)], "at the center of all"),
         ("C2X2", [0, 1, 0, 2], [(0, 1), (0, 2), (1, 3)], "point 2 .* atom 0"),
@@ -331,13 +345,80 @@ def test_a_block_without_directions_is_refused(symbols, positions, bonds, said):
         refuse_defects([None, block])
 
 
+def test_a_position_that_was_lost_afterwards_is_refused(make_block):
+    """Scripts move the atoms of blocks, and can divide by zero."""
+    block = make_block("odd", "2\n\nC 0 0 0\nX 1 0 0\n")
+    block.atoms.positions[0] = np.nan
+    with pytest.raises(ValueError, match="odd cannot be used: a coordinate is"):
+        refuse_defects([block])
+
+
 def test_a_bond_of_an_atom_that_does_not_exist_is_refused(make_block):
-    """A file can have it, and nothing looks at the bonds while it is read."""
-    odd = make_block("odd", "3\n\nC 0 0 0\nX 1 0 0\nX -1 0 0\n0 1 S\n0 3 S\n")
-    with pytest.raises(ValueError, match="an atom outside 0 to 2"):
-        refuse_defects([odd])
+    """-1 would mean the last atom, and a wrong bond would follow."""
+    text = "3\n\nC 0 0 0\nX 1 0 0\nX -1 0 0\n0 1 S\n"
+    for wrong in (3, -1):
+        with pytest.raises(
+            ValueError, match=r"odd: line 7 joins .* from 0 to 2"
+        ):
+            make_block("odd", f"{text}0 {wrong} S\n")
+    atoms = make_block("fine", f"{text}0 2 S\n").atoms
     with pytest.raises(ValueError, match="bond 1 joins the atoms 0 and 3"):
-        pormake.BuildingBlock.from_atoms(odd.atoms, "odd", [(0, 1), (0, 3)])
+        pormake.BuildingBlock.from_atoms(atoms, "odd", [(0, 1), (0, 3)])
+
+
+@pytest.mark.parametrize(
+    ("text", "said"),
+    [
+        ("", "line 1 must be the number of atoms"),
+        ("two\n\nC 0 0 0\nX 1 0 0\n", "line 1 must be the number of atoms"),
+        ("-1\n\nC 0 0 0\nX 1 0 0\n", "line 1 must be the number of atoms"),
+        (
+            "3\n\nC 0 0 0\nX 1 0 0\n",
+            "line 1 says that there are 3 atoms, but only 2",
+        ),
+        ("2\n\n\nX 1 0 0\n", "line 3 must be the symbol"),
+        ("2\n\nC 0 0 0\nXx 1 0 0\n", "line 4 must be the symbol"),
+        ("2\n\nC 0 0 0\nX 1 0\n", "line 4 must be the symbol"),
+        ("2\n\nC 0 0 0\nX 1 0 0.0.1\n", "line 4 must be the symbol"),
+        ("2\n\nC 0 0 0\nX 1 0 0\n0 b S\n", "line 5 must be the indices"),
+        ("2\n\nC 0 0 0\nX inf 0 0\n", "atom 1 has no position"),
+        ("2\n\nC 0 0 0\nX 1e9 0 0\n", "atom 1 is too far away"),
+    ],
+)
+def test_the_wrong_line_of_a_damaged_file_is_named(make_block, text, said):
+    """A block with fewer atoms than its file announces would look right."""
+    with pytest.raises(ValueError, match=f"odd: {said}"):
+        make_block("odd", text)
+
+
+def test_an_atom_far_away_from_all_others_is_refused():
+    """The search for close atoms would fill the memory."""
+    atoms = ase.Atoms("XC2X", [(x, 0, 0) for x in (0, 0.7, 60, 61)])
+    bonds = [(0, 1), (1, 2), (2, 3)]
+    with pytest.raises(ValueError, match="atom 1 is 59 angstrom away"):
+        refuse_defects([pormake.BuildingBlock.from_atoms(atoms, "odd", bonds)])
+
+
+def test_a_bond_that_is_much_too_long_gives_a_warning(warnings_of):
+    """One wrong digit of a coordinate can do that."""
+    atoms = ase.Atoms("XC2X", [(x, 0, 0) for x in (0, 0.7, 3.2, 7)])
+    bonds = [(0, 1), (1, 2), (2, 3)]
+    pormake.BuildingBlock.from_atoms(atoms, "odd", bonds)
+    (said,) = warnings_of()
+    assert said.startswith("odd: 1 bonds are much longer than usual.")
+    assert "Atoms 1 (C) and 2 (C) are 2.50 angstrom apart" in said
+
+
+def test_an_unusual_type_of_a_bond_gives_a_warning(warnings_of):
+    """It is kept, since files of crystals have many types."""
+    atoms = ase.Atoms("XCX", [(x, 0, 0) for x in (-0.7, 0, 0.7)])
+    bonds = [(0, 1), (1, 2)]
+    pormake.BuildingBlock.from_atoms(atoms, "fine", bonds, ["Q", "A"])
+    assert not warnings_of()
+    odd = pormake.BuildingBlock.from_atoms(atoms, "odd", bonds, ["S", "W"])
+    assert odd.bond_types == ["S", "W"]
+    (said,) = warnings_of()
+    assert said.startswith("odd: 'W' is no usual type of a bond")
 
 
 def test_the_blocks_of_the_database_have_no_defects(database):
