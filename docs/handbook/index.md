@@ -47,7 +47,7 @@ your change.
 | `src/pormake/decomposer/` | From a crystal to blocks and net, and back | A change of the conventions, the options or the proof | The author of the change |
 | `src/pormake/compat/` | The addresses and helpers of version 0.2 | A module that was in a release moves | The author of the change |
 | `src/pormake/*/tests/`, `tests/` | The tests of each folder; those of the package as a whole, and what tests share | Any change of behaviour | The author of the change |
-| `tests/data/`, `src/pormake/*/tests/data/` | Reference data that did not come from this code | The reference itself is shown to be wrong | The author, with the source in the commit message |
+| `tests/data/`, `src/pormake/*/tests/data/` | Reference data that did not come from this code, and `results.json`, a record of its results | The reference itself is shown to be wrong, or a [recorded result](verification.md#when-a-recorded-result-changes) changes on purpose | The author, with the source in the commit message |
 | `docs/features.md` | Every public function, under the question that it answers | A public name, option or command is added, or its explanation moves | The author of the change |
 | `docs/examples.md` | Code to start from, and what it prints | An example no longer runs or prints something else | The author of the change |
 | `skills/pormake/` | What AI agents have to know to use PORMAKE | A name, an option or a number that it mentions changes, or an agent went wrong | The author of the change |

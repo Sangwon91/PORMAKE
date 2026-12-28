@@ -18,7 +18,8 @@ The [index](docs/handbook/index.md) says which other topic belongs to your chang
 - Start a branch from `main` and open a pull request. Do not commit to `main`.
 - Slot numbers, the order of neighbours, and public names are used by scripts of
   the users. Do not change them by accident.
-- Compare results with crystals or published numbers, not with earlier output.
+- Compare results with crystals or published numbers, not with earlier output. The record
+  of `make data-results` only tells that a result changed, never that it is right.
 - Update the Handbook and `CHANGELOG.md` in the same pull request as the code.
 - Write code, comments and documents in English.
 

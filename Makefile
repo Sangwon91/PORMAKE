@@ -29,6 +29,7 @@ PYTEST := uv run pytest
 	test test-browser test-network test-page browsers coverage coverage-table \
 	web notebook data-nets data-bonds data-rods data-combinations check-combinations \
 	data-metal-bonds data-space-groups picture data-interface \
+	data-results \
 	build check-wheel version changelog stable stable-report release-check ci
 
 help: ## List the targets
@@ -137,6 +138,9 @@ picture: ## Draw the picture of the README
 
 data-interface: ## Record new names, options and blocks that scripts can use
 	uv run python tests/interface.py
+
+data-results: ## Record the structures that fixed inputs give, after a wanted change
+	uv run python tests/results.py
 
 ##@ Release
 build: ## Build the wheel and the source distribution
