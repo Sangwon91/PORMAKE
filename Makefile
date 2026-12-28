@@ -27,7 +27,7 @@ PYTEST := uv run pytest
 .PHONY: help setup install install-lowest install-newest lock add \
 	check verify format lint format-check types architecture \
 	test test-browser test-network test-page browsers coverage coverage-table \
-	web notebook data-nets data-rods data-combinations check-combinations \
+	web notebook data-nets data-bonds data-rods data-combinations check-combinations \
 	data-metal-bonds data-space-groups picture data-interface \
 	data-results \
 	build check-wheel version changelog stable stable-report release-check ci
@@ -114,6 +114,9 @@ notebook: ## Open the example notebooks
 ##@ Write the data of the package again
 data-nets: ## The index of the bundled nets
 	uv run python $(SCRIPTS)/index_nets.py
+
+data-bonds: ## Check bond types: ARGS="[--write] FILE..."
+	uv run python $(SCRIPTS)/assign_bond_types.py $(ARGS)
 
 data-rods: ## Add rods and sheets: ARGS="--dois dois.json --origin TEXT LIBRARY..."
 	uv run python $(SCRIPTS)/add_periodic_blocks.py $(ARGS)

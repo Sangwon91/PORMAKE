@@ -10,6 +10,7 @@ a bond type that does not fit the distance. A test also fails when a listed
 block no longer needs its exception.
 """
 
+from collections import defaultdict
 from pathlib import Path
 
 import numpy as np
@@ -30,10 +31,43 @@ MEAN_LENGTHS = {
     ("N", "N", "A"): (1.26, 1.42),
     ("C", "O", "A"): (1.13, 1.45),
     ("C", "C", "D"): (1.28, 1.45),
-    ("N", "N", "D"): (1.20, 1.30),
+    # Terminal azide bonds are shorter than azo bonds.
+    ("N", "N", "D"): (1.13, 1.30),
+    ("C", "N", "T"): (1.08, 1.23),
+    ("C", "N", "D"): (1.11, 1.39),
+    ("C", "O", "D"): (1.10, 1.41),
+    ("N", "O", "A"): (1.16, 1.34),
+    ("O", "P", "A"): (1.43, 1.65),
+    ("O", "P", "D"): (1.43, 1.65),
+    ("O", "S", "D"): (1.30, 1.56),
+    ("O", "S", "A"): (1.35, 1.55),
     ("C", "C", "T"): (1.15, 1.25),
 }
-# Length of each single bond, whatever its type.
+MEAN_EXCEPTIONS = {
+    ("C", "C", "A"): {"R14"},  # Two ring bonds reach 1.56 and 1.58.
+    ("C", "N", "A"): {"N207"},  # Distorted porphyrins, up to 1.62.
+    ("N", "N", "A"): {"R729"},  # Pyrazolate drawn with N-N of 1.53.
+    ("C", "O", "D"): {"N71", "R621"},  # Carbonyls at 1.49 and 1.43.
+}
+# Limits on individual bonds, even in distorted rings.
+TYPE_LENGTHS = {
+    ("C", "C", "T"): (1.12, 1.30),
+    ("C", "C", "D"): (1.23, 1.46),
+    ("C", "C", "A"): (1.16, 1.63),
+    ("C", "N", "T"): (1.08, 1.28),
+    ("C", "N", "D"): (1.10, 1.40),
+    ("C", "N", "A"): (1.15, 1.56),
+    ("C", "O", "D"): (1.10, 1.41),
+    ("C", "O", "A"): (1.07, 1.46),
+    ("N", "N", "D"): (1.10, 1.32),
+    ("N", "N", "T"): (1.04, 1.16),
+    ("N", "O", "A"): (1.14, 1.36),
+    ("O", "P", "A"): (1.33, 1.70),
+    ("O", "P", "D"): (1.40, 1.68),
+    ("O", "S", "D"): (1.27, 1.59),
+    ("O", "S", "A"): (1.33, 1.60),
+}
+# Length of each bond, whatever its type.
 LENGTHS = {
     ("C", "C"): (1.15, 1.63),
     ("C", "N"): (1.10, 1.56),
@@ -41,9 +75,21 @@ LENGTHS = {
     ("C", "H"): (0.80, 1.25),
 }
 LENGTH_EXCEPTIONS = {
-    ("C", "C"): {"N207", "N404"},
-    ("C", "N"): {"N207", "N595"},
-    ("C", "O"): {"N52", "N696"},
+    ("C", "C"): {"N207", "N404", "S433"},  # Ring substituent at 1.64.
+    ("C", "N"): {
+        "N207",
+        "N595",
+        "R276",
+        "S34",
+        "S373",
+    },  # Cyanide at 1.09, amines up to 1.60.
+    ("C", "O"): {
+        "N52",
+        "N696",
+        "R1249",
+        "R826",
+        "R968",
+    },  # Carboxylates below 1.10.
 }
 
 
@@ -52,11 +98,32 @@ def blocks():
     return [pormake.BuildingBlock(path) for path in sorted(BBS.glob("*.xyz"))]
 
 
+@pytest.fixture(scope="module")
+def all_blocks(blocks):
+    """Include the three finite linkers filed with the rods and sheets."""
+    folder = BBS.parent / "periodic_bbs"
+    extra = [
+        pormake.load_periodic_block(p.stem)
+        for p in sorted(folder.glob("*.xyz"))
+    ]
+    assert len(extra) == 2104
+    return blocks + extra
+
+
+@pytest.fixture(scope="module")
+def lengths_by_block(all_blocks):
+    """Measure each bond once for all the length checks."""
+    return {b.name: bond_lengths(b) for b in all_blocks}
+
+
 def bond_lengths(block):
     """Return (symbols in alphabetical order, bond type, length) per bond."""
     symbols = block.atoms.get_chemical_symbols()
-    ends = block.atoms.positions[block.bonds]
-    lengths = np.linalg.norm(ends[:, 0] - ends[:, 1], axis=1)
+    if isinstance(block, pormake.PeriodicBlock):
+        lengths = np.linalg.norm(block.bond_vectors, axis=1)
+    else:
+        ends = block.atoms.positions[block.bonds]
+        lengths = np.linalg.norm(ends[:, 0] - ends[:, 1], axis=1)
     return [
         (tuple(sorted((symbols[i], symbols[j]))), bond_type, length)
         for (i, j), bond_type, length in zip(
@@ -166,43 +233,304 @@ def test_connection_points_and_hydrogens_have_their_bonds(blocks):
 
 
 @pytest.mark.parametrize("kind", MEAN_LENGTHS, ids="-".join)
-def test_mean_length_fits_the_bond_type(blocks, kind):
+def test_mean_length_fits_the_bond_type(lengths_by_block, kind):
+    """Check each block separately so a large family cannot hide a mistake."""
     low, high = MEAN_LENGTHS[kind]
     wrong = set()
-    for block in blocks:
-        lengths = [
-            d for pair, t, d in bond_lengths(block) if (*pair, t) == kind
-        ]
+    for name, rows in lengths_by_block.items():
+        lengths = [d for pair, t, d in rows if (*pair, t) == kind]
         if lengths and not low <= np.mean(lengths) <= high:
-            wrong.add(block.name)
-    assert wrong == set()
+            wrong.add(name)
+    assert wrong == MEAN_EXCEPTIONS.get(kind, set())
 
 
 @pytest.mark.parametrize("kind", LENGTHS, ids="-".join)
-def test_each_bond_length_is_possible(blocks, kind):
+def test_each_bond_length_is_possible(lengths_by_block, kind):
+    """Catch individual outliers that cancel in a mean."""
     low, high = LENGTHS[kind]
     wrong = {
-        block.name
-        for block in blocks
-        for pair, _, length in bond_lengths(block)
+        name
+        for name, rows in lengths_by_block.items()
+        for pair, _, length in rows
         if pair == kind and not low <= length <= high
     }
     assert wrong == LENGTH_EXCEPTIONS.get(kind, set())
 
 
-def test_saturated_carbon_atoms_have_single_bonds(blocks):
+def test_multiple_bond_lengths(lengths_by_block):
+    """Check the individual lengths for each order."""
+    wrong = defaultdict(set)
+    for name, rows in lengths_by_block.items():
+        for pair, t, d in rows:
+            key = (*pair, t)
+            if key in TYPE_LENGTHS:
+                low, high = TYPE_LENGTHS[key]
+                if not low <= d <= high:
+                    wrong[key].add(name)
+    assert wrong == {
+        ("C", "C", "A"): {"N207"},  # Fused core with 1.78 contacts.
+        ("C", "N", "A"): {"N207", "N595"},  # Distorted rings.
+        ("C", "O", "A"): {"N52"},  # Disorder, 0.97.
+        ("C", "O", "D"): {
+            "N71",
+            "R621",
+            "R1527",
+        },  # Long carbonyls, including bridging urea.
+        ("O", "P", "A"): {"R1047"},  # Phosphate ranges from 1.34 to 1.99.
+    }
+
+
+def test_saturated_carbon_atoms_have_single_bonds(all_blocks, lengths_by_block):
+    """Count only nonmetal neighbors to exclude metal-bound ethylene."""
     wrong = set()
-    for block in blocks:
-        n_bonds = np.bincount(block.bonds.ravel(), minlength=block.n_atoms)
-        saturated = (block.atoms.symbols == "C") & (n_bonds == 4)
-        # Ethylene on a metal also has four neighbours, but a double bond.
-        single = np.array(block.bond_types) == "S"
-        bonds = block.bonds[saturated[block.bonds].all(axis=1) & single]
-        ends = block.atoms.positions[bonds]
-        lengths = np.linalg.norm(ends[:, 0] - ends[:, 1], axis=1)
-        if ((lengths < 1.42) | (lengths > 1.65)).any():
-            wrong.add(block.name)
-    assert wrong == {"N46"}
+    for block in all_blocks:
+        symbols = block.atoms.get_chemical_symbols()
+        degree = [0] * len(symbols)
+        for i, j in block.bonds.tolist():
+            degree[i] += symbols[j] not in METALS
+            degree[j] += symbols[i] not in METALS
+        for (i, j), (pair, t, d) in zip(
+            block.bonds, lengths_by_block[block.name], strict=True
+        ):
+            if any(symbols[k] == "C" and degree[k] == 4 for k in (i, j)):
+                assert t == "S", (block.name, i, j)
+            if (
+                pair == ("C", "C")
+                and degree[i] == degree[j] == 4
+                and not 1.42 <= d <= 1.65
+            ):
+                wrong.add(block.name)
+    # Four neighbors each, even in the compressed ethyl groups.
+    assert wrong == {"N46", "R607", "R1645", "S343", "S378", "S379", "S380"}
+
+
+ORDERS = {"S": 1, "A": 1.5, "D": 2, "T": 3}
+
+
+def environments(block):
+    """Yield each atom with its nonmetal bonds and metal contacts."""
+    symbols = block.atoms.get_chemical_symbols()
+    rows = [[] for _ in symbols]
+    metals = [0] * len(symbols)
+    for (i, j), t in zip(block.bonds.tolist(), block.bond_types, strict=True):
+        if {symbols[i], symbols[j]} & (METALS | {"X", "H"}):
+            assert t == "S", (block.name, i, j)
+        for a, b in ((i, j), (j, i)):
+            if symbols[b] in METALS:
+                metals[a] += 1
+            else:
+                rows[a].append((symbols[b], t, b))
+    for i, row in enumerate(rows):
+        yield i, symbols[i], metals[i], row
+
+
+@pytest.fixture(scope="module")
+def neighbors(all_blocks):
+    """Inspect each pair only once for the valence checks."""
+    return {b.name: list(environments(b)) for b in all_blocks}
+
+
+def shared_carbon(i, row, atoms):
+    """A third A bond must lead back into the conjugated core.
+
+    A carbonate instead shares one double bond among three oxygens.
+    The dipyrromethene ring in E213 closes through boron.
+    """
+    if all(a == "O" for a, _, _ in row):
+        return True
+    first, second, third = (j for _, _, j in row)
+    reached = {i, first}
+    pending = [first]
+    while pending:
+        j = pending.pop()
+        for x, t, k in atoms[j][3]:
+            if k not in reached and (
+                t == "A" or x == "B" or atoms[j][1] == "B"
+            ):
+                reached.add(k)
+                pending.append(k)
+    return second in reached and third in reached
+
+
+def test_carbon_orders(neighbors):
+    """Metal contacts can be pi contacts or replace one sigma bond."""
+    wrong = defaultdict(set)
+    for name, atoms in neighbors.items():
+        for i, x, m, row in atoms:
+            if x != "C":
+                continue
+            types = sorted(t for _, t, _ in row)
+            total = sum(ORDERS[t] for t in types)
+            if total == 4 or (
+                types == ["A"] * 3 and shared_carbon(i, row, atoms)
+            ):
+                continue
+            if total == 3 and (m or row[0][:2] == ("O", "T")):
+                continue
+            if (
+                len(row) == 2
+                and all(a == "N" for a, _, _ in row)
+                and total == 2
+            ):
+                continue  # carbene
+            if sum(a == "B" for a, _, _ in row) >= 3:
+                continue  # multicenter cage
+            wrong[name].add(i)
+    assert wrong == {
+        "E122": {3},  # Likely nitrogen between two carbonyls.
+        "N28": {27},
+        "N353": {12},  # Triarylmethyl radicals.
+        "N207": {
+            13,
+            23,
+            35,
+            42,
+            53,
+            56,
+        },  # Missing substituents on the macrocycles.
+        "N565": {
+            i for i in range(12, 48) if (i - 12) % 6 >= 2
+        },  # CH3O drawn as CH2O.
+    }
+
+
+def test_nitrogen_orders(neighbors):
+    """Allow charged nitrogen, ring fusion, azides and coordinated donors."""
+    wrong = set()
+    for name, atoms in neighbors.items():
+        for i, x, m, row in atoms:
+            if x != "N":
+                continue
+            types = "".join(sorted(t for _, t, _ in row))
+            if sum(a == "O" for a, _, _ in row) >= 2:
+                assert all(t == "A" for a, t, _ in row if a == "O"), (name, i)
+            if types in {
+                "AA",
+                "DS",
+                "SSS",
+                "T",
+                "AAS",
+                "SSSS",
+                "ST",
+                "DD",
+                "DSS",
+                "AAA",
+            }:
+                continue
+            if types == "D" and row[0][0] == "N":
+                continue  # terminal azide
+            if m and types in {"", "D", "SS", "AS"}:
+                continue
+            wrong.add((name, i, types))
+    assert not wrong
+
+
+def test_oxygen_orders(neighbors):
+    """An O-H or ether bond is single. A cut can stand for a metal."""
+    wrong = defaultdict(set)
+    for name, atoms in neighbors.items():
+        for i, x, m, row in atoms:
+            if x != "O":
+                continue
+            types = "".join(sorted(t for a, t, _ in row if a != "X"))
+            if types == "T" and row[0][0] == "C":
+                continue  # Carbon monoxide.
+            if types in {"SS", "D", "AA", "A"}:
+                continue
+            if types in {"", "S"} and (m or any(a == "X" for a, _, _ in row)):
+                continue
+            if types == "SSS" and {a for a, _, _ in row} in ({"Ge"}, {"S"}):
+                continue
+            wrong[name].add(i)
+    # Terminal phenolate or missing hydroxyl hydrogen.
+    assert wrong == {"R1594": {52, 59, 66, 73}, "S322": {49, 55, 69, 75}}
+
+
+def test_other_light_atom_orders(neighbors):
+    """Only oxo groups and phosphazenes expand the usual valence here."""
+    wrong = set()
+    for name, atoms in neighbors.items():
+        for i, x, _m, row in atoms:
+            types = "".join(sorted(t for _, t, _ in row))
+            if x in {"B", "Si"}:
+                assert set(types) == {"S"} and (
+                    len(row) == 4 or (x == "B" and len(row) in {3, 5, 6})
+                )
+            if x in {"H", "F", "Br", "I"} and len(row) > 1:
+                wrong.add((name, i, types))
+            if (
+                x in {"S", "Se"}
+                and all(a != "O" for a, _, _ in row)
+                and types not in {"", "S", "SS", "D", "AA"}
+            ):
+                wrong.add((name, i, types))
+            if (
+                x == "P"
+                and all(a != "O" for a, _, _ in row)
+                and types not in {"SSS", "SSSS", "DSSS", "SSSSS"}
+            ):
+                wrong.add((name, i, types))
+            if x in {"P", "As", "S", "Se"} and any(a == "O" for a, _, _ in row):
+                if x == "As" and len(row) == 3:
+                    continue
+                if x in {"P", "As"}:
+                    allowed = {"DSSS", "AASS", "AAAS", "AAAA"}
+                else:
+                    allowed = {
+                        "DSS",
+                        "AAA",
+                        "DDSS",
+                        "AADS",
+                        "AAAS",
+                        "AAAD",
+                        "AAAA",
+                    }
+                if types not in allowed:
+                    wrong.add((name, i, types))
+    assert not wrong
+
+
+def test_carboxylate_orders(neighbors):
+    """Prefer the less coordinated oxygen, counting an O-X cut as a contact."""
+    wrong = set()
+    for name, atoms in neighbors.items():
+        for i, x, _, row in atoms:
+            oxy = [(j, t) for a, t, j in row if a == "O"]
+            if x != "C" or len(oxy) != 2 or len(row) != 3:
+                continue
+            contacts = []
+            for j, t in oxy:
+                _, _, m, others = atoms[j]
+                # A proton or an ester substituent fixes the single bond.
+                if any(a != "X" and k != i for a, _, k in others):
+                    contacts.append((np.inf, t))
+                else:
+                    contacts.append((m + len(others) - 1, t))
+            (a, first), (b, second) = sorted(contacts)
+            if (first, second) != (("A", "A") if a == b else ("D", "S")):
+                wrong.add((name, i))
+    assert not wrong
+
+
+def test_cyanides_and_azides(neighbors):
+    """Check short linear ligands, including the ends at a cut."""
+    found = set()
+    for name, atoms in neighbors.items():
+        for i, x, m, row in atoms:
+            if x == "C" and m and len(row) == 1 and row[0][0] == "N":
+                found.add(name)
+                assert row[0][1] == "T", (name, i)
+            if (
+                x == "N"
+                and len(row) == 2
+                and all(a == "N" for a, _, _ in row)
+                and all(
+                    sum(y != "X" for y, _, _ in atoms[j][3]) == 1
+                    for _, _, j in row
+                )
+            ):
+                assert all(t == "D" for _, t, _ in row), (name, i)
+    assert "S14" in found
 
 
 def lacks_a_neighbour(bonds):
