@@ -11,7 +11,7 @@ from .combining import search
 from .copies import distinct
 from .joint_doubts import LARGE_BEND
 from .junctions import is_joined, largest_bend, refuse
-from .layouts import SCORE_TOLERANCE, Solution
+from .layouts import PARTNER_GAP, SCORE_TOLERANCE, Solution
 from .making_room import (
     better_turn,
     find_contact,
@@ -76,12 +76,17 @@ def find_arrangements(
         free = _ordered(task, free + others[0], [])
     else:
         free += others[0]
-    return distinct(task, free), distinct(task, overlapping + others[1])
+    return (
+        distinct(task, _by_bonds(task, free)),
+        distinct(task, _by_bonds(task, overlapping + others[1])),
+    )
 
 
 def suits(task: ParallelTask, solution: Solution) -> bool:
     """Return whether no bond is bent so much that it is a doubt."""
-    return largest_bend(task, solution) <= LARGE_BEND
+    return largest_bend(task, solution) <= LARGE_BEND and not solution.changes(
+        task
+    )
 
 
 def _refined(task: ParallelTask) -> list[Solution]:
@@ -142,8 +147,18 @@ def arrange_in_cell(
             free.append(turned)
     bent, overlapping = make_room(task, tight, vital=not free)
     order = _ordered(task, free, bent)
-    order.sort(key=lambda s: s.changes(task))
-    return order, overlapping
+    return _by_bonds(task, order), _by_bonds(task, overlapping)
+
+
+def _by_bonds(task: ParallelTask, choices: list[Solution]) -> list[Solution]:
+    """Among arrangements that fit as well, keep more of the original bonds."""
+    if not any(s.changes(task) for s in choices):
+        return choices
+    return ranked(
+        choices,
+        (lambda s: s.rms_misfit, PARTNER_GAP),
+        (lambda s: s.changes(task), 0),
+    )
 
 
 def _ordered(

@@ -18,6 +18,10 @@ from .sites import Sites
 # (square angstrom).
 SCORE_TOLERANCE = 1e-4
 
+# Allow bond preferences as much leeway as the twist of a linker:
+# a tenth of an angstrom in the RMS error at its ends.
+PARTNER_GAP = 0.1
+
 
 class LaidLink(NamedTuple):
     """A linker at its place between two blocks.
@@ -78,13 +82,23 @@ class Solution(Layout):
 
     misfit: float
 
+    @property
+    def rms_misfit(self) -> float:
+        """Root mean square gap and bend error per end, in angstrom."""
+        n = sum(
+            len(laid.targets.arms)
+            for links in self.links.values()
+            for laid in links
+        )
+        return float(np.sqrt(self.misfit / max(1, n)))
+
     def cuts(self, task: ParallelTask, slot: int) -> Iterator[tuple[End, End]]:
         """Yield the bonds with a known partner on this edge in one layer."""
         for laid in self.links[slot]:
             for a, b in task.linkers[slot].pairs(
                 laid.link.order, laid.targets.arms
             ):
-                if a.cut or b.cut:
+                if a.end.partner or b.end.partner:
                     yield a.end, b.end
 
     def changes(self, task: ParallelTask) -> int:

@@ -13,3 +13,130 @@ def test_a_pillar_between_other_metals(caplog):
     [change] = [s for s in pm.find_doubts(result) if "parts.build()" in s]
     assert all(s in change for s in ("Zn", "Fe", "Cu", "N", "bond"))
     assert change in caplog.text
+
+
+def rod_and_linker():
+    import numpy as np
+    from net_tools import TETRAGONAL, layer_net
+
+    from pormake.blocks.partners import remember
+
+    axes = np.array([[1, 0, 0], [0, 1, 0], [-1, 0, 0], [0, -1, 0]])
+    atoms = ase.Atoms(
+        "FeCuFeCuX4",
+        np.vstack([2 * axes, 3 * axes]),
+        cell=[0, 0, 5],
+        pbc=[False, False, True],
+    )
+    remember(
+        atoms,
+        [
+            (i, atom, partner)
+            for i, (atom, partner) in enumerate(
+                zip(["Fe", "Cu"] * 2, "NONO", strict=True)
+            )
+        ],
+    )
+    rod = pm.PeriodicBlock.from_atoms(
+        atoms, "rod", [(i, i + 4) for i in range(4)]
+    )
+    linker = pm.BuildingBlock.from_atoms(
+        ase.Atoms("NOXX", [[x, 0, 0] for x in (0, 1.4, -1, 2.4)]),
+        "linker",
+        [(0, 1), (0, 2), (1, 3)],
+    )
+    return layer_net("sql", TETRAGONAL, 1.0, 4, (0, 0, 0)), [
+        rod,
+        linker,
+        linker,
+    ]
+
+
+def test_neighboring_rods_turn_a_quarter_turn():
+    net, blocks = rod_and_linker()
+    builder = pm.PeriodicBuilder()
+    larger = net * (2, 2, 1)
+    best = builder.build(net, blocks)
+    repeated = builder.build(larger, blocks * 4)
+    alternatives = list(builder.build_all(larger, blocks * 4))
+    for result in (best, repeated, alternatives[0]):
+        assert result.info["relax_obj"] < 1e-6
+        assert not any("partners" in s for s in pm.find_doubts(result))
+
+
+def test_larger_cell_wins_on_bonds_only_when_it_fits():
+    from types import SimpleNamespace
+
+    from pormake.rods_sheets.larger_cells import Arranged
+
+    def cell(n, errors, misfit):
+        first = SimpleNamespace(
+            changes=lambda task: errors, misfit=misfit, rms_misfit=misfit
+        )
+        return Arranged(None, [first], [], (n, 1, 1))
+
+    small = cell(1, 2, 0)
+    assert cell(2, 2, 0).keeps_more_bonds(small)
+    assert cell(2, 0, 0.04).keeps_more_bonds(small)
+    assert not cell(2, 4, 0).keeps_more_bonds(small)
+    assert not cell(2, 0, 1).keeps_more_bonds(small)
+
+
+def test_a_cut_compares_the_neighbors_of_an_unmarked_linker():
+    from pormake.assembly.bond_partners import End
+    from pormake.rods_sheets.joint_lengths import Arm, find_arms, strangeness
+
+    _, (_, linker, _) = rod_and_linker()
+    iron = Arm(26, 1, True, End("Fe", "N.O"))
+    n, o = find_arms(linker)
+    assert strangeness(iron, n) == 0
+    assert strangeness(iron, o) > 0
+
+
+def test_open_ends_have_no_atoms():
+    from pormake.assembly.bond_partners import Point, points_of
+
+    atoms = ase.Atoms(
+        "FeX", [[0, 0, 0], [1, 0, 0]], cell=[0, 0, 5], pbc=[False, False, True]
+    )
+    block = pm.PeriodicBlock.from_atoms(atoms, "open", [], may_be_open=True)
+    assert points_of(block) == [Point((), ())]
+
+
+def test_each_bond_of_a_joint_is_checked(tmp_path):
+    from types import SimpleNamespace
+
+    from pormake.rods_sheets.block_framework import _changed_bonds
+
+    path = tmp_path / "metals.xyz"
+    path.write_text(
+        "3\npormake=joint-bonds pormake_partners=Fe-N,Cu-O\n"
+        "Fe 0 0 0\nCu 1 0 0\nX 0.5 1 0\n0 2 S\n1 2 S\n"
+    )
+    metals = pm.BuildingBlock(path)
+    donors = pm.BuildingBlock.from_atoms(
+        ase.Atoms("NSX", [[0, 2, 0], [1, 2, 0], [0.5, 1, 0]]),
+        "donors",
+        [(0, 2), (1, 2)],
+        joint_bonds=True,
+    )
+    pieces = [SimpleNamespace(block=block) for block in (metals, donors)]
+    bonds = [
+        SimpleNamespace(one=0, p=0, two=1, q=0, atoms=(i, i)) for i in range(2)
+    ]
+    [change] = _changed_bonds(pieces, bonds, True)
+    assert "1 Cu-S (formerly Cu-O)" in change
+    assert not _changed_bonds(pieces, bonds, False)
+
+
+def test_partner_ranking_is_confined_to_equal_misfits():
+    from types import SimpleNamespace
+
+    from pormake.rods_sheets.arrangements import _by_bonds
+
+    changed = SimpleNamespace(
+        misfit=0.0, rms_misfit=0.0, changes=lambda task: 2
+    )
+    exact = SimpleNamespace(misfit=0.0, rms_misfit=0.0, changes=lambda task: 0)
+    bent = SimpleNamespace(misfit=1.0, rms_misfit=1.0, changes=lambda task: 0)
+    assert _by_bonds(None, [changed, bent, exact]) == [exact, changed, bent]

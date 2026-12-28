@@ -36,7 +36,7 @@ from .arrangements import (
 from .block_net import PeriodicBuildError
 from .copies import distinct
 from .junctions import largest_bend
-from .layouts import Solution
+from .layouts import PARTNER_GAP, Solution
 from .making_room import find_contact
 from .overlays import SAME_MISFIT
 from .parallel_task import ParallelTask, make_task
@@ -78,12 +78,16 @@ class Arranged:
         return self.free[0].misfit / math.prod(self.cells)
 
     def keeps_more_bonds(self, other: "Arranged") -> bool:
-        """Break ties between cells when all arrangements have overlaps."""
-        if self.free or other.free:
+        """Compare bonds per cell for equally good fits with the same room."""
+        if bool(self.free) != bool(other.free):
             return False
-        own = self.overlapping[0].changes(self.task)
-        theirs = other.overlapping[0].changes(other.task)
-        return own * math.prod(other.cells) < theirs * math.prod(self.cells)
+        own = (self.free or self.overlapping)[0]
+        theirs = (other.free or other.overlapping)[0]
+        n, m = math.prod(self.cells), math.prod(other.cells)
+        return (
+            own.rms_misfit <= theirs.rms_misfit + PARTNER_GAP
+            and own.changes(self.task) * m < theirs.changes(other.task) * n
+        )
 
     def only_better_than(self, misfit: float) -> "Arranged":
         """Return this without what is not worth the size of the cell."""
@@ -158,8 +162,6 @@ def arrange(
             raise refusal
         return [larger]
     if larger is not None:
-        # If every arrangement has overlaps, a larger cell can still
-        # restore bonds that the smaller cell cannot accommodate.
         if larger.keeps_more_bonds(found):
             return [larger, found]
         larger = larger.only_better_than(found.misfit)

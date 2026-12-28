@@ -67,6 +67,7 @@ class Linker:
 
     sites: Sites
     more_turns: bool = False
+    compare_neighbors: bool = False
 
     @property
     def size(self) -> int:
@@ -142,9 +143,11 @@ class Linker:
         turned = own.moved(matrix, shift)
         # A plane has no front or back.
         signs = np.sign(np.sum(turned.normals * other.normals, axis=1))
+        a, b = own.arms
+        compare = self.compare_neighbors or a.end.partner or b.end.partner
         return (
             np.allclose(own.lengths, other.lengths, atol=EQUAL_ENDS)
-            and own.arms[0].end == own.arms[1].end
+            and (a.end == b.end if compare else a.number == b.number)
             and np.allclose(turned.points, other.points, atol=EQUAL_ENDS)
             and np.allclose(
                 turned.directions, other.directions, atol=EQUAL_ENDS

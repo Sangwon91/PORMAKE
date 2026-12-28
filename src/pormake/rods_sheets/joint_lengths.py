@@ -23,7 +23,6 @@ from ..assembly.bond_lengths import METAL_RANGE, usual_length
 from ..assembly.bond_partners import End, points_of
 from ..blocks.building_block import BuildingBlock
 from ..blocks.metals import is_metal
-from ..blocks.partners import PARTNERS
 from ..blocks.periodic_block import PeriodicBlock
 
 # Two connection points as far from their atoms (angstrom) are the two halves of one
@@ -93,10 +92,11 @@ def arms_of(
             numbers.tolist(), lengths.tolist(), strict=True
         )
     ]
-    if PARTNERS in block.atoms.arrays:
-        for i, point in enumerate(points_of(block)):
-            if point.ends:
-                arms[i] = arms[i]._replace(cut=point.ends[0])
+    for i, point in enumerate(points_of(block)):
+        # The parallel search takes one bond per arm. For wider joints
+        # the mixed builder compares the individual bonds when joining.
+        if len(point.ends) == 1:
+            arms[i] = arms[i]._replace(cut=point.ends[0])
     return arms
 
 
@@ -155,7 +155,7 @@ def strangeness(one: Arm, other: Arm) -> float:
         changes of partner (square angstrom).
     """
     penalty = 0.0
-    if one.cut or other.cut:
+    if one.end.partner or other.end.partner:
         for a, b in ((one, other), (other, one)):
             changed, different = a.end.difference(b.end)
             penalty += changed * CHANGED_ELEMENT + different * CHANGED_NEIGHBORS

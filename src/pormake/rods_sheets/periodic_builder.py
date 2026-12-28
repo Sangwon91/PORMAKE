@@ -228,9 +228,9 @@ class PeriodicBuilder:
             In crystals, neighboring rods or sheets are often oriented
             differently, which a single unit cell of the net may not
             accommodate. If the blocks do not fit in one cell, or only fit with
-            overlapping atoms or bonds bent by more than 10 degrees, supercells
-            of up to four unit cells are tried as long as the atom count does
-            not exceed ``max_enlarged_atoms``. With finite nodes between rods,
+            overlapping atoms, bonds bent by more than 10 degrees, or changed
+            partners, the search tries up to four cells with at most
+            ``max_enlarged_atoms`` atoms. With finite nodes between rods,
             the layer can double along one or both axes if one cell fails. ``0``
             always keeps the cell of the net. A net that repeats in three
             directions keeps it as well.
