@@ -461,3 +461,24 @@ def test_rigid_bonds_after_averaging_and_rounding(gate, name, tmp_path):
     )
     result = gate.attempt(case, tmp_path / "rounded.cif")
     assert result.state == "built", result
+
+
+@pytest.mark.parametrize(("length", "is_mean"), [(0.95, True), (1.15, False)])
+def test_methyl_hydrogen_stays_within_its_block(
+    gate, database, length, is_mean
+):
+    """This C-H bond of N330 has 0.83 Å, the others up to 1.08 Å."""
+    block = database.get_bb("N330")
+    real = block.atoms.numbers != 0
+    ids = np.cumsum(real) - 1
+    images = np.zeros((len(block.bonds), 3), int)
+    atoms = block.atoms[real]
+    carbon, hydrogen = ids[[4, 36]]
+    arm = atoms.positions[hydrogen] - atoms.positions[carbon]
+    arm *= length / np.linalg.norm(arm)
+    atoms.positions[hydrogen] = atoms.positions[carbon] + arm
+    if is_mean:
+        gate.check_rigidity(atoms, block, ids, images, real)
+    else:
+        with pytest.raises(gate.Defect, match="internal bond changed"):
+            gate.check_rigidity(atoms, block, ids, images, real)
