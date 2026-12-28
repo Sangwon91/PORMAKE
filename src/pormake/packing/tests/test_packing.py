@@ -21,7 +21,7 @@ from pormake.packing.stacked_layers import (
     _Standing,
     find_layer,
 )
-from pormake.packing.surroundings import centered, simplest
+from pormake.packing.surroundings import Surroundings, centered, simplest
 
 from .packing_checks import (
     assert_packed,
@@ -825,3 +825,41 @@ def test_every_edge_stays_beside_its_first_end_across_the_cell(hcb):
             end.distance_vector,
             atol=1e-8,
         )
+
+
+@pytest.mark.parametrize("width", [0.49, 1.01, 2.01, 3.01])
+def test_a_push_includes_every_image_within_reach(width):
+    """For a chain of period two the neighbors lie at even distances."""
+    chain = Surroundings(
+        np.array([6]), np.zeros((1, 3)), np.array([[2.0, 0, 0]])
+    )
+    pair = 1.0 + chain.radii[0]
+    vectors, sums = chain.pushes(
+        np.array([[10.0, 0, 0]]), np.ones(1), 2 * width / pair
+    )
+    n = int(width)
+    np.testing.assert_allclose(np.sort(vectors[:, 0]), 2 * np.arange(-n, n + 1))
+    np.testing.assert_allclose(vectors[:, 1:], 0)
+    np.testing.assert_allclose(sums, pair)
+
+
+def test_a_sheet_in_another_cell_has_the_same_height(hcb):
+    """A shift by entire periods preserves the plane of the atoms."""
+    layer = find_layer(hcb)
+    for n in (-2, 1, 3):
+        shifted = copy.deepcopy(hcb)
+        shifted.atoms.positions += n * shifted.atoms.cell[2]
+        again = find_layer(shifted)
+        np.testing.assert_allclose(again.heights, layer.heights, atol=1e-8)
+        np.testing.assert_allclose(again.nodes, layer.nodes, atol=1e-8)
+
+
+def test_a_node_follows_the_atoms_of_its_own_ring(hcb):
+    """Move just one triazine, leaving the other and the linkers alone."""
+    before = find_layer(hcb)
+    shifted = copy.deepcopy(hcb)
+    slot = shifted.info["topology"].node_indices[0]
+    shifted.atoms.positions[shifted.atom_slots == slot, 0] += 0.2
+    steps = find_layer(shifted).nodes - before.nodes
+    np.testing.assert_allclose(np.sort(steps[:, 0]), [0, 0.2], atol=1e-8)
+    np.testing.assert_allclose(steps[:, 1:], 0, atol=1e-8)

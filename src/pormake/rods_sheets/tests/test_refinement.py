@@ -11,7 +11,7 @@ from scipy.spatial.transform import Rotation
 
 from pormake.assembly.contacts import CLASH_FRACTION
 from pormake.blocks.periodic_index import load_periodic_block
-from pormake.rods_sheets import refinement
+from pormake.rods_sheets import overlays, refinement
 from pormake.rods_sheets.combining import _close, search
 from pormake.rods_sheets.parallel_task import make_task
 from pormake.rods_sheets.periodic_builder import PeriodicBuilder
@@ -352,3 +352,34 @@ def test_there_is_room_where_a_bent_linker_was_laid(offset):
     built = PeriodicBuilder().build(*offset, max_enlarged_atoms=0)
     assert built.info["min_contact"] > CLASH_FRACTION + 0.05
     assert max(joint.bend for joint in built.info["junctions"]) < 5
+
+
+@pytest.mark.parametrize("phase", [0, 0.37, 5.8])
+def test_a_bend_can_remove_the_second_minimum(phase):
+    """The curvature of b cos(t) - cos(2t) is 4 + b at pi and 4 - b at zero."""
+    axis = np.exp(1j * phase)
+    angles, minima = overlays.best_angles(
+        axis * np.array([3.5, 4.5]), np.full(2, axis**2)
+    )
+    np.testing.assert_array_equal(minima, [[True, True], [True, False]])
+    np.testing.assert_allclose(
+        np.exp(1j * angles[minima]), axis * np.array([-1, 1, -1]), atol=1e-8
+    )
+
+
+def test_only_an_unconstrained_straight_ring_can_turn_freely():
+    """A bent linker or a plane on the neighbor fixes the turn."""
+    links, linkers, edges = {}, {}, []
+    for slot, (straight, planes) in enumerate(
+        itertools.product([True, False], repeat=2)
+    ):
+        edges.append(SimpleNamespace(slot=slot))
+        linkers[slot] = SimpleNamespace(is_straight=straight, has_planes=planes)
+        links[slot] = [
+            SimpleNamespace(
+                targets=SimpleNamespace(normals=np.array([0, k, 0]))
+            )
+            for k in (0, 1)
+        ]
+    task = SimpleNamespace(linkers=linkers, edges=edges)
+    assert refinement._free_turns(task, SimpleNamespace(links=links)) == [0]
