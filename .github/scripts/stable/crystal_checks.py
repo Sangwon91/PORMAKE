@@ -110,14 +110,16 @@ def _match(expected, actual, cell, tolerance):
 
 
 def _crowded(near, symbols, radii):
-    """Return the neighbors of every C or F that has too many of them.
+    """Return the neighbors of every C, N or F that has too many of them.
 
     The hydrogens of two alternative groups can share one carbon. It then
     has a fifth neighbor: S at 1.98 Å in 19170N2, Cl at 2.01 Å in 20441N3.
     A fluorine has a second one beside phosphorus, another F at 1.30 Å in
-    GIWCOF. So allow 0.3 Å more than the radii, except for metals.
+    GIWCOF. So allow 0.3 Å more than the radii, except for metals. In
+    OPAHIY two positions of dimethylformamide share O and N, which then has
+    six carbon atoms, and none of these is too close to another.
     """
-    most = {"C": 4, "F": 1}
+    most = {"C": 4, "N": 4, "F": 1}
     around = defaultdict(set)
     for i, j, _, length in near:
         margin = 0 if Element(symbols[j]).is_metal else 0.3
@@ -678,14 +680,18 @@ def _periodicity(chosen, edges, connected=True):
     return np.linalg.matrix_rank(cycles) if cycles else 0
 
 
-def _warned_change(before, after, metals):
-    """Allow only exchanges of a donor for carbon at a named metal."""
+def _warned_change(before, after, metals, named):
+    """Allow a donor for carbon at a named metal, and bonds named in pairs."""
     atom, old = before
     symbol, new = after
     if atom != symbol:
         return False
     lost = Counter(old) - Counter(new)
     gained = Counter(new) - Counter(old)
+    if len(old) == len(new) and all(
+        frozenset((atom, other)) in named for other in (*lost, *gained)
+    ):
+        return True
     if atom in metals:
         return len(old) == len(new) and set(gained) <= {"C"}
     if atom == "C":
@@ -693,7 +699,7 @@ def _warned_change(before, after, metals):
     return not gained and set(lost) <= metals
 
 
-def _neighbors_match(before, after, metals):
+def _neighbors_match(before, after, metals, named):
     """Pair all changed neighborhoods with allowed replacements.
 
     Several different donor environments may become the same environment.
@@ -701,14 +707,14 @@ def _neighbors_match(before, after, metals):
     """
     if before == after:
         return True
-    if not metals:
+    if not metals and not named:
         return False
     graph = nx.DiGraph()
     old, new = before - after, after - before
     for a, count in old.items():
         graph.add_edge("start", (0, a), capacity=count)
         for b in new:
-            if _warned_change(a, b, metals):
+            if _warned_change(a, b, metals, named):
                 graph.add_edge((0, a), (1, b), capacity=count)
     for b, count in new.items():
         graph.add_edge((1, b), "end", capacity=count)
@@ -739,6 +745,13 @@ def by_type(built, net, warnings, edges=None):
         for symbol in names.split(", ")
         if symbol in before and Element(symbol).is_metal
     }
+    # "8 Ag-N (formerly Ag-C)" tells which bonds to look at, in both directions.
+    named = {
+        frozenset(pair.split("-"))
+        for text in warnings
+        if "changes in bond partners" in text
+        for pair in re.findall(r"\b[A-Z][a-z]?-[A-Z][a-z]?\b", text)
+    }
     changes = [f"{a}-{b}" for a, b in sorted(new - old)]
     missing = [f"{a}-{b}" for a, b in sorted(old - new)]
     require(
@@ -747,6 +760,7 @@ def by_type(built, net, warnings, edges=None):
             Counter({k: n * len(built.atoms) for k, n in expected.items()}),
             Counter({k: n * len(chosen) for k, n in actual.items()}),
             metals if old != new else set(),
+            named,
         ),
         f"different bonded neighbors, surplus bonds {changes}, fewer {missing}",
     )

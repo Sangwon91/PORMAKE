@@ -213,7 +213,7 @@ def test_a_wrong_claim_of_accuracy_counts(gate, cif):
         framework=parts.build(),
         max_heavy_displacement=0.0,
         reason="",
-        is_mirrored=False,
+        is_reproduced=True,
     )
     proof = SimpleNamespace(checks=[[check]])
     fake = SimpleNamespace(frameworks=parts.frameworks, verify=lambda: proof)
@@ -230,17 +230,17 @@ def test_same_method_must_work_for_every_framework(gate, monkeypatch):
     """A mirror image or success on a different method is insufficient."""
     import crystal_accuracy as accuracy
 
-    def check(kind, mirrored=False):
+    def check(kind, is_reproduced=True):
         """Describe a build exactly at the inclusive threshold."""
         return SimpleNamespace(
             kind=kind,
             reason="",
-            is_mirrored=mirrored,
+            is_reproduced=is_reproduced,
             max_heavy_displacement=0.5,
             framework=None,
         )
 
-    checks = [[check("own net")], [check("ideal net"), check("own net", True)]]
+    checks = [[check("own net")], [check("ideal net"), check("own net", False)]]
     proof = SimpleNamespace(checks=checks)
     parts = SimpleNamespace(frameworks=[None, None], verify=lambda: proof)
     monkeypatch.setattr(accuracy, "maximum", lambda *_: 0.5)
@@ -557,6 +557,33 @@ def test_carbon_warning_is_specific(gate, problem):
             checks.by_type(graph([(0, 3), (2, 3), (2, 4), (2, 5)]), net, single)
 
 
+def test_changed_partners_have_to_be_named(gate):
+    """Atoms may only differ by the bonds that the warning is about."""
+    import crystal_checks as checks
+
+    def graph(*bonds):
+        """Two metal atoms and two cyanides."""
+        bonds = [*bonds, (2, 3), (4, 5)]
+        return SimpleNamespace(atoms=Atoms("FeCuCNCN"), bonds=bonds)
+
+    piece = SimpleNamespace(cells=range(6))
+    net = SimpleNamespace(
+        crystal=graph((0, 2), (1, 3)),
+        network=SimpleNamespace(part=SimpleNamespace(piece=piece)),
+    )
+    warning = (
+        "Compared with the source blocks, changes in bond partners affect "
+        "1 C-Cu (formerly Cu-N), 1 Fe-N (formerly C-Fe)."
+    )
+    turned = graph((0, 3), (1, 2))
+    checks.by_type(turned, net, [warning])
+    for warnings in ([], [warning.replace("Fe-N", "Fe-O")]):
+        with pytest.raises(checks.Difference, match="neighbors"):
+            checks.by_type(turned, net, warnings)
+    with pytest.raises(checks.Difference, match="neighbors"):
+        checks.by_type(graph((0, 1), (2, 5)), net, [warning])
+
+
 @pytest.mark.parametrize("refusal", [True, False])
 def test_only_a_documented_builder_error_can_refuse(gate, monkeypatch, refusal):
     """Only the periodic builder gives a documented refusal here."""
@@ -709,6 +736,26 @@ def test_a_fifth_neighbor_of_carbon_can_be_left_out(gate):
     _dropped_from_methane([("S", [1.98, 0, 0])], [1])
     with pytest.raises(checks.Difference, match="omission of H1"):
         _dropped_from_methane([("Zn", [2.1, 0, 0])], [1])
+
+
+@pytest.mark.parametrize(("arms", "is_known"), [(3, True), (2, False)])
+def test_a_nitrogen_can_hold_two_positions_of_a_molecule(gate, arms, is_known):
+    """Its carbon atoms are 1.8 Å apart, so only their number is evidence."""
+    import crystal_checks as checks
+
+    turns = np.pi / 3 * np.arange(6)
+    ring = np.c_[np.cos(turns), np.sin(turns), 0.5 * (-1.0) ** np.arange(6)]
+    ring *= 1.45 / np.linalg.norm(ring[0])
+    ring = [ring[k] for k in (0, 2, 4, 1, 3, 5)[: 2 * arms]]
+    sites = [("N0", "N", np.zeros(3))] + [
+        (f"C{i}", "C", point / 10) for i, point in enumerate(ring, 1)
+    ]
+    kept = [0, *range(1, arms + 1)]
+    if is_known:
+        checks._omissions(checks.Lattice.cubic(10), sites, {}, kept)
+    else:
+        with pytest.raises(checks.Difference, match="omission"):
+            checks._omissions(checks.Lattice.cubic(10), sites, {}, kept)
 
 
 @pytest.mark.parametrize("gap", [1.25, 1.6])
