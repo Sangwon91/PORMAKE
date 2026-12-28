@@ -578,7 +578,11 @@ the older decomposer. Please check these points:
 - `Topology.write_cif` failed for supercells, and for nets with more types than there
   are chemical elements.
 - Importing PORMAKE no longer fails in a directory that is not writable.
-- Bonds that 81 building blocks listed twice appeared twice in CIF files.
+- Bonds that 81 building blocks listed twice appeared twice in CIF files. The same happened for
+  your own blocks if a program had written each bond from both of its atoms. A block now holds
+  every bond once, and a bond listed with two different types is refused.
+- A bond type with a special character, such as `#`, made CIF files that no program could read. It
+  is now written in quotes.
 - `BuildingBlock` raises `TypeError` for an invalid `has_metal`.
 - `MOFDecomposer.connecting_bonds` failed when it was read first.
 - `Builder` no longer fails with `LinAlgError: Eigenvalues did not converge` for bent linkers in

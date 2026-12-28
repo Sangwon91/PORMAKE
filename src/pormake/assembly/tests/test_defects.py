@@ -410,6 +410,25 @@ def test_ends_can_stay_open(crystal):
     assert len(whole.bonds) - len(found.bonds) == 13
 
 
+def test_a_metal_atom_between_two_chelating_groups_can_be_left_out(
+    database, builder
+):
+    """Each of its two connection points stands for two bonds."""
+    net = database.get_topo("srs")
+    whole = builder.build_by_type(
+        net,
+        {0: database.get_bb("N_hexaiminobenzene")},
+        {(0, 0): database.get_bb("N_bischelate_Pt")},
+    )
+    found = pm.remove_blocks(whole, net.edge_indices[0], cap=None)
+    lost = Counter(whole.atoms.symbols)
+    lost.subtract(found.atoms.symbols)
+    assert +lost == {"Pt": 1}
+    assert len(whole.bonds) - len(found.bonds) == 4
+    with pytest.raises(ValueError, match="Use cap=None to leave them open"):
+        pm.remove_blocks(whole, net.edge_indices[0])
+
+
 def test_a_missing_block_is_no_warning_by_itself(crystal, tmp_path, messages):
     """The file is that of any framework, and nobody doubts its bonds."""
     whole = crystal("bio-MOF-1")

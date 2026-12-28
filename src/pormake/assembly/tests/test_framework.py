@@ -222,6 +222,16 @@ def test_writing_into_a_missing_directory_raises(tmp_path):
         good.write_cif(tmp_path / "missing" / "out.cif")
 
 
+def test_a_bond_of_two_types_is_refused(tmp_path):
+    """Nobody could tell from the file which one is right."""
+    given = framework([[0.1] * 3, [0.3, 0.1, 0.1]], [6.0] * 3, [(0, 1), (1, 0)])
+    given.bond_types = ["S", "D"]
+    path = tmp_path / "two.cif"
+    with pytest.raises(ValueError, match="C0 and C1 is listed as S and as D"):
+        given.write_cif(path)
+    assert not path.exists()
+
+
 def test_pcu_built_from_a_one_atom_node_has_three_periodic_bonds(tmp_path):
     """The same case end to end through the builder."""
     block = tmp_path / "X6.xyz"

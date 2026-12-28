@@ -1,4 +1,4 @@
-"""Warn about bonds inside a block that point to a slip in its file.
+"""Look for bonds inside a block that point to a slip in its file.
 
 A block with a wrong coordinate can still be placed. The atom then lies in the
 wrong place of every structure, and nothing else would say so.
@@ -14,6 +14,48 @@ from ..platform.log import logger
 # A bond inside a block may be this many times as long as the sum of the
 # covalent radii. The longest of all bundled blocks is 1.32 times as long.
 LONGEST_BOND = 1.5
+
+
+def drop_repeated_bonds(
+    name: str,
+    atoms: ase.Atoms,
+    bonds: NDArray[np.int64],
+    types: list[str],
+) -> tuple[NDArray[np.int64], list[str]]:
+    """Return every bond of a finite block once.
+
+    Some programs write a bond from both of its atoms. The structures would then
+    have it twice. A connection point that stands for several bonds is listed
+    once for each of them, and all of these stay.
+
+    Parameters
+    ----------
+    name : str
+        Name of the block, for the message.
+    atoms : ase.Atoms
+        Its atoms, with connection points.
+    bonds : numpy.ndarray of int, shape (n, 2)
+        Pairs of indices of atoms.
+    types : list of str
+        Type of each bond.
+
+    Raises
+    ------
+    ValueError
+        If the same bond has two types.
+    """
+    first: dict[tuple[int, int], int] = {}
+    kept = []
+    for k, (i, j) in enumerate(np.sort(bonds.reshape(-1, 2)).tolist()):
+        same = first.setdefault((i, j), k)
+        if types[same] != types[k]:
+            raise ValueError(
+                f"{name}: the bond between the atoms {i} and {j} is listed as "
+                f"{types[same]} and as {types[k]}"
+            )
+        if same == k or 0 in atoms.numbers[[i, j]]:
+            kept.append(k)
+    return bonds[kept], [types[k] for k in kept]
 
 
 def warn_about_long_bonds(
