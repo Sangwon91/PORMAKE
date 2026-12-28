@@ -1,66 +1,68 @@
 {
   "processor": "Apple M4",
   "python": "3.12.12",
+  "memory": "peak resident bytes",
+  "repeats": 7,
   "materials": {
     "HKUST-1": {
-      "time": 0.312636,
-      "memory": 15532032,
-      "import_time": 0.30154800000000004,
-      "import_memory": 87638016
+      "time": 0.25978300000000004,
+      "memory": 102105088,
+      "import_time": 0.253366,
+      "import_memory": 87654400
     },
     "MOF-5": {
-      "time": 0.40933100000000006,
-      "memory": 11157504,
-      "import_time": 0.306815,
-      "import_memory": 87490560
+      "time": 0.33979,
+      "memory": 98615296,
+      "import_time": 0.25314400000000004,
+      "import_memory": 87638016
     },
     "UiO-66": {
-      "time": 0.540638,
-      "memory": 14532608,
-      "import_time": 0.305209,
-      "import_memory": 87539712
+      "time": 0.43108599999999997,
+      "memory": 100286464,
+      "import_time": 0.253589,
+      "import_memory": 87621632
     },
     "UiO-67": {
-      "time": 0.652698,
-      "memory": 14139392,
-      "import_time": 0.317975,
-      "import_memory": 87523328
+      "time": 0.508356,
+      "memory": 100515840,
+      "import_time": 0.24978699999999998,
+      "import_memory": 87638016
     },
     "ZIF-8": {
-      "time": 0.5057940000000001,
-      "memory": 17383424,
-      "import_time": 0.308296,
-      "import_memory": 87556096
+      "time": 0.41244800000000004,
+      "memory": 104120320,
+      "import_time": 0.25438700000000003,
+      "import_memory": 87687168
     },
     "ZIF-7": {
-      "time": 2.175124,
-      "memory": 21446656,
-      "import_time": 0.310836,
-      "import_memory": 87523328
+      "time": 1.769263,
+      "memory": 107511808,
+      "import_time": 0.253916,
+      "import_memory": 87588864
     },
     "Co(nIm)₂": {
-      "time": 2.094868,
-      "memory": 29130752,
-      "import_time": 0.340238,
-      "import_memory": 87703552
+      "time": 1.588617,
+      "memory": 112050176,
+      "import_time": 0.24755899999999997,
+      "import_memory": 87638016
     },
     "Faujasite, SiO₂": {
-      "time": 1.039324,
-      "memory": 49332224,
-      "import_time": 0.34946599999999994,
-      "import_memory": 87457792
+      "time": 0.789957,
+      "memory": 132923392,
+      "import_time": 0.254618,
+      "import_memory": 87572480
     },
     "LTA, SiO₂": {
-      "time": 0.271936,
-      "memory": 8880128,
-      "import_time": 0.303939,
-      "import_memory": 87474176
+      "time": 0.21155600000000008,
+      "memory": 95977472,
+      "import_time": 0.251498,
+      "import_memory": 87588864
     },
     "Quartz": {
-      "time": 0.09296399999999999,
-      "memory": 3997696,
-      "import_time": 0.32160900000000003,
-      "import_memory": 87457792
+      "time": 0.070212,
+      "memory": 91439104,
+      "import_time": 0.25404499999999997,
+      "import_memory": 87621632
     }
   }
 }
