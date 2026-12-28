@@ -280,12 +280,20 @@ class Builder:
         substituents). Where nodes fit equally well in several orientations,
         orientations that strain the net least are preferred.
 
+        For blocks cut from crystals, among orientations that fit about
+        equally well the search prefers the original partner element at
+        each connection point, then the
+        neighbors of that atom within its block. Either side of a bond can
+        supply this information. The log and :func:`~pormake.find_doubts`
+        report changes of partner element, even for given permutations.
+
         Some arrangements need more than one cell: in MOF-5 neighboring clusters
         are mirror images, which a ``pcu`` cell with its single node cannot
         hold, and bent linkers often need neighboring nodes oriented
         differently. The framework is then built on a supercell of the net as
-        well, and the supercell structure is returned if it is clearly less
-        strained.
+        well. The builder takes the larger cell if it is clearly less
+        strained or keeps more of the original bonds at comparable strain
+        without introducing overlaps.
 
         Parameters
         ----------
@@ -330,10 +338,10 @@ class Builder:
         mirror : bool, optional
             Whether node blocks may be placed as their mirror images. This
             matters only for chiral blocks; achiral blocks are identical to
-            their mirror images. By default, a chiral block is mirrored only if
-            the nodes then fit clearly better, by an RMSD of 0.03, or if the
-            bonds otherwise stay strained or atoms overlap, and never if it has
-            a stereocenter. Log messages report when a block is mirrored and
+            their mirror images. By default, a chiral block without a
+            stereocenter can be mirrored to improve the fit by an RMSD of
+            0.03, avoid strain or overlaps, or keep more recorded partners
+            at a similar fit. Log messages report when a block is mirrored and
             when stereocenters prevent mirroring. ``True`` allows the mirror
             image wherever it fits equally well, ``False`` forbids it. Linkers
             are never mirrored.

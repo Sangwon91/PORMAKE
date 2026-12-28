@@ -343,6 +343,17 @@ def test_bonds_to_metal_atoms_make_no_stereocenter(symbols, bonds, expected):
     assert rod.stereocenters.tolist() == expected
 
 
+def test_partners_of_a_repeated_rod(crystal, tmp_path):
+    rod, _ = cut_blocks(crystal, [(0, 2), (3, 0)])
+    doubled = rod.copy().fitted([2], rod.lattice * 2)
+    path = tmp_path / "double.xyz"
+    doubled.write(path)
+    assert path.read_text().splitlines()[1].count("-O.O") == 4
+    saved = PeriodicBlock(path)
+    saved.write(path)
+    assert path.read_text().splitlines()[1].count("-O.O") == 4
+
+
 def test_identity_leaves_the_rod_in_place(chain):
     """A rotation without a shift must preserve the origin of a rod."""
     result = chain.transformed(np.eye(3))

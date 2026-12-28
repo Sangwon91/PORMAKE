@@ -23,6 +23,7 @@ from .linker_states import Linkers
 from .methyl import turn_methyls
 from .methyl_choice import SAME_CONTACT
 from .methyl_symmetry import turn_together
+from .partner_orders import directed
 from .task import Task
 from .twist import connection_groups
 
@@ -44,12 +45,19 @@ def turn_alike(task: Task, draft: Draft) -> Draft:
     topology, edges, given = task.topology, task.edges, task.given
     # A linker between nodes of different types has the direction that was asked
     # for, and one with an open end points at another one.
-    fixed = set(given) | {
-        edge.slot
-        for edge in edges
-        if np.ptp(topology.node_types[list(edge.nodes)])
-        or ((bb := draft.blocks[edge.slot]) is not None and bb.open_ends.size)
-    }
+    fixed = (
+        set(given)
+        | directed(task, draft.permutations)
+        | {
+            edge.slot
+            for edge in edges
+            if np.ptp(topology.node_types[list(edge.nodes)])
+            or (
+                (bb := draft.blocks[edge.slot]) is not None
+                and bb.open_ends.size
+            )
+        }
+    )
     bbs = list(draft.located_bbs)
     for edge in edges:
         bbs[edge.slot] = draft.blocks[edge.slot]

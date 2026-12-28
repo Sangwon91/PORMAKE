@@ -67,6 +67,7 @@ class Linker:
 
     sites: Sites
     more_turns: bool = False
+    compare_neighbors: bool = False
 
     @property
     def size(self) -> int:
@@ -142,10 +143,11 @@ class Linker:
         turned = own.moved(matrix, shift)
         # A plane has no front or back.
         signs = np.sign(np.sum(turned.normals * other.normals, axis=1))
+        a, b = own.arms
+        compare = self.compare_neighbors or a.end.partner or b.end.partner
         return (
             np.allclose(own.lengths, other.lengths, atol=EQUAL_ENDS)
-            and [arm.number for arm in own.arms]
-            == [arm.number for arm in other.arms]
+            and (a.end == b.end if compare else a.number == b.number)
             and np.allclose(turned.points, other.points, atol=EQUAL_ENDS)
             and np.allclose(
                 turned.directions, other.directions, atol=EQUAL_ENDS
@@ -205,7 +207,7 @@ class Linker:
         list of float
             In this order (angstrom).
         """
-        steps = [extension(*pair) for pair in self._pairs(order, arms)]
+        steps = [extension(*pair) for pair in self.pairs(order, arms)]
         if self.sites is NO_LINKER:
             # Its two ends share the bond.
             return [steps[0] / 2] * 2
@@ -217,9 +219,9 @@ class Linker:
         See :func:`~pormake.rods_sheets.joint_lengths.strangeness`. The parameters
         are those of :meth:`steps`.
         """
-        return total_strangeness(self._pairs(order, arms))
+        return total_strangeness(self.pairs(order, arms))
 
-    def _pairs(
+    def pairs(
         self, order: Sequence[int], arms: Sequence[Arm]
     ) -> list[tuple[Arm, Arm]]:
         """Return the two sides of every bond that it makes."""
@@ -386,6 +388,7 @@ class Joint:
     links: tuple[Link, ...]
     displacement: NDArray[np.float64]
     cost: float
+    changes: tuple[int, int] = (0, 0)
 
 
 @lru_cache(maxsize=8)

@@ -14,6 +14,7 @@ import numpy as np
 from numpy.typing import NDArray
 
 from ..blocks.building_block import BuildingBlock
+from ..blocks.partners import PARTNERS
 from ..blocks.periodic_block import Block, PeriodicBlock
 from ..nets.repeats import (
     Task,
@@ -193,7 +194,10 @@ def make_task(
         strains=strains,
         lattice=blocks[nodes[0]].lattice,
         linker_bbs=linker_bbs,
-        linkers=_read_linkers(linker_bbs),
+        linkers=_read_linkers(
+            linker_bbs,
+            any(PARTNERS in b.atoms.arrays for b in endless.values()),
+        ),
         may_mirror=_find_what_may_be_mirrored(
             {i: endless[i] for i in nodes}, mirror
         ),
@@ -321,13 +325,17 @@ def _sort_blocks(
 
 def _read_linkers(
     linker_bbs: Mapping[int, BuildingBlock | None],
+    compare_neighbors: bool = False,
 ) -> dict[int, Linker]:
     """Return how the linker of every edge slot is joined to the blocks.
 
     Edges with the same linker share one object, so that many can be laid together.
     """
     kinds = {
-        id(bb): Linker(NO_LINKER if bb is None else block_sites(bb))
+        id(bb): Linker(
+            NO_LINKER if bb is None else block_sites(bb),
+            compare_neighbors=compare_neighbors,
+        )
         for bb in linker_bbs.values()
     }
     linkers = {e: kinds[id(bb)] for e, bb in linker_bbs.items()}

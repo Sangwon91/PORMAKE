@@ -26,7 +26,7 @@ from scipy.spatial.transform import Rotation
 
 from ..blocks.periodic_block import Block
 from .block_net import BlockNet, PeriodicBuildError, outward
-from .joint_lengths import extension, find_arms, strangeness
+from .joint_lengths import changes, extension, find_arms, strangeness
 from .overlays import BEND_LENGTH
 from .periodic_joints import order_cost, ranked
 
@@ -180,6 +180,7 @@ class _State:
     prior: float = 0.0
     misfit: float = 0.0
     strangeness: float = 0.0
+    changes: tuple[int, int] = (0, 0)
 
 
 @dataclass(frozen=True, eq=False)
@@ -201,6 +202,8 @@ class Wiring:
     strangeness : float
         How little the ends that meet were made for each other, on the same scale, see
         :func:`~pormake.rods_sheets.joint_lengths.strangeness`.
+    changes : (int, int)
+        Changes of partner element and surroundings among the joined ends.
     """
 
     net: BlockNet
@@ -211,6 +214,7 @@ class Wiring:
     turns: list[NDArray[np.float64]]
     misfit: float
     strangeness: float
+    changes: tuple[int, int]
 
 
 class _Side(NamedTuple):
@@ -287,6 +291,7 @@ class Puzzle:
     _kinds: NDArray[np.int64] = field(init=False, repr=False)
     _extensions: NDArray[np.float64] = field(init=False, repr=False)
     _strangeness: NDArray[np.float64] = field(init=False, repr=False)
+    _changes: NDArray[np.int64] = field(init=False, repr=False)
     _lattices: list[NDArray[np.float64]] = field(init=False, repr=False)
     _rows: NDArray[np.int64] = field(init=False, repr=False)
 
@@ -312,6 +317,9 @@ class Puzzle:
         self._extensions, self._strangeness = (
             np.array([[value(one, other) for other in kinds] for one in kinds])
             for value in (extension, strangeness)
+        )
+        self._changes = np.array(
+            [[changes(one, other) for other in kinds] for one in kinds]
         )
         rows, self._lattices = [], []
         for k, body in enumerate(self.bodies):
@@ -406,6 +414,8 @@ class Puzzle:
         order = ranked(
             range(len(states)),
             (lambda k: states[k].misfit + states[k].strangeness, _SAME_MISFIT),
+            (lambda k: states[k].changes[0], 0),
+            (lambda k: states[k].changes[1], 0),
             (lambda k: states[k].prior, _SAME_MISFIT),
             (lambda k: float(skew[k]), 0.01),
         )
@@ -432,6 +442,7 @@ class Puzzle:
             list(state.turns),
             state.misfit,
             state.strangeness,
+            state.changes,
         )
 
     @staticmethod
@@ -625,6 +636,7 @@ class Puzzle:
             (far - ends) ** 2, axis=(1, 2)
         ) + BEND_LENGTH**2 * np.sum(bends**2, axis=(1, 2))
         strangeness = self._strangeness[kinds].sum(axis=1)
+        changed = self._changes[kinds].sum(axis=1)
         for k, state in enumerate(states):
             state.turns, state.centers, state.cell = (
                 turns[k],
@@ -633,6 +645,7 @@ class Puzzle:
             )
             state.misfit = float(misfits[k])
             state.strangeness = float(strangeness[k])
+            state.changes = int(changed[k, 0]), int(changed[k, 1])
 
     def _closed(
         self,

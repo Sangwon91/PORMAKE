@@ -11,13 +11,13 @@ from ase.neighborlist import neighbor_list
 
 import pormake as pm
 from pormake import find_doubts
+from pormake.assembly.bond_lengths import is_sound
 from pormake.rods_sheets.block_net import PeriodicBuildError
 from pormake.rods_sheets.joint_doubts import describe_doubts
 from pormake.rods_sheets.joint_lengths import (
     Arm,
     extension,
     find_arms,
-    is_sound,
     strangeness,
 )
 from pormake.rods_sheets.periodic_builder import PeriodicBuilder, stack
@@ -106,24 +106,6 @@ def test_ends_are_strange_to_each_other_if_their_bonds_do_not_match():
     swapped = strangeness(carbon, to_oxygen) + strangeness(oxygen, to_carbon)
     assert right < swapped - 0.03
     assert strangeness(ZINC, NITROGEN) == 0.0
-
-
-def test_usual_bonds_are_sound():
-    # A double bond is, but a triple bond is none between blocks.
-    assert is_sound(30, 7, 2.08)
-    assert is_sound(15, 6, 1.80)
-    assert is_sound(6, 6, 1.33)
-    assert not is_sound(6, 6, 1.20)
-    assert not is_sound(6, 6, 1.85)
-
-
-def test_double_bonds_of_metal_atoms_to_oxygen_are_sound():
-    # Uranyl, tungstate and vanadyl. Lanthanides have no such bonds.
-    assert is_sound(92, 8, 1.77)
-    assert is_sound(8, 74, 1.72)
-    assert is_sound(23, 8, 1.59)
-    assert not is_sound(66, 8, 1.77)
-    assert not is_sound(92, 7, 1.77)
 
 
 # --- All bundled blocks ----------------------------------------------------

@@ -136,7 +136,7 @@ class NodeOrientations:
         self.slots = [int(i) for i in topology.node_indices]
         self._edges = edges
         self._bbs = bbs
-        self._permutations = permutations
+        self.orders = list(permutations)
         linkers: list[BuildingBlock | None] = [None] * len(bbs)
         for edge in edges:
             linkers[edge.slot] = bbs[edge.slot]
@@ -304,7 +304,7 @@ class NodeOrientations:
         axes, kinds = [], []
         for edge in self._edges:
             axes.append(unit(net.neighbor_list[edge.slot][1].distance_vector))
-            order = self._permutations[edge.slot]
+            order = self.orders[edge.slot]
             kinds.append(
                 (
                     *(firsts[numbers[i]] for i in edge.nodes),
@@ -326,7 +326,7 @@ class NodeOrientations:
                     axis,
                     self._bbs[edge.slot],
                     self._linker_groups[edge.slot],
-                    self._permutations[edge.slot],
+                    self.orders[edge.slot],
                 )
             joints.append(Joint(start, stop, edge.image, *rated[first]))
         return joints

@@ -461,6 +461,24 @@ def test_hidden_framework(gate, cif, kind):
         checks.source(cif, fake)
 
 
+@pytest.mark.parametrize(("symbols", "is_long"), [("SbO", 0), ("SiO", 1)])
+def test_only_metals_and_antimony_have_long_bonds(gate, symbols, is_long):
+    """The sixth donor of antimony is half an angstrom farther away."""
+    import crystal_checks as checks
+
+    length = 2.54 if symbols == "SbO" else 2.3
+    built = example(symbols, [[0, 0, 0], [length, 0, 0]], [[0, 1]])
+    a = built.atoms
+    s = checks.Structure(
+        a.cell.array, list(a.symbols), a.get_scaled_positions()
+    )
+    if is_long:
+        with pytest.raises(checks.Difference, match="surplus bond"):
+            checks.distances(s, built)
+    else:
+        checks.distances(s, built)
+
+
 def test_chelating_donors_need_the_same_images(gate):
     """A metal behind two oxygen donors can be near phosphorus."""
     import crystal_checks as checks
@@ -758,6 +776,25 @@ def test_a_nitrogen_can_hold_two_positions_of_a_molecule(gate, arms, is_known):
             checks._omissions(checks.Lattice.cubic(10), sites, {}, kept)
 
 
+@pytest.mark.parametrize(("angle", "is_known"), [(75, True), (105, False)])
+def test_a_hydrogen_belongs_to_one_place_of_its_group(gate, angle, is_known):
+    """A hydroxyl hydrogen cannot be 1.4 Å from the carbon next to oxygen."""
+    import crystal_checks as checks
+
+    turn = np.radians(angle)
+    points = [[0, 0, 0], [1.42, 0, 0], [np.cos(turn), np.sin(turn), 0]]
+    points[2] = 0.82 * np.array(points[2])
+    sites = [
+        (f"{symbol}{i}", symbol, np.array(point) / 10)
+        for i, (symbol, point) in enumerate(zip("OCH", points, strict=True))
+    ]
+    if is_known:
+        checks._omissions(checks.Lattice.cubic(10), sites, {}, [0, 1])
+    else:
+        with pytest.raises(checks.Difference, match="omission of H2"):
+            checks._omissions(checks.Lattice.cubic(10), sites, {}, [0, 1])
+
+
 @pytest.mark.parametrize("gap", [1.25, 1.6])
 def test_a_hydrogen_leaves_with_its_distant_carbon(gate, gap):
     """The carbon is too close to another atom. The hydrogen alone is not."""
@@ -773,14 +810,20 @@ def test_a_hydrogen_leaves_with_its_distant_carbon(gate, gap):
 
 @pytest.mark.parametrize(
     ("symbols", "gap", "is_known"),
-    [("FF", 1.3, True), ("SeSe", 1.95, True), ("SeSe", 2.3, False)],
+    [
+        ("FF", 1.3, True),
+        ("OO", 1.08, True),
+        ("OO", 1.21, False),
+        ("SeSe", 1.95, True),
+        ("SeSe", 2.3, False),
+    ],
 )
 def test_one_of_two_positions_can_be_left_out(gate, symbols, gap, is_known):
-    """Both atoms are bonded to phosphorus. A Se-Se bond is no evidence."""
+    """Both are bonded to phosphorus. An O-O or Se-Se bond is no evidence."""
     import crystal_checks as checks
 
     symbol = symbols[: len(symbols) // 2]
-    side = 1.55 if symbol == "F" else 2.2
+    side = {"F": 1.55, "O": 1.5, "Se": 2.2}[symbol]
     x = np.sqrt(side**2 - gap**2 / 4)
     points = [[0, 0, 0], [x, gap / 2, 0], [x, -gap / 2, 0]]
     sites = [
@@ -792,5 +835,5 @@ def test_one_of_two_positions_can_be_left_out(gate, symbols, gap, is_known):
     if is_known:
         checks._omissions(checks.Lattice.cubic(10), sites, {}, [0, 1])
     else:
-        with pytest.raises(checks.Difference, match="omission of Se2"):
+        with pytest.raises(checks.Difference, match=f"omission of {symbol}2"):
             checks._omissions(checks.Lattice.cubic(10), sites, {}, [0, 1])

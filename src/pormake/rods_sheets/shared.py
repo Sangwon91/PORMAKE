@@ -12,6 +12,7 @@ import numpy as np
 from numpy.typing import NDArray
 
 from ..blocks.periodic_block import PeriodicBlock
+from ..platform.ase_values import partner_key
 from .periodic_joints import Joint
 from .poses import Orientation, find_orientations
 
@@ -93,9 +94,11 @@ class Shared:
                 block.atoms.numbers,
                 block.atoms.positions,
                 block.lattice,
+                block.bonds,
                 mirror,
             )
         )
+        content += partner_key(block.atoms)
         for kind, known in enumerate(self._known):
             order = _match(units, known.directions)
             if known.block == content and order is not None:

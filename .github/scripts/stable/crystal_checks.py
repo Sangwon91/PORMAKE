@@ -109,6 +109,15 @@ def _match(expected, actual, cell, tolerance):
     return indices
 
 
+def _is_metal(symbol):
+    """Count Sb and Te, whose lone pair makes some of their bonds long.
+
+    In YAQKEI the sixth donor of Sb is 2.54 Å away, the radii add up to
+    2.05 Å.
+    """
+    return Element(symbol).is_metal or symbol in ("Sb", "Te")
+
+
 def _crowded(near, symbols, radii):
     """Return the neighbors of every C, N or F that has too many of them.
 
@@ -122,7 +131,7 @@ def _crowded(near, symbols, radii):
     most = {"C": 4, "N": 4, "F": 1}
     around = defaultdict(set)
     for i, j, _, length in near:
-        margin = 0 if Element(symbols[j]).is_metal else 0.3
+        margin = 0 if _is_metal(symbols[j]) else 0.3
         if symbols[i] in most and length < radii[i] + radii[j] + margin:
             around[i].add(j)
     crowded = [
@@ -135,12 +144,14 @@ def _closest(one, other, total):
     """Return the length below which two atoms cannot both be there.
 
     Multiple bonds between C, N and O are as short as 80% of the radii.
-    Two atoms of any other element have no such bond. In DACSEI two
-    positions of Se are 1.95 Å apart, while a Se-Se bond has 2.3 Å.
+    The bond in dioxygen has 1.21 Å, though. In OLANIA two positions of a
+    carboxylate oxygen are 1.08 Å apart. Two atoms of any other element
+    have no multiple bond. In DACSEI two positions of Se are 1.95 Å
+    apart, while a Se-Se bond has 2.3 Å.
     """
     if one != other:
         return 0.8 * total
-    return {"H": 1.2, "C": 0.8 * total, "N": 0.8 * total, "O": 0.8 * total}.get(
+    return {"H": 1.2, "C": 0.8 * total, "N": 0.8 * total, "O": 1.1}.get(
         one, 0.9 * total
     )
 
@@ -151,7 +162,9 @@ def _alternatives(structure, symbols, missing):
     Two hydrogens on alternative groups can be just 1.17 Å apart
     (ASANAL). In AQEGUY a hydrogen is 0.84 Å from O and 0.97 Å from C.
     A hydrogen belongs to the nearest other atom even if that is 1.25 Å
-    away (21192N2).
+    away (21192N2). The next atom but one is at least 1.7 Å away. In
+    XILDUT a hydroxyl hydrogen is 1.41 Å from C24 and 1.85 Å from C37,
+    which was left out, so it belongs to that position of methanol.
     """
     graph = nx.Graph()
     graph.add_nodes_from(missing)
@@ -169,7 +182,10 @@ def _alternatives(structure, symbols, missing):
             graph.add_edge(i, j)
         if symbols[i] == "H" != symbols[j]:
             nearest[i] = min(nearest.get(i, (1.4, i)), (length, j))
-            if length < total + 0.12:
+            limit = total + 0.12
+            if not _is_metal(symbols[j]):
+                limit = max(limit, 1.5)
+            if length < limit:
                 owners[i].append(j)
     for h, (_, owner) in nearest.items():
         if h in missing and owner in missing:
@@ -316,7 +332,7 @@ def distances(structure, crystal):
     """
     symbols = [s.specie.symbol for s in structure]
     radii = np.array([CovalentRadius.radius[s] for s in symbols])
-    metals = np.array([Element(s).is_metal for s in symbols])
+    metals = np.array([_is_metal(s) for s in symbols])
     actual = Counter(bond(*ij, step) for ij, step in pairs(crystal))
     require(all(n == 1 for n in actual.values()), "duplicate bond")
     donors = _donors(actual, symbols)
@@ -743,7 +759,7 @@ def by_type(built, net, warnings, edges=None):
         for text in warnings
         for names in re.findall(r"\bjoin ([A-Za-z, ]+) to carbon atoms", text)
         for symbol in names.split(", ")
-        if symbol in before and Element(symbol).is_metal
+        if symbol in before and _is_metal(symbol)
     }
     # "8 Ag-N (formerly Ag-C)" tells which bonds to look at, in both directions.
     named = {
@@ -866,7 +882,7 @@ def _lengths(atoms, edges, warnings):
         distance = np.linalg.norm(positions[j] + image @ cell - positions[i])
         pair = sorted((symbols[i], symbols[j]))
         radius = sum(CovalentRadius.radius[s] for s in pair)
-        margin = 0.85 if any(Element(s).is_metal for s in pair) else 0.45
+        margin = 0.85 if any(_is_metal(s) for s in pair) else 0.45
         short = distance < 0.60 * radius
         require(
             (not short and distance <= radius + margin)

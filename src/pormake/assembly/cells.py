@@ -27,6 +27,7 @@ from .fits import GOOD_FIT
 from .layers import gather
 from .mirroring import Found, choose_hands, use_both_hands
 from .orientation import NodeOrientations
+from .partner_orders import alternate_images, changed_ends
 from .rigid_blocks import MIN_BEND
 from .scaler import Scaler
 from .settled_draft import settle_draft
@@ -90,6 +91,16 @@ class Structure:
         """Whether this structure is worth its larger number of atoms."""
         gain = MIN_GAIN * max(1.0, other.strain)
         return self.strain <= other.strain - gain and self._has_room_of(other)
+
+    def keeps_more_bonds(self, other: "Structure", repeats: int) -> bool:
+        """Compare bonds per cell when strain and overlaps are no worse."""
+        return bool(
+            self.task.points
+            and self.strain <= other.strain + SAME_STRAIN
+            and self._has_room_of(other)
+            and changed_ends(self.task, self.draft.permutations)
+            < repeats * changed_ends(other.task, other.draft.permutations)
+        )
 
     def settled_better_than(self, other: "Structure") -> bool:
         """Whether the blocks fit better than in another arrangement of the nodes.
@@ -157,11 +168,13 @@ def place_blocks(
             task.options,
         )
     )
-    if not larger.is_better_than(result):
+    if not larger.is_better_than(result) and not larger.keeps_more_bonds(
+        result, n_cells
+    ):
         return replace(result, better_supercell=None)
     logger.info(
         "%s is built on %dx%dx%d cells, because its blocks arrange "
-        "better there: the strain falls from %.2f to %.2f. Pass "
+        "better there: the strain changes from %.2f to %.2f. Pass "
         "max_enlarged_atoms=0 to keep one cell.",
         task.topology.name,
         *better,
@@ -194,6 +207,7 @@ def _place_on_one_cell(task: Task) -> Structure:
         supercell = None
     elif is_strained and supercell is None and task.options.may_settle:
         supercell = _tell_images_apart(task)
+    supercell = supercell or alternate_images(task, draft.permutations)
     return replace(result, better_supercell=supercell)
 
 

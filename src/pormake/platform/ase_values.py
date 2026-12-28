@@ -8,6 +8,15 @@ import ase
 import numpy as np
 from numpy.typing import NDArray
 
+# ASE moves these records with the atoms, including when they change order.
+PARTNERS = "pormake_partners"
+
+
+def partner_key(atoms: ase.Atoms) -> bytes:
+    """Include the cuts in comparisons of blocks. ASE ignores custom arrays."""
+    records = atoms.arrays.get(PARTNERS)
+    return b"" if records is None else records.tobytes()
+
 
 def cell_of(atoms: ase.Atoms) -> NDArray[np.float64]:
     """Return the lattice vectors, one in each row.

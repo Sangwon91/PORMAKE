@@ -7,6 +7,7 @@ from typing import NamedTuple
 import numpy as np
 from numpy.typing import NDArray
 
+from ..assembly.bond_partners import End
 from ..blocks.periodic_block import rotation
 from .overlays import TWIST_WEIGHT, misfits
 from .parallel_task import ParallelTask
@@ -16,6 +17,10 @@ from .sites import Sites
 # Two arrangements fit equally well, and one has no gaps and bends, within this
 # (square angstrom).
 SCORE_TOLERANCE = 1e-4
+
+# Allow bond preferences as much leeway as the twist of a linker:
+# a tenth of an angstrom in the RMS error at its ends.
+PARTNER_GAP = 0.1
 
 
 class LaidLink(NamedTuple):
@@ -58,7 +63,7 @@ class Layout(Placement):
     """Placed blocks and linkers with a number that says how well they meet.
 
     ``score`` is the misfit of all joints including a small contribution of
-    their twists, and of ends that were made for other partners (square angstrom).
+    their twists and deviations from usual bond lengths (square angstrom).
     """
 
     score: float
@@ -76,6 +81,33 @@ class Solution(Layout):
     """A refined arrangement with the misfit of its gaps and bends alone."""
 
     misfit: float
+
+    @property
+    def rms_misfit(self) -> float:
+        """Root mean square gap and bend error per end, in angstrom."""
+        n = sum(
+            len(laid.targets.arms)
+            for links in self.links.values()
+            for laid in links
+        )
+        return float(np.sqrt(self.misfit / max(1, n)))
+
+    def cuts(self, task: ParallelTask, slot: int) -> Iterator[tuple[End, End]]:
+        """Yield the bonds with a known partner on this edge in one layer."""
+        for laid in self.links[slot]:
+            for a, b in task.linkers[slot].pairs(
+                laid.link.order, laid.targets.arms
+            ):
+                if a.end.partner or b.end.partner:
+                    yield a.end, b.end
+
+    def changes(self, task: ParallelTask) -> int:
+        """Count ends bonded to another element in one layer."""
+        return sum(
+            a.difference(b)[0] + b.difference(a)[0]
+            for edge in task.edges
+            for a, b in self.cuts(task, edge.slot)
+        )
 
 
 def lay(

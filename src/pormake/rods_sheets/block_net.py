@@ -42,7 +42,13 @@ from ..assembly.twist import have_directions, outward_directions, unit
 from ..blocks.building_block import BuildingBlock
 from ..blocks.metals import is_metal
 from ..blocks.periodic_block import Block, PeriodicBlock
-from .joint_lengths import extension, find_arms, strangeness
+from .joint_lengths import (
+    Arm,
+    count_changes,
+    extension,
+    find_arms,
+    total_strangeness,
+)
 
 # Joints that fit worse than this are not bonds any more (angstrom, degrees).
 MAX_GAP = 0.5
@@ -231,17 +237,26 @@ class Solution:
     gaps: NDArray[np.float64] = field(repr=False)
     bends: NDArray[np.float64] = field(repr=False)
 
+    @cached_property
+    def _arm_pairs(self) -> list[tuple[Arm, Arm]]:
+        arms = [find_arms(block) for block in self.net.blocks]
+        return [
+            (arms[a][p], arms[b][q])
+            for a, p, b, q, *_ in np.asarray(self.net.joints).tolist()
+        ]
+
     @property
     def strangeness(self) -> float:
         """float: How little the joined ends were made for each other.
 
         See :func:`~pormake.rods_sheets.joint_lengths.strangeness`.
         """
-        arms = [find_arms(block) for block in self.net.blocks]
-        return sum(
-            strangeness(arms[a][p], arms[b][q])
-            for a, p, b, q, *_ in np.asarray(self.net.joints).tolist()
-        )
+        return total_strangeness(self._arm_pairs)
+
+    @cached_property
+    def changes(self) -> tuple[int, int]:
+        """Changes in the bonds to choose among similar fits."""
+        return count_changes(self._arm_pairs)
 
     @property
     def is_joined(self) -> bool:

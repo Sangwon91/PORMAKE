@@ -13,6 +13,7 @@ from ..blocks.block_symmetry import MAX_SHIFT
 from ..blocks.building_block import BuildingBlock, refuse_defects
 from ..blocks.periodic_block import Block, PeriodicBlock
 from ..nets.topology import Topology
+from ..platform.ase_values import partner_key
 from ..platform.log import logger
 from .chirality import find_stereocenters
 from .edge_ends import Blocks, filled
@@ -148,7 +149,7 @@ def share_equal_blocks(bbs: Blocks) -> list[BuildingBlock | None]:
                     bb.has_several_bonds,
                 )
             )
-            bb = known.setdefault((bb.name, *key), bb)
+            bb = known.setdefault((bb.name, *key, partner_key(bb.atoms)), bb)
         shared.append(bb)
     return shared
 
