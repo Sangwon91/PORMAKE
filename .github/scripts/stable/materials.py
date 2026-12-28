@@ -24,6 +24,7 @@ from pathlib import Path
 from typing import NamedTuple
 
 import build_cases
+import record
 
 SCRIPT = Path(__file__)
 SPEED = SCRIPT.with_name("speed.json")
@@ -232,7 +233,7 @@ def main(arguments: Sequence[str]) -> None:
         return
 
     trial = args.limit is not None
-    build_cases.report(
+    record.write_outcome(
         args.out,
         3,
         {
@@ -242,7 +243,7 @@ def main(arguments: Sequence[str]) -> None:
             ),
         },
         notes + [f"{name} — {error:.5g} %" for name, error in errors.items()],
-        trial,
+        is_trial=trial,
     )
     baseline = previous["materials"]
     details = [f"{cpu}, record with Python {previous['python']}"]
@@ -256,12 +257,12 @@ def main(arguments: Sequence[str]) -> None:
             f"import {row['import_time']:.4g} CPU s ({row['import_time'] / baseline[name]['import_time']:.3g}×), "
             f"{row['import_memory'] / 2**20:.3g} MiB"
         )
-    build_cases.report(
+    record.write_outcome(
         args.out,
         8,
         {"materials": len(costs), **ratios(costs, baseline)},
         notes + details,
-        trial,
+        is_trial=trial,
     )
 
 

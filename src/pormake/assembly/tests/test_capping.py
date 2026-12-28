@@ -9,6 +9,7 @@ import pytest
 import pormake as pm
 from pormake.assembly import cap_places
 from pormake.assembly.capping import (
+    _cut_out,
     cap_ends,
     remove_linkers,
     remove_nodes,
@@ -683,3 +684,13 @@ def test_a_block_that_was_moved_replaces_no_other_one(database):
     capped.set_centroid([1, 2, 3])
     assert capped.replaces is None
     assert vacancy(capped).replaces.atoms == capped.atoms
+
+
+def test_a_sheet_is_capped_in_the_middle_of_the_cutout():
+    """A cap needs the neighbors on both sides along both lattice vectors."""
+    sheet = pm.load_periodic_block("Zn2-bdc2")
+    cutout = _cut_out(sheet)
+    np.testing.assert_allclose(
+        cutout.connection_points,
+        sheet.connection_points + sheet.lattice.sum(axis=0),
+    )

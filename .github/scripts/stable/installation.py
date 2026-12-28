@@ -362,7 +362,6 @@ def compare(reports: list[dict], version: str, commit: str):
 def collect(args) -> None:
     """Only a two-installer PyPI run can supply release evidence."""
     import record
-    from trial_outcome import write_trial
 
     project = tomllib.loads((record.ROOT / "pyproject.toml").read_text("utf-8"))
     files = [
@@ -376,10 +375,8 @@ def collect(args) -> None:
     values, notes = compare(
         reports, project["project"]["version"], record.git("rev-parse", "HEAD")
     )
-    if any(report["trial"] for report in reports):
-        write_trial(args.out, 9, values, notes)
-    else:
-        record.write_outcome(args.out, 9, values, notes)
+    is_trial = any(report["trial"] for report in reports)
+    record.write_outcome(args.out, 9, values, notes, is_trial=is_trial)
     print(values, *notes, sep="\n")
 
 

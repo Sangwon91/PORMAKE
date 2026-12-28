@@ -214,6 +214,8 @@ def test_trial_resumes_only_matching_work(gate, monkeypatch, tmp_path):
 
     monkeypatch.setattr(gate, "plan", lambda limit: ([net], [block]))
     monkeypatch.setattr(gate, "run", run)
+    monkeypatch.setattr(gate.record, "git", lambda *_: "")
+    monkeypatch.setattr(gate.record, "hash_sources", lambda: "present")
     args = ["--out", str(tmp_path), "--limit", "1"]
     gate.main(args)
     gate.main(args)

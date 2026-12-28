@@ -165,6 +165,19 @@ def test_a_program_cannot_leave_out_a_value(tmp_path):
     assert not list(tmp_path.iterdir())
 
 
+@pytest.mark.parametrize("is_trial", [True, False])
+def test_a_trial_is_no_outcome_of_the_limit(tmp_path, monkeypatch, is_trial):
+    import record
+    from limits import LIMITS
+
+    monkeypatch.setattr(record, "git", lambda *_: "")
+    monkeypatch.setattr(record, "hash_sources", lambda: "present")
+    values = dict.fromkeys(LIMITS[3], 1.0)
+    record.write_outcome(tmp_path, 3, values, is_trial=is_trial)
+    (path,) = tmp_path.iterdir()
+    assert path.name == ("trial-3.json" if is_trial else "limit-3.json")
+
+
 LISTED = "100644 blob aaa\tsrc/pormake/log.py"
 PROJECT = """version = "1.0.0rc1"
 requires-python = ">=3.12"

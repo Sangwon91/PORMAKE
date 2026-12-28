@@ -11,7 +11,7 @@ from pormake.assembly.resting_blocks import (
 from pormake.assembly.rigid_blocks import RigidBlocks
 from pormake.assembly.twist import connection_groups
 
-from .settling_tools import build, joined_blocks
+from .settling_tools import DATA, build, joined_blocks
 
 # Rings are best in the plane of the carboxylates on both sides, which is the same one.
 UIO66 = ("fcu", "N419", "E14")
@@ -250,3 +250,11 @@ def test_ends_are_compared_by_what_is_there(database):
     triple = database.get_bb("E44")
     nothing = compare_ends(triple, ring, points, np.eye(3))
     assert not nothing.lays.any() and not nothing.is_same.any()
+
+
+def test_planes_beside_a_bent_hinge_can_rest():
+    """A planar neighbor can keep its angle to the two bonds of sulfur."""
+    case = ("srs", "N10", str(DATA / "thioether.xyz"))
+    blocks, *others = joined_blocks(build(*case))
+    model = resting(blocks, others, [None] * len(blocks))
+    assert np.isfinite(model.strain(model.placed))

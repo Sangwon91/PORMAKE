@@ -411,7 +411,7 @@ def main(arguments: Sequence[str]) -> None:
             if any(name in run.get("structures", {}) for run in runs.values())
         ]
     values, notes = compare(runs, names)
-    build_cases.report(args.out, 5, values, notes, trial)
+    record.write_outcome(args.out, 5, values, notes, is_trial=trial)
 
 
 if __name__ == "__main__":

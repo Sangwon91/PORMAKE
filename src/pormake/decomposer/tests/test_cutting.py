@@ -13,6 +13,7 @@ from pormake.decomposer.crystal import Crystal
 from pormake.decomposer.cutting import find_cuts
 from pormake.decomposer.errors import DecompositionError
 from pormake.decomposer.graph import BondGraph
+from pormake.decomposer.ligands import Framework
 from pormake.decomposer.units import block_of, shape_of, take_apart
 
 
@@ -415,3 +416,16 @@ def test_the_order_of_atoms_and_bonds_does_not_matter():
             frozenset(int(order[i]) for i in graph.bonds[b][:2])
             for b in cuts.bonds
         } == expected
+
+
+def test_a_seven_membered_chelate_includes_both_metal_bonds():
+    """The five bonds of a diamine close a seven-membered ring with zinc."""
+    sketch = Sketch(
+        "Zn1 N1, N1 C1, C1 C2, C2 C3, C3 C4, C4 N2, N2 Zn1, Zn1 Zn2"
+    )
+    (piece,) = sketch.graph.pieces()
+    framework = Framework(sketch.graph, sketch.numbers, piece)
+    (ligand,) = framework.fragments(set())
+    (walk,) = framework.chelates(ligand)
+    names = {sketch.names[i] for i, _ in walk}
+    assert names == {"N1", "C1", "C2", "C3", "C4", "N2"}

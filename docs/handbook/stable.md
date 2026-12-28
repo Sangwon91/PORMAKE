@@ -78,9 +78,20 @@ changes that are in no commit.
   change of angle counts in Å as well. Even atoms of the same element count
   as exchanged if all sites match within 0.001 Å and their indices differ.
   Count a missing or failed structure once, even if several systems lost it.
-- **Errors on purpose (6).** One operator, constant or condition is changed at a random place of
-  `src/pormake`, chosen with a fixed seed. One that changes no result does not count; somebody
-  who did not write the program confirms this for each.
+- **Errors on purpose (6).** Each change is drawn with a fixed seed from the Python code of
+  `src/pormake`. No kind of change accounts for more than a quarter of the sample. This check
+  leaves out the JavaScript of the web page. Run `make stable ARGS="checks --out FOLDER"` again
+  to finish an interrupted run. The tests first run on an unchanged copy in 24 parts.
+  The saved `coverage.json` and its parts belong to that commit. For each change, the tests
+  that reached the line run fastest first. Imports, cached results and shared test data can
+  affect later tests too, so those tests follow. A failure, crash, hang or lost test counts
+  as found. A new skip alone does not. A line never reached always counts as missed.
+  Somebody who did not write the program reviews a copy of `survivors.json` and adds a
+  `reviewer` name and a `reason` to each change that cannot affect the result. Run again
+  with `--reviewed FILE` to replace those changes with fresh ones. Every other survivor
+  counts as missed. The notes give the counts by kind and list who excluded what and why.
+  Tests that are written for a missed error prove nothing about the next one, so afterwards
+  `--draw 2` takes 200 others, and so on. The notes say which draw it was.
 - **Old scripts (7).** With the tag `v0.2.3` available, `make stable ARGS="old_code --out FOLDER"`
   runs the 33 README blocks in order, then counts each script and notebook once. It compares
   printed numbers, slots, CIF files and the public names and arguments of both versions. Every

@@ -124,16 +124,3 @@ def collect(out, script, names, key, processes):
             done[name] = task.result()
             print(json.dumps([name, done[name]]), file=stream, flush=True)
     return {name: done[name] for name in names}
-
-
-def report(out, limit, values, notes, trial):
-    """Use the standard record format without leaving a limit from a trial."""
-    if not trial:
-        record.write_outcome(out, limit, values, notes)
-        return
-    out.mkdir(parents=True, exist_ok=True)
-    with tempfile.TemporaryDirectory(dir=out) as folder:
-        record.write_outcome(Path(folder), limit, values, notes)
-        (Path(folder) / f"limit-{limit}.json").replace(
-            out / f"trial-{limit}.json"
-        )

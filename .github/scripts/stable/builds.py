@@ -2,13 +2,11 @@
 
 import argparse
 import copy
-import datetime
 import hashlib
 import itertools
 import json
 import logging
 import multiprocessing
-import platform
 import random
 import re
 import time
@@ -942,20 +940,5 @@ def main(arguments: Sequence[str]) -> None:
         parser.error("processes and limit must be positive")
     results, blocks = measure(args.out, args.limit, args.processes)
     values, notes = summary(results, blocks)
-    if args.limit is None:
-        record.write_outcome(args.out, 4, values, notes)
-    else:
-        outcome = record.Outcome(
-            4,
-            values,
-            record.git("rev-parse", "HEAD"),
-            record.hash_sources(),
-            f'make stable ARGS="builds {" ".join(arguments)}"',
-            platform.python_version(),
-            platform.platform(),
-            datetime.datetime.now(datetime.UTC).date().isoformat(),
-            notes,
-        )
-        (args.out / "trial-4.json").write_text(
-            json.dumps(asdict(outcome), indent=2) + "\n"
-        )
+    is_trial = args.limit is not None
+    record.write_outcome(args.out, 4, values, notes, is_trial=is_trial)

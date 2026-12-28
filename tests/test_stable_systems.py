@@ -116,6 +116,8 @@ def test_all_pairs_and_displacement(systems):
 def test_trial_cannot_write_a_limit(systems, tmp_path, monkeypatch):
     """Propagate a trial marker from any input and reject stale inputs."""
     monkeypatch.setattr(systems, "suite", lambda: "identity")
+    monkeypatch.setattr(systems.record, "git", lambda *_: "")
+    monkeypatch.setattr(systems.record, "hash_sources", lambda: "present")
     data = run(systems.snapshot(framework()))
     data["structures"]["MOF-5"] = data["structures"].pop("a")
     path = tmp_path / "small.json"

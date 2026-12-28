@@ -19,7 +19,6 @@ from pathlib import Path
 from unittest.mock import patch
 
 import record
-from trial_outcome import write_trial
 
 from pormake.platform.bounded import BoundedWorker, TaskError
 
@@ -592,8 +591,6 @@ def main(arguments: Sequence[str]) -> None:
     values, notes = evaluate(
         results, api, changelog, trial=args.limit is not None
     )
-    if args.limit is None:
-        record.write_outcome(args.out, 7, values, notes)
-    else:
-        write_trial(args.out, 7, values, notes)
+    is_trial = args.limit is not None
+    record.write_outcome(args.out, 7, values, notes, is_trial=is_trial)
     print(values, *notes, sep="\n")

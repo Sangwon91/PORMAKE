@@ -1,0 +1,371 @@
+"""Limit six must distinguish test failures, bad inputs and undetected errors."""
+
+import json
+import sys
+from pathlib import Path
+from queue import Queue
+
+import pytest
+
+SCRIPTS = Path(__file__).parents[1] / ".github/scripts/stable"
+MODULE = "src/pormake/__init__.py"
+CODE = """import os
+DEFAULT = 4
+
+def count(n):
+    while n > 0:
+        n -= 1
+    if n != 0:
+        os._exit(17)
+    return n + 3
+
+def unused():
+    return 7
+"""
+TEST = """from pormake import count
+
+def test_count():
+    assert count(1) == 3
+
+def test_other():
+    assert 2 + 2 == 4
+"""
+
+
+@pytest.fixture
+def checks(monkeypatch):
+    """Load the program the same way as the stable command."""
+    monkeypatch.syspath_prepend(str(SCRIPTS))
+    import checks
+
+    yield checks
+    for name in ("checks", "_changes", "limits", "record"):
+        sys.modules.pop(name, None)
+
+
+def package(folder):
+    """Make a standalone source tree with two tests."""
+    (folder / MODULE).parent.mkdir(parents=True)
+    (folder / MODULE).write_text(CODE)
+    (folder / "test_tiny.py").write_text(TEST)
+
+
+def test_changes_on_a_copy(tmp_path, checks, monkeypatch):
+    """Exercise real coverage, collection, timeouts, crashes and resumption."""
+    original = tmp_path / "original"
+    worker = tmp_path / "copy"
+    for folder in (original, worker):
+        package(folder)
+    monkeypatch.setattr(checks.record, "ROOT", original)
+    edits = checks.Source(original, MODULE).changes()
+    chosen = {
+        c.line: c
+        for c in edits
+        if c.replacement in ("5", "pass", "==", "4", "8")
+    }
+    assert set(chosen) == {2, 6, 7, 9, 12}
+    part = tmp_path / "part.json"
+    checks.collect(worker, (part, ["test_tiny.py"], {}))
+    tests = checks.contexts(
+        {part: checks.read_part(part, {})}, [MODULE], chosen.values()
+    )
+    assert 0 < tests.percent < 100
+    assert len(tests.selection(chosen[2])) == 2
+    assert list(tests.selection(chosen[9])) == ["test_tiny.py::test_count"]
+    pool = Queue()
+    pool.put(worker)
+    results = checks.measure(pool, tmp_path, chosen.values(), tests)
+    assert results[chosen[9]].startswith("exit 1 ")
+    assert results[chosen[12]] == "unreached"
+    assert results[chosen[6]].startswith("timeout")
+    assert results[chosen[7]].startswith("exit 17 ")
+    assert results[chosen[2]] == ""
+    assert (worker / MODULE).read_text() == CODE
+    misses = checks.survivors(results, tests, original)
+    assert {m["line"] for m in misses} == {2, 12}
+    assert "-DEFAULT = 4" in misses[0]["diff"]
+    assert len(misses[0]["tests"]) == 2
+    assert not misses[1]["tests"]
+    assert checks.scores(results, misses, {})[:2] == (5, 60)
+    review = tmp_path / "review.json"
+    misses[0]["reviewer"] = "Reader"
+    misses[0]["reason"] = "DEFAULT is never read."
+    checks.save(review, {"origin": {}, "survivors": misses})
+    reasons = checks.reviewed(review, {})
+    count, percent, notes = checks.scores(results, misses, reasons)
+    assert (count, percent) == (4, 75)
+    assert any(
+        "Reader" in note and "DEFAULT is never read." in note for note in notes
+    )
+    assert any("JavaScript" in note and "number" in note for note in notes)
+    with (tmp_path / "results.jsonl").open("a") as interrupted:
+        interrupted.write('{"change":')
+    monkeypatch.setattr(checks, "execute", pytest.fail)
+    assert checks.measure(pool, tmp_path, chosen.values(), tests) == results
+
+
+def test_broken_baseline(tmp_path, checks):
+    """A red test suite cannot detect any deliberate error."""
+    package(tmp_path)
+    (tmp_path / "test_tiny.py").write_text(TEST.replace("== 3", "== 9"))
+    with pytest.raises(RuntimeError, match="Unchanged copy failed"):
+        checks.baseline(tmp_path, ["test_tiny.py"])
+
+
+def test_wrong_commit(tmp_path, checks):
+    """Even a coverage file of the same package can have different tests."""
+    path = tmp_path / "coverage.json"
+    path.write_text(json.dumps({"commit": "old", "folders": []}))
+    with pytest.raises(ValueError, match="another commit"):
+        checks.context_files(
+            None, tmp_path, {"commit": "new", "folders": []}, path
+        )
+
+
+def test_missing_jobs(checks, monkeypatch):
+    """A skipped, cancelled, queued or entirely absent job has not passed."""
+    runs = [
+        {
+            "head_sha": "a",
+            "event": "workflow_dispatch",
+            "id": 1,
+            "run_number": 1,
+        }
+    ]
+    jobs = [
+        {"name": str(i), "conclusion": state, "status": "queued"}
+        for i, state in enumerate(
+            ["success"] * 18 + ["cancelled", "skipped", None]
+        )
+    ]
+    replies = iter([[{"workflow_runs": runs}], [{"jobs": jobs}]])
+    monkeypatch.setattr(checks, "github", lambda _: next(replies))
+    assert checks.jobs("a")[:2] == (18, 4)
+
+
+def test_no_run_writes_nothing(tmp_path, checks, monkeypatch):
+    """A pull request lacks the macOS jobs even on the requested commit."""
+    monkeypatch.setattr(checks, "identity", lambda _: {"commit": "a"})
+    runs = [{"head_sha": "a", "event": "pull_request"}]
+    monkeypatch.setattr(checks, "github", lambda _: [{"workflow_runs": runs}])
+    with pytest.raises(SystemExit, match="make ci"):
+        checks.main(["--out", str(tmp_path)])
+    assert not list(tmp_path.iterdir())
+
+
+def test_exclusions_and_edits(tmp_path, checks):
+    """UTF-8 offsets, chained operators and populated type hints."""
+    code = '''"""Label 1"""
+if TYPE_CHECKING:
+    alias = A[2]
+def use(x: T[3], i: int, flag=True) -> int:
+    logger.info(x[4])
+    if not flag or 0 < x[1] <= 2:
+        raise ValueError(f"bad {x[8]}")
+    for item in x:
+        if item and x:
+            break
+        continue
+    x[i] += 1
+    return max(x[i:]) + min(x)
+'''
+    (tmp_path / "code.py").write_text(code)
+    changes = checks.Source(tmp_path, "code.py").changes()
+    assert {c.line for c in changes}.isdisjoint({1, 2, 3, 5, 7})
+    assert {c.replacement for c in changes if c.line == 4} == {"False"}
+    assert {
+        "and",
+        "or",
+        "(flag)",
+        ">=",
+        ">",
+        "min",
+        "max",
+        "-",
+        "pass",
+        "break",
+        "continue",
+        "((i) + 1)",
+    } <= {c.replacement for c in changes}
+    for change in changes:
+        compile(change.apply(code.encode()), "code.py", "exec")
+
+
+def test_empty_sample(tmp_path, checks):
+    """Leave no record behind for an empty run."""
+    with pytest.raises(SystemExit):
+        checks.main(["--out", str(tmp_path), "--errors", "0"])
+    assert not list(tmp_path.iterdir())
+
+
+def test_missing_review_reason(tmp_path, checks):
+    """An unexplained exemption cannot raise the score."""
+    path = tmp_path / "review.json"
+    checks.save(path, {"origin": {}, "survivors": [{"reason": "  "}]})
+    with pytest.raises(ValueError, match="reason"):
+        checks.reviewed(path, {})
+
+
+def test_timeout_and_memory_are_distinct(tmp_path, checks, monkeypatch):
+    """A failed allocation or a hung child must never look like a pass."""
+
+    class Child:
+        pid = 1
+
+        def poll(self):
+            """Pretend the worker is still running."""
+            return None
+
+    path = tmp_path / "progress"
+    path.touch()
+    monkeypatch.setattr(checks, "memory_of", lambda _: 3 * 2**30)
+    assert "memory" in checks.watch(Child(), path, {})
+
+
+def test_default_sample_compiles(checks):
+    """Verify that the fixed sample consists of distinct, legal changes."""
+    files, changes = checks.sample([], checks.SEED, 200)
+    assert len(set(changes)) == 200
+    assert all("/tests/" not in name for name in files)
+
+
+@pytest.mark.parametrize(
+    ("arguments", "offset"), [((), 0), (("--draw", "3"), 2)]
+)
+def test_the_next_draw_takes_other_errors(
+    checks, monkeypatch, tmp_path, arguments, offset
+):
+    """Tests written for one sample say nothing about it any more."""
+
+    def sample(folders, seed, count, reviewed_ids):
+        """Stop before any work and tell the seed."""
+        raise LookupError(seed)
+
+    monkeypatch.setattr(checks, "identity", lambda _: {"commit": "a"})
+    monkeypatch.setattr(checks, "jobs", lambda _: (22, 0, []))
+    monkeypatch.setattr(checks, "sample", sample)
+    with pytest.raises(LookupError, match=str(checks.SEED + offset)):
+        checks.main(["--out", str(tmp_path), *arguments])
+
+
+def test_runtime_values_and_integer_indices(tmp_path, checks):
+    """Keep boolean and log operands, while respecting noninteger indices."""
+    code = """def choose(x, mask, key: str, i: int) -> float:
+    logger.warning(False)
+    a = x[np.newaxis]
+    b = x[mask]
+    c = x[key]
+    d = x[i]
+    e = x[1:4]
+    f = np.log(3)
+    g = math.log(4)
+    if True:
+        return a if False else b
+    return 0.0
+"""
+    (tmp_path / "code.py").write_text(code)
+    edits = checks.Source(tmp_path, "code.py").changes()
+    assert {c.line for c in edits} == {6, 7, 8, 9, 10, 11, 12}
+    assert all(c.replacement != "None" for c in edits)
+
+
+def test_mix_of_changes(checks):
+    """The largest group cannot crowd out other kinds of errors."""
+    from collections import Counter
+
+    _, changes = checks.sample([], checks.SEED, 200)
+    counts = Counter(c.kind for c in changes)
+    assert max(counts.values()) <= 50
+    assert {"boolean", "index", "comparison"} <= counts.keys()
+
+
+def test_shared_code_has_later_witnesses(tmp_path, checks, monkeypatch):
+    """The first use alone does not check an import, cache or session fixture."""
+    package(tmp_path)
+    monkeypatch.setattr(checks.record, "ROOT", tmp_path)
+    (tmp_path / MODULE).write_text("""from functools import cache
+
+@cache
+def cached():
+    return 1
+
+def create():
+    return 2
+""")
+    lazy = "src/pormake/lazy.py"
+    (tmp_path / lazy).write_text("value = 3\n")
+    (tmp_path / "test_tiny.py").write_text("""import pytest
+from pormake import cached, create
+
+@pytest.fixture(scope="session")
+def shared():
+    return create()
+
+def test_first(shared):
+    from pormake import lazy
+    cached()
+
+def test_later(shared):
+    from pormake import lazy
+    assert shared == 2 and cached() == 1 and lazy.value == 3
+""")
+    part = tmp_path / "part.json"
+    checks.collect(tmp_path, (part, ["test_tiny.py"], {}))
+    files = [MODULE, lazy]
+    changes = [
+        c
+        for f in files
+        for c in checks.Source(tmp_path, f).changes()
+        if c.replacement in ("2", "3", "4")
+    ]
+    tests = checks.contexts({part: checks.read_part(part, {})}, files, changes)
+    assert len(changes) == 3
+    for c in changes:
+        assert set(tests.selection(c)) == set(tests.times)
+        assert checks.try_change(tmp_path, (c, tests.selection(c))).startswith(
+            "exit 1"
+        )
+
+
+@pytest.mark.parametrize("vanishes", [True, False])
+def test_vanishing_or_skipped_test(tmp_path, checks, vanishes):
+    """A missing parameter is detectable. An explicit skip proves nothing."""
+    package(tmp_path)
+    code = """import pytest
+from pormake import DEFAULT
+"""
+    if vanishes:
+        code += """@pytest.mark.parametrize("n", range(DEFAULT, 5))
+def test_one(n):
+    assert n >= 4
+"""
+    else:
+        code += """def test_one():
+    if DEFAULT == 5:
+        pytest.skip("new skip")
+"""
+    (tmp_path / "test_tiny.py").write_text(code)
+    times = checks.baseline(tmp_path, ["test_tiny.py"])
+    change = next(
+        c for c in checks.Source(tmp_path, MODULE).changes() if c.line == 2
+    )
+    result = checks.try_change(tmp_path, (change, times))
+    assert bool(result) is vanishes
+
+
+def test_named_review_and_unreached_line(tmp_path, checks):
+    """Even a reviewer cannot excuse an untested line."""
+    path = tmp_path / "review.json"
+    row = {"id": "a", "reason": "unchanged", "tests": ["test_one"]}
+    checks.save(path, {"origin": {}, "survivors": [row]})
+    with pytest.raises(ValueError, match="reviewer"):
+        checks.reviewed(path, {})
+    row["reviewer"] = "Reader"
+    checks.save(path, {"origin": {}, "survivors": [row]})
+    reasons = checks.reviewed(path, {})
+    package(tmp_path)
+    changes = list(checks.Source(tmp_path, MODULE).changes())
+    row.update(file=MODULE, line=12, tests=[])
+    results = {changes[0]: "unreached", changes[1]: "exit 1"}
+    with pytest.raises(ValueError, match="unreached"):
+        checks.scores(results, [row], reasons)
