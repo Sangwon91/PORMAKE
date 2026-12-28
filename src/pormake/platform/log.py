@@ -28,7 +28,9 @@ def _application_does_not_print(_record: logging.LogRecord) -> bool:
 
 console_log_handler = logging.StreamHandler()
 console_log_handler.setLevel(logging.INFO)
-console_log_handler.setFormatter(logging.Formatter(fmt=">>> %(message)s"))
+#: Format of the messages on the console.
+formatter = logging.Formatter(fmt=">>> %(message)s")
+console_log_handler.setFormatter(formatter)
 console_log_handler.addFilter(_application_does_not_print)
 logger.addHandler(console_log_handler)
 
