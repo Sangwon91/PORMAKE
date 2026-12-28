@@ -49,20 +49,85 @@ changes that are in no commit.
 
 - **Crystals (1 and 2).** The names of two samples, `third` and `fourth`, are in
   [`tests/data/samples`](../../tests/data/samples/README.md) since before the first run. Composition, bonds and connections are compared by code that uses pymatgen,
-  spglib and networkx, and nothing of PORMAKE but its answers. Accuracy is compared among
-  crystals of the same kind, finite blocks or rods and sheets, and the shares of refusals and of both
-  kinds are reported.
+  spglib and networkx, and nothing of PORMAKE but its answers. A crystal counts as
+  accurate if one of the three builds in [the comparison](verification.md#how-many-crystals-come-out-right)
+  puts every atom except hydrogen within 0.5 Å in all its frameworks. The cells are
+  compared over the same number of formula units, allowing up to 12 % stretch or
+  compression in any direction. If the file leaves the choice of atoms open, a second
+  attempt accepts the most likely arrangement.
+  Every crystal stays in the denominator, including refusals. For each kind of MOF
+  (finite blocks only, or rods or sheets), subtract the share of accurate builds
+  among the unknown MOFs from that in the development sample. Average the differences
+  in proportion to the numbers of unknown MOFs of each kind. A refusal before the
+  kind is known counts as a miss against the higher development share. In the
+  development sample, divide these misses between the kinds in proportion to their counts.
+  Count a crash in that sample as a success for this comparison so it cannot lower
+  the reference share. Also report the difference for the two samples without the
+  extra collection of disordered crystals, which only the development sample includes.
+  `--sample development` and `--sample COFs` rehearse all this with crystals that nobody has
+  to keep closed.
+- **Known materials and speed (3 and 8).** Compare conventional cells, with
+  hexagonal axes for ZIF-7 and quartz. If equal lengths differ by more than
+  0.001 Å or an angle is off by more than 0.01°, count at least 100 % error.
+  Take the medians of seven runs in separate processes for import CPU time,
+  build CPU time and peak resident memory of the whole process. Compare each
+  with its record in `speed.json` on the same processor model.
 - **Everything in the package (4).** Every net gets, on each type of node, the block with the right
-  number of connection points that fits best among a few. Every block gets a net. Rods and sheets
-  get the nets and linkers of [their index](data-sources.md#what-can-be-built). The bonds of the structure are
-  compared with the edges of the net, and the CIF file is read again.
-- **Errors on purpose (6).** One operator, constant or condition is changed at a random place of
-  `src/pormake`, chosen with a fixed seed. One that changes no result does not count; somebody
-  who did not write the program confirms this for each.
+  number of connection points that fits best among five or fewer. Where none has
+  that number, a zinc atom with the connection points of the node takes its place.
+  Each remaining node block gets the closest fit by RMSD among a few nets.
+  Linkers go on edges and caps close the two ends of a missing linker.
+  Rods and sheets get every pair of nets and linkers in
+  [their index](data-sources.md#what-can-be-built). A missing linker name is
+  filled in with E14. Without a net name, sheets are stacked and rods get
+  `hcb` for three connection points, `hxl` for six and `sql` otherwise.
+  Each connection point must be used once. The checks compare bonds and
+  their lengths with the original blocks, and the bonds between blocks with
+  the edges of the net. An exceptionally short or long bond between blocks
+  needs a warning. The CIF file is read back to check the cell, atoms,
+  bond types and which periodic images are joined.
+- **The same everywhere (5).** Compare every pair of systems, keeping atom
+  indices and the periodic images of bonds when wrapping atoms into the cell.
+  Compare cell vectors with *a* along *x* and *b* in the *xy* plane so a
+  change of angle counts in Å as well. Even atoms of the same element count
+  as exchanged if all sites match within 0.001 Å and their indices differ.
+  Count a missing or failed structure once, even if several systems lost it.
+- **Errors on purpose (6).** Each change is drawn with a fixed seed from the Python code of
+  `src/pormake`. No kind of change accounts for more than a quarter of the sample. This check
+  leaves out the JavaScript of the web page. Run `make stable ARGS="checks --out FOLDER"` again
+  to finish an interrupted run. The tests first run on an unchanged copy in 24 parts.
+  The saved `coverage.json` and its parts belong to that commit. For each change, the tests
+  that reached the line run fastest first. Imports, cached results and shared test data can
+  affect later tests too, so those tests follow. A failure, crash, hang or lost test counts
+  as found. A new skip alone does not. A line never reached always counts as missed.
+  Somebody who did not write the program reviews a copy of `survivors.json` and adds a
+  `reviewer` name and a `reason` to each change that cannot affect the result. Run again
+  with `--reviewed FILE` to replace those changes with fresh ones. Every other survivor
+  counts as missed. The notes give the counts by kind and list who excluded what and why.
+  Tests that are written for a missed error prove nothing about the next one, so afterwards
+  `--draw 2` takes 200 others, and so on. The notes say which draw it was.
+  On GitHub, start **Stable checks** on the commit to measure. Leave the seed empty for
+  a measurement. Giving a seed makes it a trial. The workflow divides the changes among
+  18 jobs by the time their tests took and waits for all 18 results. Download **outcome**
+  for the numbers and the survivors. To repeat with a review, give the path of the
+  reviewed file and the branch or commit that holds it. Keep the measured commit unchanged.
+- **Old scripts (7).** With the tag `v0.2.3` available, `make stable ARGS="old_code --out FOLDER"`
+  runs the 33 README blocks in order, then counts each script and notebook once. It compares
+  printed numbers, slots, CIF files and the public names and arguments of both versions. Every
+  allowed difference must still occur and have an explanation in the changelog.
+- **Installation (9).** Start the Stable installation workflow on the candidate commit with its
+  version on PyPI. Each system and Python version needs both pip and uv to install the package,
+  reproduce the first example, build from the command line and serve the local page. Both copies
+  of the installed files must match the files of the commit that go into the wheel. A missing
+  report counts as a failure. A trial with a wheel writes `trial-9.json`.
 - **Testers (10).** Two testers start each round without any knowledge but the public documents and
-  the installed package. Each solves 30 tasks, five for each of the
-  [six questions](purpose.md#why-each-part-exists). No task comes twice. A finding counts when a script shows it,
-  whatever the author of the code thinks.
+  the installed package, and check every answer without PORMAKE. Of each tester, five tasks count for
+  each of the [six questions](purpose.md#why-each-part-exists). No task comes twice. `testers.md`, next
+  to the programs, is all that they are told. A reader who wrote neither the code nor a report
+  follows `readers.md`: it turns down tasks that check too little, and decides which findings are
+  serious, with a reason that the report repeats. The program runs every script again in a clean copy.
+  A round with a serious defect never counts, and none counts as long as one is not solved. After any
+  change of the package or the documents, two new rounds are needed.
 
 ## The procedure
 

@@ -438,6 +438,8 @@ def test_copies_go_where_the_user_wants_them(pcu, caplog):
     one_vector = pm.interpenetrate(pcu, 3, shift=step / 2)
     each = pm.interpenetrate(pcu, 3, shift=[step / 2, step])
     assert same_places(one_vector, each)
+    # A quarter turn of the cubic net does not preserve these offsets.
+    assert each.info["topology"].atoms.info["spacegroup"] == "P1"
     n = len(pcu.atoms)
     moves = one_vector.atoms.get_scaled_positions(wrap=False)[2 * n :]
     moves = moves - pcu.atoms.get_scaled_positions(wrap=False) - step
@@ -697,3 +699,17 @@ def assert_owned(framework):
         else block.atoms.numbers[block.atoms.numbers != 0].tolist()
         for block in framework.info["located_bbs"]
     ]
+
+
+def test_a_layer_with_a_net_but_no_atom_assignments_can_be_stacked(hcb):
+    """The topology alone gives no atom positions for aligning the nodes."""
+    layer = Framework(
+        hcb.atoms,
+        hcb.bonds,
+        hcb.bond_types,
+        {"topology": hcb.info["topology"]},
+        wrap=True,
+        bond_images=hcb.bond_images,
+    )
+    packed = pm.stack_layers(layer, "serrated")
+    assert len(packed.atoms) == 2 * len(hcb.atoms)

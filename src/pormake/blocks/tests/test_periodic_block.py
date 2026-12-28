@@ -352,3 +352,9 @@ def test_partners_of_a_repeated_rod(crystal, tmp_path):
     saved = PeriodicBlock(path)
     saved.write(path)
     assert path.read_text().splitlines()[1].count("-O.O") == 4
+
+
+def test_identity_leaves_the_rod_in_place(chain):
+    """A rotation without a shift must preserve the origin of a rod."""
+    result = chain.transformed(np.eye(3))
+    np.testing.assert_allclose(result.atoms.positions, chain.atoms.positions)

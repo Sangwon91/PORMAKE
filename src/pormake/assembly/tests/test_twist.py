@@ -6,6 +6,7 @@ import pormake
 from pormake.assembly.tests.ring_tools import TwoRings, make_block, ring
 from pormake.assembly.twist import (
     TWISTS,
+    Tips,
     axis_frame,
     connection_groups,
     connection_normals,
@@ -316,3 +317,15 @@ def test_open_ends_have_no_plane(database):
     first, second = connection_normals(block)
     np.testing.assert_allclose(np.linalg.norm(first), 1)
     np.testing.assert_array_equal(second, 0)
+
+
+def test_empty_places_at_a_joint_do_not_repel_each_other():
+    """Padding shorter lists of atoms must not add contacts at the origin."""
+    tip = Tips(
+        planes=np.array(0j),
+        depths=np.array([1.0, 0.0]),
+        offsets=np.array([0j, 0j]),
+        bonds=np.array([1, 0]),
+        numbers=np.array([6, 0]),
+    )
+    assert joint_energy(tip, tip) == 0
