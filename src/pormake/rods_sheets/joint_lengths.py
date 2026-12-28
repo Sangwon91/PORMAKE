@@ -29,11 +29,6 @@ from ..blocks.periodic_block import PeriodicBlock
 # bond. The bond has the sum of both, whatever is joined.
 SAME_ARM = 0.05
 
-# A change of partner costs as much as a gap of 1 angstrom. A change
-# only in its neighbors costs as much as a gap of 0.2 angstrom.
-CHANGED_ELEMENT = 1.0
-CHANGED_NEIGHBORS = 0.04
-
 # How long a bond that was cut may be for two other elements, relative to the sum of
 # their covalent radii. Those between carbon and phosphorus or sulfur are within 5 %.
 OTHER_RANGE = (0.95, 1.05)
@@ -144,29 +139,37 @@ def strangeness(one: Arm, other: Arm) -> float:
     """Return how little two connection points were made for each other.
 
     The ring of MOF-74 has two ends for carboxylates and two for oxygen atoms. All of
-    them are carbon atoms. Without a record of the cut, the length of an arm
-    should be half the usual bond length to its partner. Bonds of metal atoms
-    differ too much for that. A recorded partner counts even for a metal.
+    them are carbon atoms. The length of an arm should be half the usual
+    bond length to its partner. Bonds of metal atoms differ too much for that.
 
     Returns
     -------
     float
-        Sum of squared deviations from usual lengths and penalties for
-        changes of partner (square angstrom).
+        Sum of squared deviations from usual lengths (square angstrom).
     """
-    penalty = 0.0
-    if one.end.partner or other.end.partner:
-        for a, b in ((one, other), (other, one)):
-            changed, different = a.end.difference(b.end)
-            penalty += changed * CHANGED_ELEMENT + different * CHANGED_NEIGHBORS
     if is_metal(one.number) or is_metal(other.number):
-        return penalty
+        return 0.0
     usual = usual_length(one.number, other.number)
-    return (
-        penalty
-        + (2 * one.length - usual) ** 2
-        + (2 * other.length - usual) ** 2
-    )
+    return (2 * one.length - usual) ** 2 + (2 * other.length - usual) ** 2
+
+
+@lru_cache(maxsize=100_000)
+def changes(one: Arm, other: Arm) -> tuple[int, int]:
+    """Count changes of element and surroundings, separately from the fit."""
+    a, b = one.end, other.end
+    x, y = a.difference(b)
+    u, v = b.difference(a)
+    return x + u, y + v
+
+
+def count_changes(pairs: Iterable[tuple[Arm, Arm]]) -> tuple[int, int]:
+    """Count changes over the joints of a linker or an arrangement."""
+    elements = neighbors = 0
+    for a, b in pairs:
+        x, y = changes(a, b)
+        elements += x
+        neighbors += y
+    return elements, neighbors
 
 
 def total_strangeness(pairs: Iterable[tuple[Arm, Arm]]) -> float:

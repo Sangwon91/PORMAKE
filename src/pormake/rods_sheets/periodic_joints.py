@@ -388,6 +388,7 @@ class Joint:
     links: tuple[Link, ...]
     displacement: NDArray[np.float64]
     cost: float
+    changes: tuple[int, int] = (0, 0)
 
 
 @lru_cache(maxsize=8)

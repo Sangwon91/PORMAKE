@@ -37,7 +37,7 @@ from .block_net import PeriodicBuildError
 from .copies import distinct
 from .junctions import largest_bend
 from .layouts import PARTNER_GAP, Solution
-from .making_room import find_contact
+from .making_room import SAME_CONTACT, find_contact
 from .overlays import SAME_MISFIT
 from .parallel_task import ParallelTask, make_task
 from .small_cell import fold_task, unfold
@@ -87,6 +87,11 @@ class Arranged:
         return (
             own.rms_misfit <= theirs.rms_misfit + PARTNER_GAP
             and own.changes(self.task) * m < theirs.changes(other.task) * n
+            and (
+                bool(self.free)
+                or find_contact(self.task, own) + SAME_CONTACT
+                >= find_contact(other.task, theirs)
+            )
         )
 
     def only_better_than(self, misfit: float) -> "Arranged":

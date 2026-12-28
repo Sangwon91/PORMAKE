@@ -84,13 +84,14 @@ def test_larger_cell_wins_on_bonds_only_when_it_fits():
 
 def test_a_cut_compares_the_neighbors_of_an_unmarked_linker():
     from pormake.assembly.bond_partners import End
-    from pormake.rods_sheets.joint_lengths import Arm, find_arms, strangeness
+    from pormake.rods_sheets.joint_lengths import Arm, changes, find_arms
 
     _, (_, linker, _) = rod_and_linker()
     iron = Arm(26, 1, True, End("Fe", "N.O"))
     n, o = find_arms(linker)
-    assert strangeness(iron, n) == 0
-    assert strangeness(iron, o) > 0
+    assert changes(iron, n) == (0, 0)
+    assert changes(iron, o) == (1, 0)
+    assert changes(Arm(26, 1, True, End("Fe", "N.C")), n) == (0, 1)
 
 
 def test_open_ends_have_no_atoms():
@@ -207,3 +208,96 @@ def test_the_partners_of_all_copies_of_a_rod():
         net, [rod, linker, linker], max_enlarged_atoms=0
     )
     assert not any("partner" in s for s in pm.find_doubts(result))
+
+
+def test_a_mixed_net_keeps_the_angles_of_the_arms():
+    """Turning the node one place keeps all partners but bends every bond."""
+    import numpy as np
+
+    from pormake.blocks.partners import remember
+    from pormake.rods_sheets.tests.test_mixed_nets import net
+
+    topology = net(
+        "bsql",
+        (1, 1, 10, 90, 90, 90),
+        [("A", (0, 0, 0)), ("B", (0.5, 0.5, 0))],
+        [(0, 1, (x, y, 0)) for y in (0, -1) for x in (0, -1)],
+        2,
+    )
+    t = np.radians([0, 70, 180, 250])
+    axes = np.column_stack([np.cos(t), np.sin(t), np.zeros(4)])
+    places = np.vstack([2 * axes, 3 * axes])
+    bonds = [(i, 4 + i) for i in range(4)]
+    metals = ["Fe", "Cu", "Zn", "Mg"]
+    atoms = ase.Atoms(
+        [*metals, *"XXXX"], places, cell=[0, 0, 6], pbc=[False, False, True]
+    )
+    remember(atoms, [(i, s, "OSCN"[i]) for i, s in enumerate(metals)])
+    rod = pm.PeriodicBlock.from_atoms(atoms, "rod", bonds)
+    node = pm.BuildingBlock.from_atoms(
+        ase.Atoms("NOSCX4", places), "node", bonds
+    )
+    result = pm.PeriodicBuilder().build(
+        topology, [rod, node, None, None, None, None]
+    )
+    assert result.info["max_bend"] < 1e-4
+    assert any("partners" in s for s in pm.find_doubts(result))
+
+
+def test_parallel_linkers_keep_their_distance():
+    """Two linkers one angstrom apart would cross if their ends changed."""
+    import numpy as np
+    from net_tools import TETRAGONAL, layer_net
+
+    from pormake.blocks.partners import remember
+
+    topology = layer_net("sql", TETRAGONAL, 1, 4, (0, 0, 0))
+    axes = np.array([[1, 0, 0], [-1, 0, 0]] * 2 + [[0, 1, 0], [0, -1, 0]])
+    places = np.vstack([2 * axes, 3 * axes])
+    places[[2, 3, 8, 9], 2] = 1
+    atoms = ase.Atoms(
+        "FeFeCuCuFeCuX6", places, cell=[0, 0, 6], pbc=[False, False, True]
+    )
+    remember(
+        atoms,
+        [
+            (i, s, "N" if s == "Fe" else "O")
+            for i, s in enumerate(atoms.get_chemical_symbols()[:6])
+        ],
+    )
+    rod = pm.PeriodicBlock.from_atoms(
+        atoms, "rod", [(i, i + 6) for i in range(6)]
+    )
+    linker = pm.BuildingBlock.from_atoms(
+        ase.Atoms("NCCOXX", [[x, 0, 0] for x in (0, 1.4, 2.8, 4.2, -1, 5.2)]),
+        "linker",
+        [(0, 1), (1, 2), (2, 3), (0, 4), (3, 5)],
+    )
+    result = pm.PeriodicBuilder().build(
+        topology, [rod, linker, linker], max_enlarged_atoms=0
+    )
+    assert result.info["min_contact"] > 0.29
+    assert result.info["max_bend"] < 1e-4
+
+
+def test_room_before_partners_in_one_cell_and_in_larger_cells(monkeypatch):
+    from types import SimpleNamespace
+
+    from pormake.rods_sheets import arrangements, larger_cells
+
+    def cell(n, errors, room):
+        first = SimpleNamespace(
+            changes=lambda task: errors, rms_misfit=0.0, room=room
+        )
+        return larger_cells.Arranged(None, [], [first], (n, 1, 1))
+
+    monkeypatch.setattr(larger_cells, "find_contact", lambda _, s: s.room)
+    monkeypatch.setattr(arrangements, "find_contact", lambda _, s: s.room)
+    small = cell(1, 2, 0.5)
+    tight = cell(2, 0, 0.2)
+    similar = cell(2, 0, 0.499)
+    assert not tight.keeps_more_bonds(small)
+    assert similar.keeps_more_bonds(small)
+    choices = [s.overlapping[0] for s in (small, tight, similar)]
+    ranked = arrangements._by_bonds(None, choices, tight=True)
+    assert [s.room for s in ranked] == [0.499, 0.5, 0.2]

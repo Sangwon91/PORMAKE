@@ -63,7 +63,7 @@ class Layout(Placement):
     """Placed blocks and linkers with a number that says how well they meet.
 
     ``score`` is the misfit of all joints including a small contribution of
-    their twists, and of ends that were made for other partners (square angstrom).
+    their twists and deviations from usual bond lengths (square angstrom).
     """
 
     score: float
