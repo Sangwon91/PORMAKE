@@ -358,3 +358,17 @@ def test_closing_batches_removes_all_their_structures():
         assert book.get(batch.id) is None
         assert not batch.directory.exists()
         assert batch.is_stopping
+
+
+def test_the_size_limit_counts_all_rows_and_allows_an_exact_fit(monkeypatch):
+    """Errors and successful results both use space on disk."""
+    monkeypatch.setattr(batches, "_MAX_BATCH_BYTES", 100)
+    batch = batches.Batch(Combinations(Selection(Net("pcu"))), {})
+    try:
+        batch.add({"number": 1, "bytes": 60, "error": "no fit"})
+        batch.add({"number": 2, "bytes": 40})
+        assert not batch.is_full
+        batch.add({"number": 3, "bytes": 1})
+        assert batch.is_full
+    finally:
+        batch.discard()
