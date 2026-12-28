@@ -438,6 +438,8 @@ def test_copies_go_where_the_user_wants_them(pcu, caplog):
     one_vector = pm.interpenetrate(pcu, 3, shift=step / 2)
     each = pm.interpenetrate(pcu, 3, shift=[step / 2, step])
     assert same_places(one_vector, each)
+    # A quarter turn of the cubic net does not preserve these offsets.
+    assert each.info["topology"].atoms.info["spacegroup"] == "P1"
     n = len(pcu.atoms)
     moves = one_vector.atoms.get_scaled_positions(wrap=False)[2 * n :]
     moves = moves - pcu.atoms.get_scaled_positions(wrap=False) - step
