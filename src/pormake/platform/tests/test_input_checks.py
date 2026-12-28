@@ -5,16 +5,17 @@ import pytest
 
 from pormake.platform.input_checks import (
     check_positions,
+    check_type,
     read_bonds,
-    wrong_type,
 )
 
 
 def test_a_long_argument_does_not_fill_the_screen():
     """Someone may pass thousands of numbers."""
-    error = wrong_type([*range(10_000)], "a net")
-    assert str(error).startswith("pass a net, not list [0, 1, 2")
-    assert len(str(error)) < 100
+    with pytest.raises(TypeError) as caught:
+        check_type([*range(10_000)], str, "a net")
+    assert str(caught.value).startswith("pass a net, not list [0, 1, 2")
+    assert len(str(caught.value)) < 100
 
 
 @pytest.mark.parametrize("value", [np.nan, np.inf, -np.inf])

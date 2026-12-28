@@ -62,6 +62,7 @@ OPEN_TEXTS: dict[str, dict[str, str]] = {
 # Modules in which a ``match`` has a last case for everything else, and why there is
 # no list of what that can be.
 OPEN_MATCHES: dict[str, str] = {
+    "cli/messages.py": "any other error is shown with its own message",
     "packing/packing.py": "offsets come as anything that NumPy makes an array of",
     "packing/supercells.py": "whatever is no number is refused with a sentence",
     "web/processes.py": "a task sends whatever its function returns",

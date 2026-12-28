@@ -59,12 +59,13 @@ from ..assembly.builder import MAX_ENLARGED_ATOMS, Builder
 from ..assembly.capping import find_stand_ins
 from ..assembly.contacts import has_room
 from ..assembly.doubts import find_doubts
+from ..assembly.edge_ends import check_slots
 from ..assembly.framework import Framework
 from ..blocks.building_block import BuildingBlock, refuse_defects
-from ..blocks.periodic_block import Block, check_block
+from ..blocks.periodic_block import Block
 from ..nets.net import NetDescription, NetEdge, NetNode
 from ..nets.repeats import repeat
-from ..nets.topology import Topology, check_topology
+from ..nets.topology import Topology
 from ..platform.ase_values import cell_of
 from ..platform.log import logger
 
@@ -362,10 +363,7 @@ class PeriodicBuilder:
         only_best: bool,
     ) -> list[Framework]:
         """Return the frameworks for :meth:`build` and :meth:`build_all`."""
-        check_topology(topology)
-        for block in bbs:
-            if block is not None:
-                check_block(block)
+        check_slots(topology, bbs)
         refuse_defects(bb for bb in bbs if isinstance(bb, BuildingBlock))
         for block in bbs:
             if block is not None and block.has_several_bonds:

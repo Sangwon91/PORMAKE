@@ -337,6 +337,7 @@ NOT_NEEDED = {
     "find_defect": _CHECK,
     "refuse_defects": _CHECK,
     "check_block": _CHECK,
+    "check_database": _CHECK,
     "check_framework": _CHECK,
     "check_topology": _CHECK,
     "BlockFit": "one line of the list of blocks that suit a place",

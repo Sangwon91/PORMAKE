@@ -26,7 +26,7 @@ from numpy.typing import NDArray
 
 from ..platform.ase_values import cell_of
 from ..platform.cif import Bond, cif_path, write_cif
-from ..platform.input_checks import wrong_type
+from ..platform.input_checks import check_type
 from ..platform.local_structure import Normalization
 from .cgd import format_cgd, read_cgd_nets
 from .connectivity import expand
@@ -167,6 +167,9 @@ class Topology(NetSlots):
             If the description is not consistent.
         """
         topology = cls.__new__(cls)
+        check_type(
+            net, NetDescription, "a net, such as read_cgd_nets() returns"
+        )
         topology.net = _with_copies(net, copies)
         NetSlots.__init__(
             topology, *_slots_of(topology.net), local_structure_func
@@ -665,10 +668,9 @@ def check_topology(given: object) -> None:
     TypeError
         If it is something else than a :class:`Topology`.
     """
-    if not isinstance(given, Topology):
-        raise wrong_type(
-            given, 'a Topology, such as Database().get_topo("pcu")'
-        )
+    check_type(
+        given, Topology, 'a Topology, such as Database().get_topo("pcu")'
+    )
 
 
 def _as_list(

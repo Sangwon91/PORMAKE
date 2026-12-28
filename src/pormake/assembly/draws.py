@@ -17,8 +17,9 @@ from itertools import chain
 
 from ..blocks.periodic_block import Block, PeriodicBlock
 from ..nets.topology import Topology, check_topology
+from ..platform.input_checks import check_type
 from .capping import find_refusal, is_gone, whole_rods
-from .edge_ends import filled
+from .edge_ends import check_slots, filled
 
 #: Two node types, or the class of symmetry of the edges, a negative number.
 LinkerType = tuple[int, int] | int
@@ -113,6 +114,9 @@ def draw_linkers(
     [1, 11, 13, 18, 26, 27]
     """
     check_topology(topology)
+    check_type(
+        amounts, Mapping, 'a dictionary such as {(0, 0): "25%"} as amounts'
+    )
     chance = random.Random(seed)
     # Python promises the same sequence for random() alone, not for sample().
     lots = {i: chance.random() for i in topology.edge_indices.tolist()}
@@ -180,7 +184,8 @@ def draw_nodes(
     ValueError
         If an amount is neither a whole number nor a share up to 100%.
     """
-    check_topology(topology)
+    check_slots(topology, bbs)
+    check_type(amounts, Mapping, "a dictionary such as {0: 2} as amounts")
     gone = [
         i for i in topology.node_indices.tolist() if is_gone(filled(bbs, i))
     ]

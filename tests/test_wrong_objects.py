@@ -7,11 +7,14 @@ package.
 
 import copy
 import inspect
+import itertools
 
+import ase
 import numpy as np
 import pytest
 
 import pormake as pm
+from pormake.nets.rcsr import RcsrError
 
 
 @pytest.fixture(scope="module")
@@ -135,3 +138,130 @@ def test_a_name_is_no_net(parts):
     ]:
         with pytest.raises(TypeError, match="pass a Topology"):
             function("pcu", *arguments)
+
+
+def _calls(parts):
+    """Return arguments with which every public function works."""
+    net, node, linker, built = parts
+    chain = ase.Atoms(
+        "XC2X", [(0, 0, -1.3), (0, 0, -0.6), (0, 0, 0.6), (0, 0, 1.3)]
+    )
+    sheet = ase.Atoms(
+        "CX", [(0, 0, 0), (0, 0, 1)], cell=[4, 4, 20], pbc=(1, 1, 0)
+    )
+    blocks = [node, linker, linker, linker]
+    by_type = (net, {0: node}, {(0, 0): linker})
+    slot = net.local_structure(0)
+    locator = pm.Locator()
+    apart = pm.decompose(built)
+    return {
+        "Builder.build": (pm.Builder().build, (net, blocks)),
+        "Builder.build_by_type": (pm.Builder().build_by_type, by_type),
+        "Builder.make_bbs_by_type": (pm.Builder().make_bbs_by_type, by_type),
+        "BuildingBlock": (pm.BuildingBlock, ("N16.xyz",)),
+        "BuildingBlock.from_atoms": (
+            pm.BuildingBlock.from_atoms,
+            (chain, "ethyne", [(0, 1), (1, 2), (2, 3)]),
+        ),
+        "Database": (pm.Database, ()),
+        "Database.find_topologies": (pm.Database().find_topologies, ([6],)),
+        "Database.get_bb": (pm.Database().get_bb, ("N16",)),
+        "Database.get_topo": (pm.Database().get_topo, ("pcu",)),
+        "Decomposition.build": (apart.build, (0,)),
+        "Decomposition.rank_blocks": (
+            apart.rank_blocks,
+            (apart.units[-1].name, [linker]),
+        ),
+        "Decomposition.replace": (apart.replace, ({},)),
+        "Framework": (
+            pm.Framework,
+            (built.atoms, built.bonds, built.bond_types, {}),
+        ),
+        "Library": (pm.Library, ("folder",)),
+        "Locator.calculate_rmsd": (locator.calculate_rmsd, (slot, node)),
+        "Locator.calculate_rmsds": (locator.calculate_rmsds, (slot, [node])),
+        "Locator.locate": (locator.locate, (slot, node)),
+        "Locator.locate_with_permutation": (
+            locator.locate_with_permutation,
+            (slot, node, [*range(6)]),
+        ),
+        "PeriodicBlock": (pm.PeriodicBlock, ("rod.xyz",)),
+        "PeriodicBlock.from_atoms": (
+            pm.PeriodicBlock.from_atoms,
+            (sheet, "sheet"),
+        ),
+        "PeriodicBuilder.build": (pm.PeriodicBuilder().build, (net, blocks)),
+        "PeriodicBuilder.build_by_type": (
+            pm.PeriodicBuilder().build_by_type,
+            by_type,
+        ),
+        "Topology": (pm.Topology, ("pcu.cgd",)),
+        "Topology.from_net": (pm.Topology.from_net, (net.net,)),
+        "cap_ends": (pm.cap_ends, (linker,)),
+        "cut_blocks": (pm.cut_blocks, (built.atoms, [])),
+        "decompose": (pm.decompose, (built,)),
+        "draw_blocks": (pm.draw_blocks, (built, {"N16": 0})),
+        "draw_linkers": (pm.draw_linkers, (net, {(0, 0): 1})),
+        "draw_nodes": (pm.draw_nodes, (net, blocks, {0: 0})),
+        "find_doubts": (pm.find_doubts, (built,)),
+        "find_periodic_blocks": (pm.find_periodic_blocks, ()),
+        "find_strands": (pm.find_strands, (net,)),
+        "interpenetrate": (pm.interpenetrate, (built, 2)),
+        "load_periodic_block": (pm.load_periodic_block, ("Zn2-bdc2",)),
+        "lower_symmetry": (
+            pm.lower_symmetry,
+            (net, pm.maximal_subgroups(net)[0]),
+        ),
+        "make_supercell": (pm.make_supercell, (built, 2)),
+        "max_interpenetration": (pm.max_interpenetration, (built,)),
+        "maximal_subgroups": (pm.maximal_subgroups, (net,)),
+        "rank_nets": (pm.rank_nets, (node, linker)),
+        "read_cgd_nets": (pm.read_cgd_nets, ("pcu.cgd",)),
+        "remove_blocks": (pm.remove_blocks, (built, [1])),
+        "remove_linkers": (pm.remove_linkers, (net, blocks, [1])),
+        "remove_nodes": (pm.remove_nodes, (net, blocks, [0])),
+        "single_atom": (pm.single_atom, ("Cu", "square")),
+        "stack": (pm.stack, (1,)),
+        "stack_layers": (pm.stack_layers, (built, "eclipsed")),
+        "to_p1": (pm.to_p1, (net,)),
+        "vacancy": (pm.vacancy, (node,)),
+    }
+
+
+#: Names that are no functions of arguments: modules, errors, what has none.
+NOT_CALLED = {"Decomposition", "DecompositionError", "Scaler", "log", "utils"}
+
+
+#: What someone may pass by mistake.
+ODD = ("no such thing", None, [], 7, [None], {})
+
+
+def test_no_wrong_argument_ends_in_an_internal_error(
+    parts, tmp_path, monkeypatch
+):
+    """Each argument in turn is a name, nothing, an empty list, or a number.
+
+    The type of the error tells a refusal from an accident: nobody raises these on
+    purpose. ``TypeError`` is fine, also from Python itself, because it names the type.
+    """
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("PORMAKE_OFFLINE", "1")
+    calls = _calls(parts)
+    assert {name.split(".")[0] for name in calls} | NOT_CALLED >= {*pm.__all__}
+    accidents = (AttributeError, UnboundLocalError, AssertionError)
+    refusals = (TypeError, ValueError, LookupError, OSError, RcsrError)
+    found = []
+    for name, (function, arguments) in calls.items():
+        parameters = [*inspect.signature(function).parameters.values()]
+        for i, odd in itertools.product(range(len(arguments)), ODD):
+            if odd is None and parameters[i].default is None:
+                continue
+            given = [*arguments[:i], odd, *arguments[i + 1 :]]
+            what = f"{name}({parameters[i].name}={odd!r})"
+            try:
+                function(*given)
+            except accidents as error:
+                found.append(f"{what}: {error!r}")
+            except refusals as error:
+                assert str(error), what
+    assert not found, "\n".join(found)

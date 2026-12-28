@@ -41,7 +41,12 @@ from numpy.typing import ArrayLike, NDArray
 
 from ..platform.ase_values import cell_of
 from ..platform.cif import Bond
-from ..platform.input_checks import check_positions, read_bonds, wrong_type
+from ..platform.input_checks import (
+    check_atoms,
+    check_positions,
+    check_type,
+    read_bonds,
+)
 from .block_file import read_building_block_xyz, write_building_block_xyz
 from .building_block import BuildingBlock, Caps, number_caps
 from .metals import METAL_LIKE
@@ -174,6 +179,7 @@ class PeriodicBlock:
         PeriodicBlock
             The block.
         """
+        check_atoms(atoms)
         block = cls.__new__(cls)
         block._set(
             name, atoms.copy(), bonds, bond_types, may_be_open, as_it_lies
@@ -562,10 +568,11 @@ def check_block(given: object) -> None:
     TypeError
         If it is something else than a building block, a rod or a sheet.
     """
-    if not isinstance(given, Block.__value__):
-        raise wrong_type(
-            given, 'a building block, such as Database().get_bb("N16")'
-        )
+    check_type(
+        given,
+        (BuildingBlock, PeriodicBlock),
+        'a building block, such as Database().get_bb("N16")',
+    )
 
 
 def nearest(numbers: ArrayLike) -> NDArray[np.int64]:
@@ -789,8 +796,10 @@ def cut_blocks(
     >>> linker
     BuildingBlock: block5, # of connection points: 2
     """
+    check_atoms(crystal)
     neighbors = list(_neighbors(crystal))
-    separated = {frozenset((int(i), int(j))) for i, j in cuts}
+    pairs = read_bonds([tuple(cut) for cut in cuts], len(crystal), "cuts")
+    separated = {frozenset(pair) for pair in pairs.tolist()}
     bonded = {frozenset((i, j)) for i, j, _, _ in neighbors}
     if separated - bonded:
         raise ValueError(

@@ -9,6 +9,7 @@ from numbers import Integral
 
 from ..blocks.periodic_block import Block, check_block
 from ..nets.topology import Topology, check_topology
+from ..platform.input_checks import check_type
 from ..platform.log import logger
 from .draws import LinkerType
 
@@ -91,6 +92,9 @@ def _normalize_edge_types(
     edge_bbs: EdgeBlocks,
 ) -> dict[LinkerType, Block | None]:
     """Return linkers by edge class or by sorted pair of node types."""
+    check_type(
+        edge_bbs, Mapping, "a dictionary such as {(0, 0): linker} as edge_bbs"
+    )
     normalized: dict[LinkerType, Block | None] = {}
     for key, bb in edge_bbs.items():
         t = _read_edge_type(key)

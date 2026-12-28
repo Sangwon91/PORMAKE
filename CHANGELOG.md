@@ -595,9 +595,9 @@ the older decomposer. Please check these points:
   those with four if it was 1, because no trial orientation was left. The same happened in
   `Builder.build` with such an `accuracy` when the locator chose the orientation. One orientation
   is always tried now, and numbers below 1 are refused with a message that says why.
-- The name of a building block or net in place of the object, as in `{0: "N16"}`, stopped with an
-  `AttributeError` that named neither. The error now says that a building block or a `Topology`
-  is needed and how to load it.
+- An argument of the wrong kind stopped with an `AttributeError` from inside the package, for example
+  the name of a building block or net in place of the object, as in `{0: "N16"}`. The error now says
+  what is needed and how to get it.
 - `write_cif` stopped with an `IndexError` if atoms had been removed from a framework but not their
   bonds, and wrote files that no program can read if an atom had no position or the cell no volume.
   It now raises a `ValueError` that names the bond or atom and says what to do. A negative number

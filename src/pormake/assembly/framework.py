@@ -25,7 +25,12 @@ from numpy.typing import ArrayLike, NDArray
 
 from ..platform import cif
 from ..platform.ase_values import cell_of
-from ..platform.input_checks import check_positions, read_bonds, wrong_type
+from ..platform.input_checks import (
+    check_atoms,
+    check_positions,
+    check_type,
+    read_bonds,
+)
 from .owners import find_owners
 
 # Above this length (angstrom) a second image of a pair is no bond of its own.
@@ -251,9 +256,10 @@ class Framework:
         bond_images: ArrayLike | None = None,
     ) -> None:
         """Store copies of the geometry, bonds, and metadata."""
+        check_atoms(atoms)
         # Save data to attributes.
         self.atoms = atoms.copy()
-        self.bonds = bonds.copy()
+        self.bonds = np.array(bonds)
         self.bond_types = [*bond_types]
         self.info = copy.deepcopy(info)
         self._keep_images(bond_images)
@@ -522,7 +528,7 @@ def bond_images_of(framework: Framework) -> NDArray[np.int64]:
     return _guess_images(cell_of(framework.atoms), fractional, bonds)
 
 
-def check_framework(framework: object) -> None:
+def check_framework(framework: Framework) -> None:
     """Refuse what is no framework, or one whose bonds do not suit its atoms.
 
     Raises
@@ -533,8 +539,7 @@ def check_framework(framework: object) -> None:
         If a bond names an atom that does not exist, an atom has no position,
         or the cell has no volume.
     """
-    if not isinstance(framework, Framework):
-        raise wrong_type(
-            framework, "a Framework, as Builder.build() returns it"
-        )
+    check_type(
+        framework, Framework, "a Framework, as Builder.build() returns it"
+    )
     _checked_bonds(framework.atoms, framework.bonds)

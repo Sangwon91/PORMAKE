@@ -15,7 +15,10 @@ One of these four. Anything else is an ordinary issue and does not stop a releas
 3. A step in the documentation does not do what the text says.
 4. A script for an earlier version breaks, and [CHANGELOG.md](../../CHANGELOG.md) does not name the change.
 
-A refusal with a reason is no defect, and neither is a [known limit](purpose.md#known-limits).
+A refusal with a reason is no defect, and neither is a [known limit](purpose.md#known-limits). For an
+argument of the wrong type, the `TypeError` of Python itself is a refusal: `'float' object is not
+iterable` names the type. An `AttributeError` is not. `tests/test_wrong_objects.py` gives every public
+function a name, a number, `None` and empty containers in place of each argument.
 
 ## The limits
 
@@ -86,6 +89,8 @@ changes that are in no commit.
   the edges of the net. An exceptionally short or long bond between blocks
   needs a warning. The CIF file is read back to check the cell, atoms,
   bond types and which periodic images are joined.
+  Several builds run at the same time. One that takes too long is tried again
+  alone, and that time counts.
 - **The same everywhere (5).** Compare every pair of systems, keeping atom
   indices and the periodic images of bonds when wrapping atoms into the cell.
   Compare cell vectors with *a* along *x* and *b* in the *xy* plane so a

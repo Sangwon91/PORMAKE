@@ -11,6 +11,7 @@ from itertools import chain
 
 import numpy as np
 
+from ..platform.input_checks import check_type
 from .draws import Drawn, count_wanted, in_a_row
 from .framework import Framework
 from .owners import blocks_of
@@ -85,6 +86,7 @@ def draw_among_blocks(
 ) -> Drawn[str]:
     """Draw blocks and tell from how many, see :func:`draw_blocks`."""
     whole = Whole(framework)
+    check_type(amounts, Mapping, 'a dictionary such as {"N16": 1} as amounts')
     net = whole.net
     nodes = set(net.node_indices.tolist())
     lots: dict[int, float] = {}

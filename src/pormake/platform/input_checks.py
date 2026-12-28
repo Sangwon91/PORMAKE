@@ -8,23 +8,45 @@ same holds for the name of a block or net in place of the block or net.
 
 import reprlib
 
+import ase
 import numpy as np
 from numpy.typing import ArrayLike, NDArray
 
 
-def wrong_type(given: object, wanted: str) -> TypeError:
-    """Return the error for an argument that is something else than it must be.
+def check_type(
+    given: object, kinds: type | tuple[type, ...], wanted: str
+) -> None:
+    """Refuse an argument of another type.
 
     Parameters
     ----------
     given : object
         What the caller passed.
+    kinds : type or tuple of type
+        What it may be.
     wanted : str
-        What has to be passed, and how to get it.
+        The same in words, and how to get it.
+
+    Raises
+    ------
+    TypeError
+        If it is none of these.
     """
-    return TypeError(
-        f"pass {wanted}, not {type(given).__name__} {reprlib.repr(given)}"
-    )
+    if not isinstance(given, kinds):
+        raise TypeError(
+            f"pass {wanted}, not {type(given).__name__} {reprlib.repr(given)}"
+        )
+
+
+def check_atoms(given: object) -> None:
+    """Refuse what is no ``ase.Atoms``, such as the name of a file.
+
+    Raises
+    ------
+    TypeError
+        If it is something else than ``ase.Atoms``.
+    """
+    check_type(given, ase.Atoms, 'ase.Atoms, such as ase.io.read("MOF.cif")')
 
 
 def check_positions(positions: NDArray[np.float64], owner: str) -> None:

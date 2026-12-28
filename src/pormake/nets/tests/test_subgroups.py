@@ -343,6 +343,20 @@ def test_splitting_steps_come_first(load):
         assert r.splits == (n_classes > 2)
 
 
+class HandMade(pormake.Topology):
+    """A net made of its slots, without a description that could be checked."""
+
+    node_indices = edge_indices = n_slots = None
+
+    def __init__(self, atoms, neighbor_list):
+        """Take one node, which comes first, and edges."""
+        self.atoms = atoms
+        self.neighbor_list = neighbor_list
+        self.n_slots = len(atoms)
+        self.node_indices = np.array([0])
+        self.edge_indices = np.arange(1, len(atoms))
+
+
 def test_edges_with_the_same_midpoint_are_told_apart():
     """Crossing edges are matched by their ends, not by their midpoint.
 
@@ -360,18 +374,15 @@ def test_edges_with_the_same_midpoint_are_told_apart():
         for i, s in enumerate(steps)
         for sign in (1, -1)
     ]
-    net = SimpleNamespace(
-        atoms=ase.Atoms(
+    net = HandMade(
+        ase.Atoms(
             "CO3",
             positions=[[0, 0, 0], [0.5, 0.5, 0], [0.5, 0.5, 0], [0, 0, 0.5]],
             cell=[1.0, 1.0, 1.2],
             tags=[0, -1, -1, -2],
             pbc=True,
         ),
-        neighbor_list=[around_node, *around_edges],
-        node_indices=np.array([0]),
-        edge_indices=np.array([1, 2, 3]),
-        n_slots=4,
+        [around_node, *around_edges],
     )
     reductions = maximal_subgroups(net)
     assert find(reductions, "Cmmm").edge_types == (-1, -2, -3)

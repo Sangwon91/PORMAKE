@@ -22,6 +22,7 @@ from ase.neighborlist import natural_cutoffs
 from numpy.typing import ArrayLike, NDArray
 
 from ..platform.cif import write_molecule_cif
+from ..platform.input_checks import check_atoms
 from ..platform.local_structure import LocalStructure, Normalization
 from ..platform.log import logger
 from .block_file import (
@@ -157,6 +158,7 @@ class BuildingBlock:
         ... )
         BuildingBlock: ethyne, # of connection points: 2
         """
+        check_atoms(atoms)
         atoms = atoms.copy()
         if joint_bonds and bonds is None:
             raise ValueError("joint_bonds needs an explicit list of bonds")
