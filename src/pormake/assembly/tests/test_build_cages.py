@@ -6,7 +6,7 @@ cages that hold together only because they are interlocked.
 
 import numpy as np
 import pytest
-from scipy.sparse import coo_array
+from scipy.sparse import coo_matrix
 from scipy.sparse.csgraph import connected_components
 
 import pormake
@@ -46,7 +46,7 @@ def test_cages_are_built(database, space_group, n, settle):
     assert len(built.atoms) == n * n_atoms
     ones = np.ones(len(built.bonds))
     n_parts, parts = connected_components(
-        coo_array((ones, built.bonds.T), shape=(n * n_atoms, n * n_atoms))
+        coo_matrix((ones, built.bonds.T), shape=(n * n_atoms, n * n_atoms))
     )
     assert n_parts == n
     assert (np.bincount(parts) == n_atoms).all()
