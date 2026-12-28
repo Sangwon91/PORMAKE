@@ -61,8 +61,10 @@ changes that are in no commit.
   who did not write the program confirms this for each.
 - **Testers (10).** Two testers start each round without any knowledge but the public documents and
   the installed package. Each solves 30 tasks, five for each of the
-  [six questions](purpose.md#why-each-part-exists). No task comes twice. A finding counts when a script shows it,
-  whatever the author of the code thinks.
+  [six questions](purpose.md#why-each-part-exists), and checks every answer without PORMAKE. No task
+  comes twice. `.github/scripts/stable/testers.md` is all that they are told. The program runs their scripts
+  again. A finding counts if its script still fails. Only a second reader, who wrote neither the code
+  nor the finding, can say that it is none of the four serious defects, and the report gives the reason.
 
 ## The procedure
 
