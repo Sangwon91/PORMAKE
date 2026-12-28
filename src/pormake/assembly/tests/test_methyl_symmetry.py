@@ -170,6 +170,20 @@ def test_a_group_on_a_line_of_atoms(monkeypatch):
     found = turned(bbs, cell)
     assert symmetry(found, cell)[:2] == ("Pm", 2)
 
+    # Both signs of the normal describe the same mirror plane.
+    eigh = np.linalg.eigh
+
+    def opposite(matrix):
+        """Return the other possible sign for each eigenvector."""
+        values, vectors = eigh(matrix)
+        return values, -vectors
+
+    monkeypatch.setattr(np.linalg, "eigh", opposite)
+    again = turned(bbs, cell)
+    np.testing.assert_allclose(
+        again[0].atoms.positions, found[0].atoms.positions, atol=1e-6
+    )
+
 
 def test_copies_turn_alike_in_a_larger_cell(linker):
     cell = np.diag([14.0, 9.0, 5.0])

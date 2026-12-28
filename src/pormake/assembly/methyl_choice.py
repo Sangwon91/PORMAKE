@@ -126,7 +126,12 @@ def leaders(
     """
     lead = images.groups.min(axis=0)
     everyone = np.arange(len(lead))
-    element = np.argmax(images.groups[:, lead] == everyone, axis=0)
+    # On a mirror plane a rotation and a reflection give the same three
+    # sites but can put a different hydrogen first. The order of operations
+    # depends on which of several equally short cell vectors came first.
+    maps = images.groups[:, lead] == everyone
+    hands = np.where(maps, images.hands[:, None], -np.inf)
+    element = np.argmax(hands, axis=0)
     return lead, images.hands[element], images.turns[element, lead]
 
 
