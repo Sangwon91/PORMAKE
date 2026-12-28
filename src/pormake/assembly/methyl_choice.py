@@ -130,7 +130,8 @@ def leaders(
     # sites but can put a different hydrogen first. The order of operations
     # depends on which of several equally short cell vectors came first.
     maps = images.groups[:, lead] == everyone
-    element = np.argmax(np.where(maps, images.hands[:, None], -2), axis=0)
+    hands = np.where(maps, images.hands[:, None], -np.inf)
+    element = np.argmax(hands, axis=0)
     return lead, images.hands[element], images.turns[element, lead]
 
 

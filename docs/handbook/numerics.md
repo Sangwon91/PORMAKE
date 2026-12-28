@@ -249,6 +249,7 @@ cell.
 | `REPULSION_WEIGHT` | 0.01 | `src/pormake/assembly/methyl_symmetry.py` | Weight of the inverse twelfth power of the distance, as a fraction of the van der Waals distance. It chooses between turns without any overlap, and is too small to cause one |
 | `SAME_CONTACT` | 0.002 | `src/pormake/assembly/methyl_choice.py` | If atoms overlap, a symmetric arrangement may have a closest contact that is lower by this. If it is even lower and the overlaps are more than before, the groups stay as they were |
 | `MIN_ARM`, `FADING`, `MIN_DIRECTION` | 0.3, 0.3, 0.05 | `src/pormake/assembly/methyl_symmetry.py` | Atoms closer to the axis of a group than the first (ångström) do not tell where 0 degrees is. The influence of others falls by a factor of e with every step of the second (ångström). If what is left is below the third, as a fraction, a mirror plane tells it |
+| `SAME_COMPONENT` | 1e-3 | `src/pormake/assembly/methyl_symmetry.py` | Compare absolute components of a unit vector in axis order. Differences below this are less than about 0.06 degrees, well below the smallest turn of one degree. Take the first smallest component to start a turn and make the first largest component of a mirror normal positive so its sign cannot exchange hydrogens |
 | `ODD_ANGLE` | 0.271828 | `src/pormake/assembly/methyl_symmetry.py` | Six directions are equally good for 0 degrees. The one next to this angle (radians) is taken. No symmetry puts two equally far from it, so rounding cannot decide |
 | `MAX_UNEVEN` | 30 | `src/pormake/assembly/methyl_symmetry.py` | Three hydrogen atoms are a methyl group, or another one like it, if they are 120 degrees apart around the axis, up to this. In the bundled blocks they are off by 3 degrees at most, and by up to 19 in `N330` |
 | `MAX_GROUPS` | 100 | `src/pormake/assembly/methyl_choice.py` | Groups of operations that are tried. Twelve frameworks that were looked at needed 9 at most |
@@ -745,9 +746,10 @@ there are, and `decompose` refuses the framework by default.
 
 For equally good choices, position number `i` out of `n` adds
 `_FIRST * i / n` to the cost, with `_FIRST` = 0.001. When symmetry requires
-several positions together, add their individual costs. Numbering the groups
-instead gave the same sum for two arrangements of the half-occupied zinc
-sites of MOF-177-NH2. One group has three sites and the other only one.
+several positions together, count each group once at its first position.
+Renumbering the groups gave two arrangements of the half-occupied zinc
+sites of MOF-177-NH2 the same sum. Adding the numbers of all members gave
+two arrangements of the zirconium sites in PCN-223 the same sum.
 
 If this choice leaves only molecules, try joining the atoms on the boundary of
 each region, starting with metals and branch points. A hydrogen atom that would

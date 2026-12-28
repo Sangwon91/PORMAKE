@@ -71,7 +71,7 @@ def test_equivalent_zinc_sites_keep_their_priority():
         clashes=[(0, 1), (0, 2), (1, 5), (2, 5)],
     )
     # The choices are 0 with 5,6,7 or 1 with 2,3,4. The latter has the
-    # earlier sites overall, even if we renumber the four orbits.
+    # earlier pair of starting sites, even if we renumber the four orbits.
     for orbits in (
         np.array([0, 1, 2, 2, 2, 3, 3, 3]),
         np.array([0, 2, 3, 3, 3, 1, 1, 1]),
@@ -79,3 +79,20 @@ def test_equivalent_zinc_sites_keep_their_priority():
         chosen, best = select(merge(problem, orbits))
         assert best
         assert np.flatnonzero(chosen[orbits]).tolist() == [1, 2, 3, 4]
+
+
+def test_equal_sums_of_site_numbers_keep_the_first_orbits():
+    """In PCN-223 even the sums of the individual site numbers can tie."""
+    problem = Problem(
+        np.ones(8),
+        clashes=[(0, 1), (0, 3), (2, 1), (2, 3)],
+    )
+    # Both sets sum to 14. One starts its pairs at 0 and 2, the other
+    # at 1 and 3. Only the order in which the solver gets the pairs varies.
+    for orbits in (
+        np.array([0, 1, 2, 3, 1, 0, 3, 2]),
+        np.array([1, 0, 3, 2, 0, 1, 2, 3]),
+    ):
+        chosen, best = select(merge(problem, orbits))
+        assert best
+        assert np.flatnonzero(chosen[orbits]).tolist() == [0, 2, 5, 7]

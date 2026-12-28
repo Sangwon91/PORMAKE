@@ -55,7 +55,7 @@ class Problem:
     needs : list of (int, list of int)
         The first thing is only there with at least one of the others.
     order_cost : numpy.ndarray or None
-        For merged groups, the total preference cost of their members.
+        For merged groups, the preference cost of the first member of each.
     """
 
     value: NDArray[np.float64]
@@ -198,8 +198,12 @@ def merge(problem: Problem, groups: NDArray[np.int64]) -> Problem:
             value[a] += worth
         else:
             pairs[a, b] = pairs.get((a, b), 0.0) + worth
-    # A thing that is listed several times counts as often. Keep the
-    # preference for earlier positions separate from the physical cost.
+    # Count each group once for the preference, at its first position.
+    # Renumbering groups closes gaps that distinguish the zinc sites of
+    # MOF-177-NH2. Adding all member numbers leaves a tie in PCN-223.
+    order_cost = np.full_like(value, np.inf)
+    np.minimum.at(order_cost, groups, problem.preference())
+    # A thing that is listed several times counts as often.
     return Problem(
         value,
         [
@@ -231,7 +235,7 @@ def merge(problem: Problem, groups: NDArray[np.int64]) -> Problem:
                 for first, others in problem.needs
             )
         ],
-        order_cost=np.bincount(groups, weights=problem.preference()),
+        order_cost=order_cost,
     )
 
 
