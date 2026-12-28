@@ -144,12 +144,14 @@ def _closest(one, other, total):
     """Return the length below which two atoms cannot both be there.
 
     Multiple bonds between C, N and O are as short as 80% of the radii.
-    Two atoms of any other element have no such bond. In DACSEI two
-    positions of Se are 1.95 Å apart, while a Se-Se bond has 2.3 Å.
+    The bond in dioxygen has 1.21 Å, though. In OLANIA two positions of a
+    carboxylate oxygen are 1.08 Å apart. Two atoms of any other element
+    have no multiple bond. In DACSEI two positions of Se are 1.95 Å
+    apart, while a Se-Se bond has 2.3 Å.
     """
     if one != other:
         return 0.8 * total
-    return {"H": 1.2, "C": 0.8 * total, "N": 0.8 * total, "O": 0.8 * total}.get(
+    return {"H": 1.2, "C": 0.8 * total, "N": 0.8 * total, "O": 1.1}.get(
         one, 0.9 * total
     )
 

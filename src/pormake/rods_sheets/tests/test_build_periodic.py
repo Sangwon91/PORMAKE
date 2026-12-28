@@ -493,6 +493,12 @@ def test_a_file_shows_a_net_laid_on_its_face_and_no_mirror_image(sql, tmp_path):
     first, second = atoms.positions[framework.bonds.T]
     there = second + framework.bond_images @ atoms.cell.array
     assert np.linalg.norm(there - first, axis=1).max() < 3
+    # Only the direction of the rod was open, not that of the layer net.
+    for slot in sql.edge_indices:
+        image, given = (
+            n.get_edge_ends(slot)[2] for n in (framework.info["topology"], sql)
+        )
+        assert tuple(image[:2]) == tuple(given[:2])
 
     framework.write_cif(tmp_path / "written.cif")
     written = ase.io.read(tmp_path / "written.cif")
