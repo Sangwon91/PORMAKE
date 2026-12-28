@@ -774,7 +774,7 @@ module. They are at the top of the modules, each with its reason.
 | `_SAME_BLOCK` | 1.0 | `library.py` | The same between units of different crystals. A library is more useful if a linker that is bent a little in one of them is one entry |
 | `_WORTH_MENTIONING` | 0.1 | `decomposition.py` | Copies that differ by more are mentioned in the summary |
 | `_SHARE_OF_TIME` | 0.7 | `library.py` | After this part of the time for one file, `verify` begins no further check. The rest is for writing the blocks, so that a slow proof does not lose them |
-| `REPRODUCED` | 0.5 | `proof.py` | A framework is reproduced if no atom except hydrogen is farther from its place. It is a third of a bond length |
+| `REPRODUCED` | 0.5 | `proof.py` | A framework is reproduced if no atom except hydrogen is farther from its place, once its cell was laid on that of the crystal. It is a third of a bond length. The cell itself may differ by up to `MAX_STRAIN` |
 | `FARTHEST`, `FARTHEST_HYDROGEN` | 0.5, 1.0 | `laying_back.py` | A block of which an atom or connection point is farther from its place in the crystal is not the one that is there. These are the widest limits by which copies are counted as one unit, `SAME_ENDS` and the tolerance of `superpose` in `matching.py`, so no right block fails |
 | `_PERIOD_ERROR` | 0.15 | `laying_back.py` | The same for the period of a rod or sheet, as a share of its length. `matching.py` uses this value, too |
 | `_SYMMETRY_ERROR` | 0.05 | `comparison.py` | An operation is a symmetry of a crystal if it brings every atom except hydrogen this close to an equal one. Files have about three decimals |
@@ -783,7 +783,7 @@ module. They are at the top of the modules, each with its reason.
 | `_MAX_FULL_TRIALS`, `_MAX_PAIRED_ATOMS` | 200, 60,000 | `comparison.py` | First guesses, the best ones first, for which every atom is given a partner, and the number of atoms in all of them. The operations of the lattice make guesses that are equally good at first: up to 192, and the right one was the 61st for ZIF-8. Beyond the limits, the proof says that the search was cut |
 | `MAX_DISPLACEMENT` | 3.0 | `comparison.py` | Atoms farther apart are not partners |
 | `_TURNED_METHYL` | 1.2 | `comparison.py` | Partners are looked for at least this far (ångström), even if all atoms have to fit. A methyl group that is turned by 60 degrees moves its hydrogen atoms by 1.03 to 1.05. Their distance does not decide whether a framework is reproduced |
-| `MAX_STRAIN` | 0.12 | `comparison.py` | Largest difference of lengths between two cells that are compared |
+| `MAX_STRAIN` | 0.12 | `comparison.py` | Largest difference of lengths between two cells that are compared. If the build says which atom is which, any two cells can be compared, but beyond this limit the crystal is not reproduced: JALPAQ settles with one axis 19 % longer, and all its atoms are within 0.3 Å only after stretching |
 | `CH_BOND` | 1.09 | `valence.py` | Length of the bonds to added hydrogen atoms |
 
 The number of missing hydrogen atoms follows from the lengths and angles of the bonds of

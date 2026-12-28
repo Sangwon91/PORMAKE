@@ -393,7 +393,7 @@ the older decomposer. Please check these points:
   were not used in the development, 407 are built with the right bonds, and 378 with all atoms but
   hydrogen within 0.5 Å. `verify` begins with nothing but the bonds between the blocks, and says
   so if it had to start from the atomic positions in the crystal (`Check.start`), as does the web
-  page.
+  page. A structure whose cell differs by more than 12 % does not count as the crystal.
 - `Decomposition.replace(...).build()` changes the crystal itself. All interpenetrating nets and
   layers are kept, each unit that stays keeps its shape and its orientation, and nothing moves
   unless a new block pushes or pulls it. A new block is oriented like the one that it replaces,
