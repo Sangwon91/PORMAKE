@@ -247,3 +247,14 @@ def test_angles_have_an_order_that_does_not_depend_on_rounding(noise):
         distinct_angles([0, np.pi])
     )
     assert np.argmin(np.abs(distinct_angles([-np.pi + noise, noise]))) == 0
+
+
+@pytest.mark.parametrize("turn", [-360, 0, 360])
+def test_close_twists_across_zero_share_one_state(turn):
+    """Within one degree of zero a negative twist starts the list."""
+    angles = np.radians(np.array([-0.9, 3, 120, 240]) + turn)
+    for order in (angles, angles[::-1]):
+        np.testing.assert_allclose(distinct_angles(order), angles[[0, 2, 3]])
+    # A separate orientation just before the wrap comes last.
+    angles = np.radians([-1.1, 10, 120])
+    np.testing.assert_allclose(distinct_angles(angles), angles[[1, 2, 0]])

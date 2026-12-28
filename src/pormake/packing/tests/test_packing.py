@@ -868,3 +868,22 @@ def test_a_node_follows_the_atoms_of_its_own_ring(hcb):
     steps = find_layer(shifted).nodes - before.nodes
     np.testing.assert_allclose(np.sort(steps[:, 0]), [0, 0.2], atol=1e-8)
     np.testing.assert_allclose(steps[:, 1:], 0, atol=1e-8)
+
+
+@pytest.mark.parametrize("n", [2, 5, 13, 49])
+def test_partial_contact_search_bounds_the_nearest_pair(n):
+    """The first sample starts with atom zero and larger samples span the row."""
+    x = np.zeros((n, 3))
+    x[:, 0] = np.arange(n)
+    row = Surroundings(np.full(n, 6), x, np.eye(3) * (2 * n))
+    shifts = np.array([[0.5, 0, 0], [1, 0, 0], [n - 1, 0, 0]])
+    for sign in (-1, 1):
+        full = row.room(shifts, sign=sign)
+        for sample in row.samples():
+            assert sample[0] == 0
+            assert np.all(np.diff(sample) > 0)
+            if len(sample) > 1:
+                assert sample[-1] == n - 1
+            assert np.all(row.room(shifts, sample, sign) >= full)
+        assert full[0] == pytest.approx(0.5 / (2 * row.radii[0]))
+        np.testing.assert_allclose(full[1:], 0)

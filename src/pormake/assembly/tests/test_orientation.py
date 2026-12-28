@@ -1,4 +1,5 @@
 from itertools import chain
+from types import SimpleNamespace
 
 import numpy as np
 import pytest
@@ -237,3 +238,21 @@ def test_equal_parts_of_a_net_are_found_beside_a_border_of_rounding():
     ]
     kinds = ["a", "a", "a", "b", "a", "a"]
     assert _find_firsts(kinds, vectors) == [0, 1, 0, 3, 1, 0]
+
+
+@pytest.mark.parametrize("scale", [0.1, 1, 10])
+def test_third_moments_distinguish_inverted_tetrahedra(scale):
+    """The four corners have xyz positive and radius sqrt(3) before scaling."""
+    corners = np.array([[1, 1, 1], [1, -1, -1], [-1, 1, -1], [-1, -1, 1]])
+    center = np.array([3.0, 4.0, -1.0])
+    atoms = SimpleNamespace(
+        positions=center + scale * corners, numbers=np.full(4, 6)
+    )
+    block = SimpleNamespace(atoms=atoms, centroid=center)
+    moments = orientation._describe_atoms(
+        block, np.array([np.eye(3), -np.eye(3)])
+    )
+    for sign, tensor in zip([1, -1], moments, strict=True):
+        for indices, value in np.ndenumerate(tensor.reshape(3, 3, 3)):
+            expected = sign / 3**1.5 if len(set(indices)) == 3 else 0
+            assert value == pytest.approx(expected, abs=1e-12)

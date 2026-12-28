@@ -6,6 +6,7 @@ import pormake
 from pormake.assembly.tests.ring_tools import TwoRings, make_block, ring
 from pormake.assembly.twist import (
     CONTACT_WEIGHT,
+    REFERENCE,
     TWISTS,
     VDW_RADII,
     Tips,
@@ -400,3 +401,17 @@ def test_rounding_does_not_choose_the_side_of_a_normal(database):
             np.testing.assert_allclose(
                 found.normals, expected.normals, atol=1e-6
             )
+
+
+@pytest.mark.parametrize(
+    "axis", [REFERENCE, -REFERENCE, REFERENCE[::-1], [1, 0, 0]]
+)
+def test_a_frame_stays_right_handed_even_along_the_reference(axis):
+    """Each axis, including one parallel to the reference, defines a frame."""
+    frame = axis_frame(axis)
+    np.testing.assert_allclose(frame @ frame.T, np.eye(3), atol=1e-12)
+    assert np.linalg.det(frame) == pytest.approx(1)
+    np.testing.assert_allclose(frame[0], axis / np.linalg.norm(axis))
+    np.testing.assert_allclose(
+        axis_frame(np.multiply(axis, 3)), frame, atol=1e-12
+    )
