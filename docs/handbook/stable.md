@@ -59,9 +59,19 @@ changes that are in no commit.
   build CPU time and peak resident memory of the whole process. Compare each
   with its record in `speed.json` on the same processor model.
 - **Everything in the package (4).** Every net gets, on each type of node, the block with the right
-  number of connection points that fits best among a few. Every block gets a net. Rods and sheets
-  get the nets and linkers of [their index](data-sources.md#what-can-be-built). The bonds of the structure are
-  compared with the edges of the net, and the CIF file is read again.
+  number of connection points that fits best among five or fewer. Where none has
+  that number, a zinc atom with the connection points of the node takes its place.
+  Each remaining node block gets the closest fit by RMSD among a few nets.
+  Linkers go on edges and caps close the two ends of a missing linker.
+  Rods and sheets get every pair of nets and linkers in
+  [their index](data-sources.md#what-can-be-built). A missing linker name is
+  filled in with E14. Without a net name, sheets are stacked and rods get
+  `hcb` for three connection points, `hxl` for six and `sql` otherwise.
+  Each connection point must be used once. The checks compare bonds and
+  their lengths with the original blocks, and the bonds between blocks with
+  the edges of the net. An exceptionally short or long bond between blocks
+  needs a warning. The CIF file is read back to check the cell, atoms,
+  bond types and which periodic images are joined.
 - **The same everywhere (5).** Compare every pair of systems, keeping atom
   indices and the periodic images of bonds when wrapping atoms into the cell.
   Compare cell vectors with *a* along *x* and *b* in the *xy* plane so a

@@ -463,8 +463,8 @@ the flight, all files that can be saved, light and dark, and a window 390 pixels
   crystals: MOF-5, HKUST-1, UiO-66, UiO-67, MOF-74, MIL-53, a pillared layer, several ZIFs
   and forms of silica. For the two UiO materials only the cell is compared, for HKUST-1 the
   cell, the composition and the space group.
-- **All combinations of nets and blocks.** 2404 nets are loaded, but only a few
-  dozen are built on.
+- **All combinations of nets and blocks.** The tests load all 2404 bundled nets.
+  [Before a release](stable.md), we try to build with every bundled net and block.
 - **Slot numbers of nets that only RCSR has.** Those of the bundled nets are pinned.
 - **That the best arrangement of the nodes is found.** The tests compare the search with
   trying all combinations on small nets. The estimates behind it are only shown to
