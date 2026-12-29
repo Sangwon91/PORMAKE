@@ -566,6 +566,9 @@ the older decomposer. Please check these points:
   Scaling such a net could lose one of the two connections.
 - The functions that draw blocks refuse unknown slot numbers, and `find_strands` refuses
   unknown node types. Invalid positions and neighbor cutoffs are rejected before use.
+- The example in `help(interpenetrate)` now selects a copy with
+  `info["packing"]["copy_of_atom"]`. Atoms of a copy can occur in several
+  places in the list. Atom and bond numbers are unchanged.
 - `PeriodicBuilder` refuses strings such as `mirror="false"`. When a rod fails to fit,
   it reports the problem in the cell supplied by the caller. A sheet needs exactly
   one connection point per bond of the layer.

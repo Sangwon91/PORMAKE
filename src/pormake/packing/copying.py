@@ -220,7 +220,7 @@ def order_atoms(
     unit : Unit
         What was copied.
     n_copies : int
-        How often. The atoms of the copies follow each other.
+        How often. Before sorting, each copy occupies one range of atoms.
     info : dict
         That of the new framework.
     """
