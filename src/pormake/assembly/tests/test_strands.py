@@ -3,8 +3,9 @@ import pytest
 
 from pormake.assembly.joint_symmetry import Symmetry
 from pormake.assembly.rigid_blocks import RigidBlocks
-from pormake.assembly.strands import _meet, is_relinked
+from pormake.assembly.strands import _meet, _strands, is_relinked
 
+from . import settling_tools
 from .settling_tools import (
     joined_blocks,
     on_all_edges,
@@ -37,6 +38,22 @@ def test_only_a_crossing_inside_both_segments_counts(x):
         for b in (vertical, vertical[::-1]):
             for one, other in ((a, b), (b, a)):
                 assert _meet(one[None], other[None]).item() == (0 < x < 1)
+
+
+def test_strands_reach_the_joint_of_the_rotated_blocks(cubic_nets):
+    """Compare both images of each midpoint with the actual connection sites."""
+    (blocks, joints, cell), model, _ = cubic_nets
+    assert joints[:, 4:].any()
+    # Turn one linker about its center, leaving the neighboring nodes fixed.
+    i = np.flatnonzero(model.linkers)[0]
+    rotated = [b.copy() for b in blocks]
+    center = model.placed.centers[i]
+    rotated[i].atoms.rotate(90, "z", center=center)
+    turns = model.placed.rotations.copy()
+    turns[i] = [[0, 1, 0], [-1, 0, 0], [0, 0, 1]]
+    expected = settling_tools._strands(rotated, joints, cell)
+    actual = _strands(model, model.placed._replace(rotations=turns))
+    np.testing.assert_allclose(actual, expected, atol=1e-12)
 
 
 def test_a_net_that_moves_through_another_one(cubic_nets):
