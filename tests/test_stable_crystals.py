@@ -918,3 +918,71 @@ def test_two_waters_cannot_share_a_dioxygen_bond(gate):
                 )
         else:
             checks._omissions(checks.Lattice.cubic(10), sites, {}, [0, 1, 2])
+
+
+def test_a_metal_beside_a_tetravalent_carbon_needs_the_shared_donor(gate):
+    """A short metal–carbon distance through F does not imply a fifth bond."""
+    import crystal_checks as checks
+
+    built = example(
+        "FeCF3S",
+        [
+            [2.1, 0, 0],
+            [0, 0, 0],
+            [0.8, 1, 0],
+            [0.25, -1.3, 0],
+            [-0.7, 0, 1.1],
+            [-1.2, 0, -1.3],
+        ],
+        [[0, 2], [1, 2], [1, 3], [1, 4], [1, 5]],
+    )
+    atoms = built.atoms
+    structure = checks.Structure(
+        atoms.cell.array, list(atoms.symbols), atoms.get_scaled_positions()
+    )
+    checks.distances(structure, built)
+    # Moving F just to the side of the Fe–C line makes Fe–F–C acute.
+    structure.translate_sites([2], [0, 0.1, 0], frac_coords=False)
+    with pytest.raises(
+        checks.Difference, match=r"missing bond (Fe0-C1|C1-Fe0)"
+    ):
+        checks.distances(structure, built)
+    structure.translate_sites([2], [0, -0.1, 0], frac_coords=False)
+    # Without a fourth substituent the same short Fe–C must still be checked.
+    structure.remove_sites([5])
+    built.bonds = built.bonds[:-1]
+    with pytest.raises(
+        checks.Difference, match=r"missing bond (Fe0-C1|C1-Fe0)"
+    ):
+        checks.distances(structure, built)
+
+
+def test_a_five_membered_chelate_needs_both_metal_oxygen_bonds(gate):
+    """The two short metal–carbon distances are diagonals of M–O–C–C–O."""
+    import crystal_checks as checks
+
+    built = example(
+        "VOOCCCC",
+        [
+            [0, 0, 0],
+            [-1.2, 1, 0],
+            [1.2, 1, 0],
+            [-0.7, 2.1, 0],
+            [0.7, 2.1, 0],
+            [-1.6, 3.3, 0],
+            [1.6, 3.3, 0],
+        ],
+        [[0, 1], [0, 2], [1, 3], [2, 4], [3, 4], [3, 5], [4, 6]],
+    )
+    atoms = built.atoms
+    structure = checks.Structure(
+        atoms.cell.array, list(atoms.symbols), atoms.get_scaled_positions()
+    )
+    checks.distances(structure, built)
+    # Turn one oxygen away. The C–O bond stays short but the chelate opens.
+    structure.translate_sites([1], [-0.65, 0.7, 0], frac_coords=False)
+    built.bonds = built.bonds[1:]
+    with pytest.raises(
+        checks.Difference, match=r"missing bond (V0-C|C[34]-V0)"
+    ):
+        checks.distances(structure, built)

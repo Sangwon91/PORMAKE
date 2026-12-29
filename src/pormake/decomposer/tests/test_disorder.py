@@ -1102,3 +1102,18 @@ def test_two_turns_of_a_carborane(tmp_path):
     crystal = read_crystal(write(tmp_path / "a.cif", rows, []))
     assert crystal.atoms.symbols.formula.count() == {"B": 8, "C": 2, "H": 8}
     assert len({label[-1] for label in crystal.labels if label[0] != "C"}) == 1
+
+
+def test_overlaid_carbon_cannot_hide_a_side_on_pair():
+    """Two simultaneous C–C lengths of 1.10 Å cannot close a triangle."""
+    atoms = ase.Atoms(
+        "MoC3",
+        [(0, 1.5, 1.6), (-0.7, 0, 0), (0.7, 0, 0), (0, 0.85, 0)],
+        cell=[12] * 3,
+        pbc=True,
+    )
+    crystal = read_crystal(atoms)
+    assert crystal.labels == ["Mo0", "C1", "C2"]
+    assert crystal.bonds.tolist() == [[0, 1], [0, 2], [1, 2]]
+    assert [site.label for site in crystal.set_aside] == ["C3"]
+    assert any("C3" in warning for warning in crystal.warnings)

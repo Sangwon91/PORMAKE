@@ -21,7 +21,7 @@ from .elements import (
     OXYGEN,
     is_metal,
 )
-from .graph import Cell
+from .graph import Cell, Copy, add
 
 # An atom with at least this occupancy is always there.
 FULL = 0.99
@@ -212,6 +212,48 @@ class Positions:
         return ratio < MIN_BOND or (
             ratio < MIN_METAL_OXYGEN and self.metal_oxygen(i, j)
         )
+
+    def _full_neighbors(
+        self, i: int, low: float, high: float = MAX_BOND
+    ) -> list[Copy]:
+        """Return the atoms at some distance that are always there.
+
+        Metal atoms and hydrogen are left out. The distances are multiples of the sum of
+        the covalent radii.
+        """
+        return [
+            (j, image)
+            for j, image, _, ratio in self.near[i]
+            if self.kept[j]
+            and not self.is_partial(j)
+            and low <= ratio <= high
+            and self.numbers[j] != HYDROGEN
+            and not is_metal(int(self.numbers[j]))
+        ]
+
+    def _mark_overlapping_carbons(self) -> None:
+        """Mark full carbon sites that cannot coexist in one triangle.
+
+        One short C–C distance can be an alkyne. Two bonds that short
+        at the same carbon would require a linear arrangement. Check
+        that the third side closes in the same periodic image.
+        """
+        for i in np.flatnonzero(self.kept & (self.numbers == CARBON)).tolist():
+            if self.is_partial(i):
+                continue
+            short = {
+                (j, image)
+                for j, image in self._full_neighbors(
+                    i, MIN_BOND, MIN_BOND_DISORDERED
+                )
+                if self.numbers[j] == CARBON
+            }
+            if len(short) < 2:
+                continue
+            for j, image in short:
+                for k, step in self._full_neighbors(j, MIN_BOND):
+                    if (k, add(image, step)) in short:
+                        self.overlaid.update((i, j, k))
 
     def oxygen_pairs(self) -> Iterator[tuple[int, int, float, float]]:
         """Yield retained O–O pairs within bonding distance in both directions."""

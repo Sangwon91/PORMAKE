@@ -440,7 +440,7 @@ class _Arrangement(Positions):
         )
 
     def _find_open(self) -> set[int]:
-        """Return the atoms that are partly there or too close to others."""
+        """Open partial and clashing sites, marking overlapping carbons."""
         open_atoms = {
             i for i in np.flatnonzero(self.kept).tolist() if self.is_partial(i)
         }
@@ -466,7 +466,8 @@ class _Arrangement(Positions):
             for j, _, _, ratio in self.near[i]:
                 if self.kept[j] and self.too_short(i, j, ratio):
                     open_atoms |= {i, j}
-        return open_atoms
+        self._mark_overlapping_carbons()
+        return open_atoms | self.overlaid
 
     def _find_overlaid(self, open_atoms: Collection[int]) -> set[int]:
         """Return full atoms next to open ones that are in doubt with them.
@@ -494,24 +495,6 @@ class _Arrangement(Positions):
                     around += new
         self.overlaid |= found
         return found
-
-    def _full_neighbors(
-        self, i: int, low: float, high: float = MAX_BOND
-    ) -> list[Copy]:
-        """Return the atoms at some distance that are always there.
-
-        Metal atoms and hydrogen are left out. The distances are multiples of the sum of
-        the covalent radii.
-        """
-        return [
-            (j, image)
-            for j, image, _, ratio in self.near[i]
-            if self.kept[j]
-            and not self.is_partial(j)
-            and low <= ratio <= high
-            and self.numbers[j] != HYDROGEN
-            and not is_metal(int(self.numbers[j]))
-        ]
 
     def _compare(
         self, region: list[int], chosen: Collection[int], is_best: bool

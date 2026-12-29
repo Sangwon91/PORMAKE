@@ -319,13 +319,16 @@ def pairs(answer):
     return zip(answer.bonds.tolist(), answer.bond_images.tolist(), strict=True)
 
 
+_DONORS = {"N", "O", "F", "S", "Cl", "Br", "I", "Se"}
+
+
 def _donors(actual, symbols):
     """Index bonded donors by their atom and exact lattice image."""
     adjacent = defaultdict(set)
     for i, j, *image in actual:
-        if symbols[j] in ("N", "O", "F", "S", "Cl", "Br", "I", "Se"):
+        if symbols[j] in _DONORS:
             adjacent[i].add((j, *image))
-        if symbols[i] in ("N", "O", "F", "S", "Cl", "Br", "I", "Se"):
+        if symbols[i] in _DONORS:
             adjacent[j].add((i, *np.negative(image)))
     return adjacent
 
@@ -334,6 +337,43 @@ def _chelated(adjacent, i, j, step):
     """Two common donors screen, for example, P from Pr in GAJZAU."""
     other = {(k, *(image + step)) for k, *image in adjacent[j]}
     return len(adjacent[i] & other) >= 2
+
+
+def _carbon_diagonal(near, symbols, metal, carbon, step):
+    """Recognize a donor between a metal and an already substituted carbon.
+
+    Every edge must be short and reported. Require an obtuse M–donor–C
+    angle, so a donor beside the M–C segment cannot excuse a missing bond.
+    With only three substituents require a complete O–C–C–O chelate.
+    """
+
+    def between(c, offset):
+        """Identify shared donors by atom and image in the metal's cell."""
+        shared = set()
+        for (j, *image), vector in near[c].items():
+            site = (j, *(offset + image))
+            if (
+                symbols[j] in _DONORS
+                and site in near[metal]
+                and near[metal][site] @ vector < 0
+            ):
+                shared.add(site)
+        return shared
+
+    def oxygens(c, offset):
+        """Find the intervening oxygen on a carbon with two carbon neighbors."""
+        if sorted(symbols[i] for i, *_ in near[c]) != ["C", "C", "O"]:
+            return set()
+        return {site for site in between(c, offset) if symbols[site[0]] == "O"}
+
+    if len(near[carbon]) == 4:
+        return bool(between(carbon, step))
+    first = oxygens(carbon, step)
+    return bool(first) and any(
+        oxygens(c, step + image) - first
+        for c, *image in near[carbon]
+        if symbols[c] == "C"
+    )
 
 
 def distances(structure, crystal):
@@ -346,7 +386,7 @@ def distances(structure, crystal):
     and +0.85 respectively before calling a bond impossible. Require a
     bond below +0.12 for nonmetals and +0.08 for metal donors. Distances
     alone cannot distinguish metal-metal bonds, carbon behind a chelating
-    group (Gd-C at +0.13 in ADEGIA), hydrides or H-H contacts. Hydrogen
+    group or a donor on a saturated carbon, hydrides or H-H contacts. Hydrogen
     in a disordered group can be close to two carbons (BEGDEY). Require
     a bond to one of the close partners in such a case.
     """
@@ -369,6 +409,15 @@ def distances(structure, crystal):
     close = lengths < radii[first] + radii[second] + np.where(
         metals[first] | metals[second], 0.08, 0.12
     )
+    near = defaultdict(dict)
+    xyz = structure.cart_coords
+    for k in np.flatnonzero(close & ~metals[second]):
+        i, j = int(first[k]), int(second[k])
+        step = images[k].astype(int)
+        if bond(i, j, step) in actual:
+            near[i][j, *step] = (
+                xyz[j] + step @ structure.lattice.matrix - xyz[i]
+            )
     hydrogen = defaultdict(set)
     for k in np.flatnonzero(close):
         i, j = int(first[k]), int(second[k])
@@ -380,6 +429,10 @@ def distances(structure, crystal):
         ):
             continue
         key = bond(i, j, images[k].astype(int))
+        if key not in actual and "C" in elements and (metals[i] or metals[j]):
+            m, c, step = (i, j, images[k]) if metals[i] else (j, i, -images[k])
+            if _carbon_diagonal(near, symbols, m, c, step):
+                continue
         if "H" in elements:
             if symbols[i] == "H" and symbols[j] != "H":
                 hydrogen[i].add(key)

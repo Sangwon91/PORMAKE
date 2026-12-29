@@ -52,7 +52,15 @@ changes that are in no commit.
 
 - **Crystals (1 and 2).** The names of two samples, `third` and `fourth`, are in
   [`tests/data/samples`](../../tests/data/samples/README.md) since before the first run. Composition, bonds and connections are compared by code that uses pymatgen,
-  spglib and networkx, and nothing of PORMAKE but its answers. A crystal counts as
+  spglib and networkx, and nothing of PORMAKE but its answers.
+  A short metal–carbon distance can be a diagonal through a donor. Require
+  an obtuse metal–donor–carbon angle and four nonmetal neighbors of carbon,
+  or a closed metal–O–C–C–O ring with that angle at both oxygens and a
+  second carbon neighbor on each carbon. Every bond in these paths must
+  be short by the independent distance check and present in the correct
+  cell image. Only then can the diagonal itself be absent. The separate
+  test for two shared donors still applies.
+  A crystal counts as
   accurate if one of the three builds in [the comparison](verification.md#how-many-crystals-come-out-right)
   puts every atom except hydrogen within 0.5 Å in all its frameworks. The cells are
   compared over the same number of formula units, allowing up to 12 % stretch or

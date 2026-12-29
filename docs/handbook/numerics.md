@@ -826,6 +826,19 @@ angle alone would give the metal a bond across the ring. Conversely, the
 distances alone would give a large metal beyond the end of an acetylide
 a bond to the farther carbon.
 
+For two bonded donors of the same element, such as the oxygens of a
+peroxide, apply the same projection test without the carbon distance ratio.
+For instance, with V–O distances of 1.68 and 1.88 Å and O–O of 1.37 Å, the
+projection of V lies 0.43 Å from the nearer end of the O–O bond. Discarding
+the farther oxygen on distance ratio alone would lose a side-on contact.
+Geometry alone cannot settle whether both positions occur together in a
+disordered crystal.
+
+A single short C–C bond can be a triple bond. If two sides of a carbon
+triangle are both below `MIN_BOND_DISORDERED`, the three sites cannot
+represent a linear arrangement. Even at full occupancy, include all three
+in the choice of positions. Check the closing edge in the same cell images.
+
 Two full oxygen sites are tested for mutual exclusion when either is open
 for selection. Check again after choosing the surrounding sites, opening
 both oxygens of every remaining suspect pair. This lets a split metal site
@@ -851,7 +864,7 @@ belong to the metal, as in a terminal Zr–H bond of 1.85 Å.
 | `METAL_BOND_SCALE`, `MAX_METAL_BOND` | 1.1, 3.4 | `bonding.py` | Upper limits for two metal atoms, shared with manual cuts through `src/pormake/blocks/metals.py`. For a shared small donor the decomposer also applies the next limits |
 | `BRIDGED_BOND_SCALE`, `MAX_BRIDGED_BOND` | 0.9, 3.0 | `bonding.py` | The same between two metal atoms that share an N, O or F atom. In 1,000 development crystals, the bonds of Mo(V) dimers go up to 0.854 times the radii (2.63 Å). Above them come ions that the shared atom holds together: Zr–Zr from 0.877 and 3.07 Å, V–V from 0.915, W–W from 1.0, and pairs with Na or Mg |
 | `DONOR_BOND_SCALE`, `MAX_LONG_BOND` | 1.28, 2.8 | `bonding.py` | The same between a metal atom and a donor such as N or O. These distances in the bundled blocks have a gap from 1.28 to 1.36 |
-| `_BEHIND` | 1.05 | `bonding.py` | For pairs other than C–C, the farther atom lies behind the nearer one above this ratio of distances in units of the respective sums of radii. For carbon behind a donor the ratio is 1. Peroxide and nitrate donors differed by up to a factor of 1.02 in 335 crystals |
+| `_BEHIND` | 1.05 | `bonding.py` | Except for C–C and pairs of like donors, the farther atom lies behind the nearer one above this ratio of distances in units of the respective sums of radii. For carbon behind a donor the ratio is 1. Peroxide and nitrate donors differed by up to a factor of 1.02 in 335 crystals |
 | `_SIDE_ON` | 1.10 | `bonding.py` | Largest ratio of the farther to the nearer metal–carbon distance for a side-on pair. All 418 triangles in 23 development crystals lay below it. The largest ratios were 1.063 in a ferrocene ring and 1.053 and 1.058 in copper and silver alkynes. In the test geometries the diagonal gives 1.155 in titanacyclobutane and 1.180 in platinacyclobutane. A beta-agostic titanium ethyl gives 1.169 |
 | `_LENGTH_ERROR` | 0.1 | `listed_bonds.py` | A list of bonds is not used if one of its lengths differs by more (angstrom) from the distance of the two atoms. PORMAKE writes three decimals. A larger error means that the list and the atoms do not belong together, or that the image of an atom is wrong |
 | `CONTACT_SCALE` | 1.35 | `bonding.py` | Contacts up to this are reported as doubtful, not bonded. For two carbon atoms it is 2.05 Å, closer than atoms of different molecules ever are |

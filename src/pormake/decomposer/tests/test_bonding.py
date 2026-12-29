@@ -315,3 +315,36 @@ def test_contact_between_iodine_molecules_is_not_a_covalent_bond():
 
     pairs, _ = bonded("I3", [(-2.9, 0, 0), (0, 0, 0), (2.9, 0, 0)])
     assert pairs == {("I0", "I1"), ("I1", "I2")}
+
+
+@pytest.mark.parametrize(
+    "metal,donor,separation,height",
+    [("V", "O", 1.4, 1.7), ("Zn", "I", 2.7, 1.9)],
+)
+def test_unequal_bonds_to_a_side_on_donor_pair(
+    metal, donor, separation, height
+):
+    """Both donors face the metal even if it is nearer one end.
+
+    Translate the second donor by a cell and exchange the ends. The projection
+    lies inside the segment for positive offsets and beyond it for negative ones.
+    """
+    for offset in (0.25, -0.15):
+        positions = [
+            (offset, height, 0),
+            (0, 0, 0),
+            (separation - CELL[0, 0], 0, 0),
+        ]
+        for order in ([0, 1, 2], [2, 0, 1]):
+            atoms = ase.Atoms(metal + donor + "2", positions)[order]
+            found = find_bonds(atoms.numbers, atoms.positions, CELL)
+            bonds = set()
+            for (i, j), image in zip(found.ends, found.images, strict=True):
+                if order[i] == 0:
+                    bonds.add((order[j], *image))
+                elif order[j] == 0:
+                    bonds.add((order[i], *-image))
+            expected = {(1, 0, 0, 0)}
+            if offset > 0:
+                expected.add((2, 1, 0, 0))
+            assert bonds == expected

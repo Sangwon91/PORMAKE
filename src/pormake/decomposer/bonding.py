@@ -50,8 +50,8 @@ MAX_LONG_BOND = 2.8
 # angstrom).
 CONTACT_SCALE = 1.35
 
-# In a triangle of a metal atom and two bonded atoms, the farther one is only
-# behind the nearer one if its relative distance is larger by this factor.
+# For unlike donors the farther one is behind the nearer one when their
+# distances in units of the respective radii differ by more than this factor.
 _BEHIND = 1.05
 # Adjacent carbons held side by side have similar metal–carbon distances.
 _SIDE_ON = 1.10
@@ -234,7 +234,12 @@ def _part_bridged_phosphorus(
 def _drop_atoms_behind_others(
     numbers: NDArray[np.integer], near: _Near, metal: Sequence[bool]
 ) -> None:
-    """Take out bonds from metal atoms to atoms behind the bonded ones."""
+    """Remove screened neighbors in both directions after testing each metal.
+
+    For two like donors, a metal above their bond can bind both even when
+    it lies nearer one end. Carbon also needs similar distances to rule out
+    the diagonal of a metallacycle.
+    """
     for i in [i for i in near if metal[i]]:
         behind: list[Copy] = []
         for (b, cell_b), far in near[i].items():
@@ -246,16 +251,15 @@ def _drop_atoms_behind_others(
                 close = near[i].get((a, add(cell_b, step)))
                 if close is None:
                     continue
-                if numbers[a] == numbers[b] == CARBON:
-                    # On the face of a ring or beside an alkyne the metal
-                    # projects onto the C-C bond. A beta carbon can also
-                    # meet that test, but is much farther from the metal.
-                    carbon = covalent_radii[CARBON]
-                    scale = covalent_radii[numbers[i]] + carbon
-                    hidden = far > close * _SIDE_ON or (
-                        (far**2 - close**2) * scale**2
-                        > (2 * carbon * between) ** 2
-                    )
+                if numbers[a] == numbers[b] and (
+                    numbers[a] == CARBON or numbers[a] in _DONORS
+                ):
+                    # An obtuse angle at a puts the projection beyond a.
+                    radius = covalent_radii[numbers[a]]
+                    scale = covalent_radii[numbers[i]] + radius
+                    hidden = (far**2 - close**2) * scale**2 > (
+                        2 * radius * between
+                    ) ** 2 or (numbers[a] == CARBON and far > close * _SIDE_ON)
                 else:
                     # A carbon atom holds no metal atom beside its own donor.
                     has_donor = numbers[b] == CARBON and numbers[a] in _DONORS

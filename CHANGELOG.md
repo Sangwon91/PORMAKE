@@ -567,6 +567,11 @@ the older decomposer. Please check these points:
 - `decompose` distinguishes split sites of chlorine, bromine and iodine
   from bonded pairs. It no longer joins neighboring bromides around zinc
   or adds bonds across long iodine contacts in disordered crystals.
+- `decompose` keeps both bonds when a metal lies over a pair of bonded donors
+  of the same element, even when one bond is longer. It also checks for overlapping
+  carbon sites when two sides of a carbon triangle are as short as triple bonds.
+- The crystal stability check distinguishes short metal–carbon contacts across
+  a donor from missing bonds at a saturated carbon or in an O–C–C–O chelate.
 - `decompose` no longer infers a direct metal–phosphorus bond across the
   oxygen of a phosphate or phosphonate. This removes four extra Ba–P bonds
   from the rebuilt structure of CEBDOD.
