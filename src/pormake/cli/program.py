@@ -1,8 +1,12 @@
 """The command ``pormake``: find out which command to run, and run it."""
 
 import argparse
+import errno
+import os
+import stat
 import sys
 from collections.abc import Sequence
+from pathlib import Path
 from typing import override
 
 from ..platform.version import package_version
@@ -40,6 +44,38 @@ def main(argv: Sequence[str] | None = None) -> int:
         0 on success, 1 if the command failed. Arguments that cannot be
         parsed end the program with 2, as usual for :mod:`argparse`.
     """
+    if argv is not None:
+        return _run(argv)
+    try:
+        try:
+            return _run(sys.argv[1:])
+        finally:
+            # Help and version exit through argparse with output still buffered.
+            sys.stdout.flush()
+    except OSError as error:
+        if not _closed_pipe(error):
+            raise
+        # Python flushes stdout again at shutdown, even after a failed write.
+        with Path(os.devnull).open("wb") as sink:
+            os.dup2(sink.fileno(), sys.stdout.fileno())
+        return 1
+
+
+def _closed_pipe(error: OSError) -> bool:
+    """Recognize a closed reader, including the Windows error for a pipe."""
+    if isinstance(error, BrokenPipeError):
+        return True
+    # Windows also uses EINVAL for invalid file names.
+    return (
+        sys.platform == "win32"
+        and error.errno == errno.EINVAL
+        and error.filename is None
+        and stat.S_ISFIFO(os.fstat(sys.stdout.fileno()).st_mode)
+    )
+
+
+def _run(argv: Sequence[str]) -> int:
+    """Parse the arguments and run the command in the caller's process."""
     args = _make_parser().parse_args(argv)
     try:
         args.run(args)
