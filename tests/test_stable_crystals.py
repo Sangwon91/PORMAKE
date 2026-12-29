@@ -877,6 +877,7 @@ def test_four_nonmetals_compete_for_one_oxygen(gate, neighbor):
     """A fourth nonmetal is evidence of alternatives, a metal is not."""
     import crystal_checks as checks
 
+    lattice = checks.Lattice.cubic(10)
     symbols = ["O", "C", "C", neighbor]
     points = [[0, 0, 0], *(1.45 * TETRAHEDRON / np.sqrt(3))]
     for extra in ("Zn", "O"):
@@ -889,11 +890,35 @@ def test_four_nonmetals_compete_for_one_oxygen(gate, neighbor):
         if extra == "Zn":
             sites[-1] = ("Zn4", "Zn", sites[-1][2] * 1.25)
             with pytest.raises(checks.Difference, match="omission"):
-                checks._omissions(
-                    checks.Lattice.cubic(10), sites, {}, [0, 1, 2, 4]
-                )
+                checks._omissions(lattice, sites, {}, [0, 1, 2, 4])
         else:
-            checks._omissions(checks.Lattice.cubic(10), sites, {}, [0, 1, 2, 4])
+            checks._omissions(lattice, sites, {}, [0, 1, 2, 3])
+            if neighbor == "P":
+                with pytest.raises(checks.Difference, match="omission of P3"):
+                    checks._omissions(lattice, sites, {}, [0, 1, 2, 4])
+            # The short O–O contact cannot explain a missing carbon.
+            with pytest.raises(checks.Difference, match="omission of C1"):
+                checks._omissions(lattice, sites, {}, [0, 2, 3])
+            sites.append(("Na5", "Na", np.full(3, 0.5)))
+            with pytest.raises(checks.Difference, match="omission"):
+                checks._omissions(lattice, sites, {}, [5])
+
+
+def test_removing_both_hydrogens_has_no_support(gate):
+    """Two alternative P–O–H groups require a hydrogen on the retained O."""
+    import crystal_checks as checks
+
+    sites = [
+        ("O0", "O", [0, 0, 0]),
+        ("H1", "H", [0.082, 0, 0]),
+        ("H2", "H", [-0.082, 0, 0]),
+        ("P3", "P", [0, 0.146, 0.042]),
+        ("P4", "P", [0, 0.146, -0.042]),
+    ]
+    lattice = checks.Lattice.cubic(10)
+    checks._omissions(lattice, sites, {}, [0, 1, 3])
+    with pytest.raises(checks.Difference, match="omission of H"):
+        checks._omissions(lattice, sites, {}, [0, 3])
 
 
 def test_two_waters_cannot_share_a_dioxygen_bond(gate):
@@ -917,7 +942,15 @@ def test_two_waters_cannot_share_a_dioxygen_bond(gate):
                     checks.Lattice.cubic(10), sites, {}, range(count)
                 )
         else:
-            checks._omissions(checks.Lattice.cubic(10), sites, {}, [0, 1, 2])
+            lattice = checks.Lattice.cubic(10)
+            sites.append(("Na6", "Na", np.full(3, 0.5)))
+            for kept in ([0, 1, 2, 6], [3, 4, 5, 6]):
+                checks._omissions(lattice, sites, {}, kept)
+            # Neither dropping both waters nor leaving orphan hydrogens
+            # is explained by an overlap of two complete water molecules.
+            for kept in ([6], [0, 1, 2, 4, 5, 6], [1, 2, 3, 4, 5, 6]):
+                with pytest.raises(checks.Difference, match="omission"):
+                    checks._omissions(lattice, sites, {}, kept)
 
 
 def test_a_metal_beside_a_tetravalent_carbon_needs_the_shared_donor(gate):

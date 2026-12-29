@@ -50,8 +50,8 @@ MAX_LONG_BOND = 2.8
 # angstrom).
 CONTACT_SCALE = 1.35
 
-# For unlike donors the farther one is behind the nearer one when their
-# distances in units of the respective radii differ by more than this factor.
+# For unlike donors or an extended contact the farther one is behind the
+# nearer one when their relative distances differ by more than this factor.
 _BEHIND = 1.05
 # Adjacent carbons held side by side have similar metal–carbon distances.
 _SIDE_ON = 1.10
@@ -236,9 +236,9 @@ def _drop_atoms_behind_others(
 ) -> None:
     """Remove screened neighbors in both directions after testing each metal.
 
-    For two like donors, a metal above their bond can bind both even when
-    it lies nearer one end. Carbon also needs similar distances to rule out
-    the diagonal of a metallacycle.
+    For two like donors in ordinary bonding range, a metal above their bond
+    can bind both even when it lies nearer one end. Carbon also needs similar
+    distances to rule out the diagonal of a metallacycle.
     """
     for i in [i for i in near if metal[i]]:
         behind: list[Copy] = []
@@ -252,7 +252,8 @@ def _drop_atoms_behind_others(
                 if close is None:
                     continue
                 if numbers[a] == numbers[b] and (
-                    numbers[a] == CARBON or numbers[a] in _DONORS
+                    numbers[a] == CARBON
+                    or (numbers[a] in _DONORS and far <= BOND_SCALE)
                 ):
                     # An obtuse angle at a puts the projection beyond a.
                     radius = covalent_radii[numbers[a]]

@@ -69,9 +69,14 @@ changes that are in no commit.
   Each connected group of omitted sites needs evidence in the input. For
   oxygen, four nonmetal neighbors within 0.30 Å beyond the sum of the
   covalent radii indicate competing sites. Metal ions do not count.
+  The oxygen and at least two of its neighbors must remain. This can
+  explain a missing oxygen nearby or a missing hydrogen if another
+  hydrogen stays on that oxygen. It cannot explain a missing carbon.
   A short O–O contact alone can be a real bond. If each oxygen also has
-  two distinct hydrogens, the two waters cannot both be present. This
-  test uses the same 0.12 Å margin as the check for nonmetal bonds.
+  two distinct hydrogens, the two waters cannot both be present. Require
+  one whole water to stay and the other to be omitted with both of its
+  hydrogens. This test uses the same 0.12 Å margin as the check for
+  nonmetal bonds.
   Every crystal stays in the denominator, including refusals. For each kind of MOF
   (finite blocks only, or rods or sheets), subtract the share of accurate builds
   among the unknown MOFs from that in the development sample. Average the differences

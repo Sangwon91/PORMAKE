@@ -831,7 +831,10 @@ peroxide, apply the same projection test without the carbon distance ratio.
 For instance, with V–O distances of 1.68 and 1.88 Å and O–O of 1.37 Å, the
 projection of V lies 0.43 Å from the nearer end of the O–O bond. Discarding
 the farther oxygen on distance ratio alone would lose a side-on contact.
-Geometry alone cannot settle whether both positions occur together in a
+Beyond the ordinary bond limit, keep the distance comparison. For example,
+in HUBQEC the projection falls on the O–O segment even for Mo–O distances
+of 2.45 and 2.71 Å. The second lies in the extended donor range and lacks
+a similarly long partner. Geometry cannot settle whether both positions occur in a
 disordered crystal.
 
 A single short C–C bond can be a triple bond. If two sides of a carbon
@@ -864,7 +867,7 @@ belong to the metal, as in a terminal Zr–H bond of 1.85 Å.
 | `METAL_BOND_SCALE`, `MAX_METAL_BOND` | 1.1, 3.4 | `bonding.py` | Upper limits for two metal atoms, shared with manual cuts through `src/pormake/blocks/metals.py`. For a shared small donor the decomposer also applies the next limits |
 | `BRIDGED_BOND_SCALE`, `MAX_BRIDGED_BOND` | 0.9, 3.0 | `bonding.py` | The same between two metal atoms that share an N, O or F atom. In 1,000 development crystals, the bonds of Mo(V) dimers go up to 0.854 times the radii (2.63 Å). Above them come ions that the shared atom holds together: Zr–Zr from 0.877 and 3.07 Å, V–V from 0.915, W–W from 1.0, and pairs with Na or Mg |
 | `DONOR_BOND_SCALE`, `MAX_LONG_BOND` | 1.28, 2.8 | `bonding.py` | The same between a metal atom and a donor such as N or O. These distances in the bundled blocks have a gap from 1.28 to 1.36 |
-| `_BEHIND` | 1.05 | `bonding.py` | Except for C–C and pairs of like donors, the farther atom lies behind the nearer one above this ratio of distances in units of the respective sums of radii. For carbon behind a donor the ratio is 1. Peroxide and nitrate donors differed by up to a factor of 1.02 in 335 crystals |
+| `_BEHIND` | 1.05 | `bonding.py` | Except for C–C and pairs of like donors within `BOND_SCALE`, the farther atom lies behind the nearer one above this ratio of distances in units of the respective sums of radii. For carbon behind a donor the ratio is 1. Peroxide and nitrate donors differed by up to a factor of 1.02 in 335 crystals |
 | `_SIDE_ON` | 1.10 | `bonding.py` | Largest ratio of the farther to the nearer metal–carbon distance for a side-on pair. All 418 triangles in 23 development crystals lay below it. The largest ratios were 1.063 in a ferrocene ring and 1.053 and 1.058 in copper and silver alkynes. In the test geometries the diagonal gives 1.155 in titanacyclobutane and 1.180 in platinacyclobutane. A beta-agostic titanium ethyl gives 1.169 |
 | `_LENGTH_ERROR` | 0.1 | `listed_bonds.py` | A list of bonds is not used if one of its lengths differs by more (angstrom) from the distance of the two atoms. PORMAKE writes three decimals. A larger error means that the list and the atoms do not belong together, or that the image of an atom is wrong |
 | `CONTACT_SCALE` | 1.35 | `bonding.py` | Contacts up to this are reported as doubtful, not bonded. For two carbon atoms it is 2.05 Å, closer than atoms of different molecules ever are |
@@ -887,7 +890,7 @@ belong to the metal, as in a terminal Zr–H bond of 1.85 Å.
 | `_MAX_COMBINATIONS` | 4096 | `common_symmetry.py` | Equally symmetric combinations that are all compared. Beyond it, one place after the other is improved |
 | `_FAR` | 12 | `disorder.py` | Of equally symmetric arrangements, the one is taken whose disordered atoms are least close to each other, up to this distance (angstrom). The 6 Å between two chlorine atoms of PCN-223 have to count |
 | `_MAX_BRANCHES` | 1000 | `valence.py` | The same for the double bonds of one ligand. Beyond it, the charge is unknown |
-| `MOST_NEIGHBORS` | H 1, B 4, C 4, N 4, O 3, F 1, Cl 4, Br 4, I 4 | `positions.py` | Atoms with more neighbors sit next to several positions of a disordered part. When choosing positions, metal atoms count for N and C except at a terminal acetylide. A B or C with at least two B neighbors can have six neighbors in a cage. Triangular B–B–B and B–B–C faces are allowed. A hydrogen between two overlapping B positions follows the closer one |
+| `MOST_NEIGHBORS` | H 1, B 4, C 4, N 4, O 3, F 1, Cl 4, Br 4, I 4 | `positions.py` | Atoms with more neighbors sit next to several positions of a disordered part. When choosing positions, metal atoms count for N and C except at a terminal acetylide. A B or C can have six neighbors in a cage. Require two triangular faces that share an edge to B and have B at both other corners, with the images matching. Triangular B–B–B and B–B–C faces are allowed. A hydrogen between two overlapping B positions follows the closer one |
 | `_ROUNDS` | 8 | `equal_parts.py` | Two parts are the same if their atoms have the same elements around them up to this many bonds away. Rings and small ligands are not larger |
 | `_SAME_COPY`, `_SAME_FULL_COPY` | 0.1, 0.5 | `crystal.py` | Copies of an atom this close are one atom on a symmetry element. The second value holds for atoms with full occupancy |
 | `_MAX_OPERATIONS` | 192 | `cif_file.py` | No space group has more operations in its usual cell. A file with more is damaged and would only fill the memory |

@@ -317,6 +317,16 @@ def test_contact_between_iodine_molecules_is_not_a_covalent_bond():
     assert pairs == {("I0", "I1"), ("I1", "I2")}
 
 
+def test_projection_alone_does_not_establish_a_long_metal_bond():
+    """Only the nearer oxygen lies in ordinary bonding range of Mo."""
+    # The projection lies on O–O but the farther oxygen is 2.72 Å away.
+    pairs, _ = bonded("MoO2", [(0.17, 2.45, 0), (0, 0, 0), (1.36, 0, 0)])
+    assert pairs == {("Mo0", "O1"), ("O1", "O2")}
+    # Two equally long contacts still get the usual allowance for donors.
+    pairs, _ = bonded("MoO2", [(0.68, 2.61, 0), (0, 0, 0), (1.36, 0, 0)])
+    assert pairs == {("Mo0", "O1"), ("Mo0", "O2"), ("O1", "O2")}
+
+
 @pytest.mark.parametrize(
     "metal,donor,separation,height",
     [("V", "O", 1.4, 1.7), ("Zn", "I", 2.7, 1.9)],

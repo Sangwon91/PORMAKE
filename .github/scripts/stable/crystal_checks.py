@@ -118,7 +118,7 @@ def _is_metal(symbol):
     return Element(symbol).is_metal or symbol in ("Sb", "Te")
 
 
-def _crowded(near, symbols, radii):
+def _crowded(near, symbols, radii, missing):
     """Find overcoordinated sites and pairs of overlapping water molecules.
 
     The hydrogens of two alternative groups can share one carbon. It then
@@ -130,10 +130,11 @@ def _crowded(near, symbols, radii):
 
     Oxygen can bind several metal ions, but four nonmetal neighbors
     require alternatives. Even three are too many when two intact
-    waters would have to share an O–O bond. Require two short O–H
-    bonds on each end so that peroxide and dioxygen still pass.
+    waters would have to share an O–O bond. Require a complete water
+    in place of the missing one. Elsewhere, crowding at oxygen can
+    explain a competing oxygen or hydrogen, never a missing backbone.
     """
-    most = {"C": 4, "N": 4, "O": 3, "F": 1}
+    most = {"C": 4, "N": 4, "F": 1}
     hydrogens = defaultdict(set)
     oxygen_pairs = []
     around = defaultdict(set)
@@ -147,16 +148,41 @@ def _crowded(near, symbols, radii):
             if symbols[j] == "O" and length < radii[i] + radii[j] + 0.12:
                 oxygen_pairs.append((i, j))
         margin = 0 if metal else 0.3
-        if symbols[i] in most and length < radii[i] + radii[j] + margin:
+        if (symbols[i] in most or symbols[i] == "O") and (
+            length < radii[i] + radii[j] + margin
+        ):
             around[i].add(j)
     crowded = [
-        i for i, found in around.items() if len(found) > most[symbols[i]]
+        i
+        for i, found in around.items()
+        if symbols[i] in most and len(found) > most[symbols[i]]
     ]
     evidence = {j for i in crowded for j in (i, *around[i])}
+    return evidence | _oxygen_alternatives(
+        around, hydrogens, oxygen_pairs, symbols, missing
+    )
+
+
+def _oxygen_alternatives(around, hydrogens, oxygen_pairs, symbols, missing):
+    """Identify omitted O and H sites supported by the retained arrangement."""
+    evidence = set()
+    for i, neighbors in around.items():
+        if symbols[i] != "O" or i in missing or len(neighbors) < 4:
+            continue
+        kept = neighbors - missing
+        if len(kept) < 2:
+            continue
+        evidence.update(j for j in neighbors & missing if symbols[j] == "O")
+        if hydrogens[i] & kept:
+            evidence.update(hydrogens[i] & missing)
     for i, j in oxygen_pairs:
         first, second = hydrogens[i], hydrogens[j]
-        if len(first) == len(second) == 2 and first.isdisjoint(second):
-            evidence.update((i, j))
+        if (
+            len(first) == len(second) == 2
+            and {i, *first} <= missing
+            and missing.isdisjoint({j, *second})
+        ):
+            evidence.add(i)
     return evidence
 
 
@@ -193,7 +219,7 @@ def _alternatives(structure, symbols, missing):
     radii = np.array([CovalentRadius.radius[s] for s in symbols])
     lists = structure.get_neighbor_list(2 * max(radii) + 0.3)
     near = [pair for pair in zip(*lists, strict=True) if pair[0] != pair[1]]
-    evidence = _crowded(near, symbols, radii)
+    evidence = _crowded(near, symbols, radii, missing)
     for i, j, _, length in near:
         total = radii[i] + radii[j]
         if length < _closest(symbols[i], symbols[j], total):

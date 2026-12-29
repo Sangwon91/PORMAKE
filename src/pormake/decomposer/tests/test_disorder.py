@@ -1089,6 +1089,21 @@ def test_split_metal_at_an_acetylide(tmp_path, offset):
     assert len(crystal.graph.whole) == 1
 
 
+def test_boron_neighbors_alone_do_not_make_a_cage(tmp_path):
+    """A carbon bound to two separate boron atoms can take only two H."""
+    rows = [
+        ("C1", "C", (0, 0, 0), 1),
+        ("B1", "B", (1.28, 0, 0.9), 1),
+        ("B2", "B", (-1.28, 0, 0.9), 1),
+    ]
+    for k, angle in enumerate(np.radians([-76, 0, 76])):
+        point = (0, 1.09 * np.sin(angle), -1.09 * np.cos(angle))
+        rows.append((f"H{k}", "H", point, 0.667))
+    crystal = read_crystal(write(tmp_path / "a.cif", rows, ["occupancy"]))
+    assert crystal.atoms.symbols.formula.count() == {"C": 1, "B": 2, "H": 2}
+    assert len(crystal.bonds) == 4
+
+
 def test_two_turns_of_a_carborane(tmp_path):
     """Both carbon caps and one complete belt of BH groups must survive."""
     rows = [("C1", "C", (0, 0, 1.8)), ("C2", "C", (0, 0, -1.8))]
