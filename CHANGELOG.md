@@ -545,6 +545,8 @@ the older decomposer. Please check these points:
 
 ### Fixed
 
+- The stability check for deliberate errors now waits for a complete test name.
+  Reading a name while the worker was writing it could stop the measurement.
 - `pormake nets` and the web search now label the count of symmetry edge classes.
   `pormake topology` counts pairs of node types. The numbers and search order are unchanged.
 - Piping `pormake` into a command that stops reading early, such as `head`, no longer
