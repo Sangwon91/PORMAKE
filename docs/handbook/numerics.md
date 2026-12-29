@@ -908,7 +908,15 @@ belong to the metal, as in a terminal Zr–H bond of 1.85 Å.
 | `CH_BOND` | 1.09 | `valence.py` | Length of the bonds to added hydrogen atoms |
 
 The number of missing hydrogen atoms follows from the lengths and angles of the bonds of
-a carbon atom. The limits are in `valence.py`.
+a carbon atom. The limits are in `valence.py`. In a distorted benzene ring, both
+bonds at one corner can be long and the angle small. For example, C92 in
+[UFENAW](https://doi.org/10.1039/D3MA00315A) has bonds of 1.433 and 1.470 Å
+at 114.4 degrees. Its terephthalate ring has a mean bond length of 1.399 Å.
+Count one hydrogen on a carbon with only two neighbors if it lies in a ring
+of six carbons with two or three neighbors each, a mean bond length below
+`_DOUBLE_BOND` (1.42 Å) and a root sum of squared distances from the best
+plane below `_PYRAMID` (0.25 Å, about 0.10 Å per atom in root mean square).
+The six bond vectors must return to the same copy of the starting atom.
 
 Which positions of a disordered crystal are taken together is an integer linear program:
 none that exclude each other, and as many of every site as its occupancy says. The costs
