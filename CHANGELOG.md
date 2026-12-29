@@ -471,6 +471,8 @@ the older decomposer. Please check these points:
   `light({ center, radius })` a page can give one crystal in a row the full detail of the shadows
   while the camera can still show the whole row.
 - `pm.log.start_file_log` and `pm.log.stop_file_log`.
+- A test of MIL-47-V checks that moving the origin of a rod leaves the
+  crystal image of its first atom and the bonds across periods intact.
 - PORMAKE is tested on Windows. The files that it writes are the same on every system, to the
   last byte, and files of yours with letters such as `é` or `Å` are read correctly there.
 - Type information for type checkers (`py.typed`). All functions for nets, building blocks
