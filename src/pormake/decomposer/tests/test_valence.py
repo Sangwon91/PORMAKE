@@ -208,3 +208,68 @@ def test_metal_carbonyls_and_cyanides_lack_nothing():
         "NiCO", [[0, 0, 0], [0, 0, 1.82], [0, 0, 2.97]], cell=[12] * 3, pbc=True
     )
     assert missing_hydrogen(read_crystal(atoms)) == []
+
+
+def test_a_distorted_terephthalate_has_four_ring_hydrogens():
+    # Ring and two carboxyl carbons of UFENAW, relative to C81. At C92
+    # the angle is 114.4 degrees and both C-C distances exceed 1.42 Å.
+    atoms = ase.Atoms(
+        "C8",
+        [
+            [0, 0, 0],
+            [1.15134, -0.06609, -0.85111],
+            [0.99395, 0.62104, -2.14066],
+            [-0.11297, 1.25764, -2.48147],
+            [-1.23014, 1.14879, -1.72984],
+            [-1.20561, 0.67255, -0.44950],
+            [-0.00563, -0.77946, 1.30798],
+            [-0.18994, 1.96421, -3.84103],
+        ],
+        cell=[12] * 3,
+        pbc=True,
+    )
+    atoms.wrap()
+    ring = {
+        m.atom: m for m in missing_hydrogen(read_crystal(atoms)) if m.atom < 6
+    }
+    assert {i: m.count for i, m in ring.items()} == {1: 1, 2: 1, 4: 1, 5: 1}
+    arms = atoms.get_distances(1, [0, 2], mic=True, vector=True)
+    outward = -(arms / np.linalg.norm(arms, axis=1)[:, None]).sum(axis=0)
+    np.testing.assert_allclose(
+        ring[1].directions[0], outward / np.linalg.norm(outward)
+    )
+
+
+def test_a_saturated_ring_keeps_both_hydrogens_on_each_carbon():
+    # Chair conformation, with six C-C bonds of 1.53 Å.
+    angles = np.arange(6) * np.pi / 3
+    xyz = np.column_stack(
+        (1.44 * np.cos(angles), 1.44 * np.sin(angles), [0.26, -0.26] * 3)
+    )
+    atoms = ase.Atoms("C6", xyz, cell=[12] * 3, pbc=True)
+    assert [m.count for m in missing_hydrogen(read_crystal(atoms))] == [2] * 6
+
+
+def test_a_puckered_ring_with_short_bonds_can_have_a_methylene_group():
+    # The atom above the ring has two long single bonds. The short bonds
+    # across the ring bring the mean below 1.42 Å.
+    angles = np.arange(6) * np.pi / 3
+    xyz = np.column_stack(
+        (1.4 * np.cos(angles), 1.4 * np.sin(angles), [0.48, 0, 0, 0, 0, 0])
+    )
+    xyz[3, 0] += 0.16
+    atoms = ase.Atoms("C6", xyz, cell=[12] * 3, pbc=True)
+    assert missing_hydrogen(read_crystal(atoms))[0].count == 2
+
+
+def test_a_zigzag_chain_can_return_to_the_same_label_in_another_cell():
+    # Each end of the repeat has the same long bond. The first atom
+    # has an angle of 112 degrees and should carry two hydrogens.
+    lengths = np.array([1.48, 1.32, 1.39, 1.39, 1.32, 1.48])
+    angles = np.radians([34, -34] * 3)
+    steps = lengths[:, None] * np.column_stack(
+        (np.cos(angles), np.sin(angles), np.zeros(6))
+    )
+    bonds = np.array(graph(f"C C C C C C; {RING}")[1])
+    missing = find_missing_hydrogen(np.full(6, 6), bonds, steps)
+    assert [m.count for m in missing] == [2, 1, 1, 1, 1, 1]

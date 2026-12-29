@@ -542,6 +542,9 @@ the older decomposer. Please check these points:
 - `decompose` keeps the bond types of the input in extracted blocks and when rebuilding
   the crystal. Previously even aromatic rings came back with only single bonds. A new
   bond between blocks takes the type both ends specify, or a single bond if they disagree.
+- `decompose(..., hydrogen="add")` uses the shape of the whole benzene ring
+  when two long bonds meet at a narrow angle. It now adds 48 hydrogen atoms
+  to the twelve terephthalate rings in UFENAW instead of 56.
 - `decompose` refuses damaged rows in CIF atom and typed bond tables and invalid cell values
   or coordinates that could change the structure or stop the calculation.
   A malformed occupancy such as `nan` now names the offending atom in an error.

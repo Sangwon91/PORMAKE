@@ -223,15 +223,25 @@ def _rings_of_carbon(
     open_carbon = {
         i for i, n in enumerate(numbers) if n == CARBON and lacking[i]
     }
-    paths: list[tuple[int, ...]] = [(i,) for i in open_carbon]
-    for _ in range(5):
-        paths = [
+    return sorted({tuple(sorted(p)) for p in _six_rings(near, open_carbon)})
+
+
+def _six_rings(
+    near: Sequence[Sequence[int]], eligible: set[int]
+) -> Iterable[tuple[int, ...]]:
+    """Go around each ring once, starting at its lowest numbered atom."""
+    paths: list[tuple[int, ...]] = [(i,) for i in eligible]
+    while paths:
+        path = paths.pop()
+        if len(path) == 6:
+            if path[1] < path[-1] and path[0] in near[path[-1]]:
+                yield path
+            continue
+        paths.extend(
             (*path, j)
-            for path in paths
             for j in near[path[-1]]
-            if j in open_carbon and j > path[0] and j not in path
-        ]
-    return sorted({tuple(sorted(p)) for p in paths if p[0] in near[p[-1]]})
+            if j in eligible and j > path[0] and j not in path
+        )
 
 
 def _place_double_bonds(
@@ -308,6 +318,39 @@ class MissingHydrogen:
     directions: NDArray[np.float64] | None
 
 
+def _phenyl_carbons(
+    numbers: NDArray[np.integer],
+    near: list[list[int]],
+    vectors: list[list[NDArray[np.float64]]],
+) -> set[int]:
+    """Find short, flat carbon rings even if one corner looks tetrahedral."""
+    eligible = {
+        i
+        for i in np.flatnonzero(numbers == CARBON).tolist()
+        if 2 <= len(near[i]) <= 3 and len(set(near[i])) == len(near[i])
+    }
+    found = set()
+    for ring in _six_rings(near, eligible):
+        if all(len(near[i]) == 3 for i in ring):
+            continue
+        steps = np.array(
+            [
+                vectors[i][near[i].index(j)]
+                for i, j in zip(ring, ring[1:] + ring[:1], strict=True)
+            ]
+        )
+        # A periodic chain can lead to another copy of the starting atom.
+        if not np.allclose(steps.sum(axis=0), 0):
+            continue
+        if np.linalg.norm(steps, axis=1).mean() >= _DOUBLE_BOND:
+            continue
+        points = steps.cumsum(axis=0)
+        spread = np.linalg.svd(points - points.mean(axis=0), compute_uv=False)
+        if spread[-1] < _PYRAMID:
+            found.update(ring)
+    return found
+
+
 def find_missing_hydrogen(
     numbers: NDArray[np.integer],
     bonds: NDArray[np.int64],
@@ -336,20 +379,23 @@ def find_missing_hydrogen(
         vectors[j].append(-vector)
         near[i].append(j)
         near[j].append(i)
+    phenyl = _phenyl_carbons(numbers, near, vectors)
     missing = []
     for atom in np.flatnonzero(numbers == CARBON).tolist():
         others = [int(numbers[j]) for j in near[atom]]
         # The bonds of carbonyl, cyanide and carbide on metal atoms are special.
         if not others or any(is_metal(n) for n in others):
             continue
-        found = _hydrogen_of_carbon(np.array(vectors[atom]), others)
+        found = _hydrogen_of_carbon(
+            np.array(vectors[atom]), others, atom in phenyl
+        )
         if found is not None:
             missing.append(MissingHydrogen(atom, *found))
     return missing
 
 
 def _hydrogen_of_carbon(
-    vectors: NDArray[np.float64], others: list[int]
+    vectors: NDArray[np.float64], others: list[int], phenyl: bool
 ) -> tuple[int, NDArray[np.float64] | None] | None:
     """Return number and directions of the hydrogen atoms carbon lacks."""
     lengths = np.linalg.norm(vectors, axis=1)
@@ -371,7 +417,7 @@ def _hydrogen_of_carbon(
             return None
         middle = -(units[0] + units[1])
         middle /= np.linalg.norm(middle)
-        if angle > _TRIGONAL or heavy.min(initial=9.0) < _DOUBLE_BOND:
+        if phenyl or angle > _TRIGONAL or heavy.min(initial=9.0) < _DOUBLE_BOND:
             return 1, middle[np.newaxis]
         return 2, _pair_across(units, middle)
     if len(others) == 3:
