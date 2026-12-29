@@ -13,7 +13,14 @@ from ase.data import covalent_radii
 from numpy.typing import ArrayLike, NDArray
 
 from ..assembly.contacts import touching_pairs
-from .elements import CARBON, HYDROGEN, OXYGEN, is_metal
+from .elements import (
+    CARBON,
+    HALOGEN_BOND_SCALE,
+    HEAVY_HALOGENS,
+    HYDROGEN,
+    OXYGEN,
+    is_metal,
+)
 from .graph import Cell
 
 # An atom with at least this occupancy is always there.
@@ -94,7 +101,9 @@ class Positions:
     overlaid : set of int
         Atoms that are always there according to the file, which cannot be.
     near : dict
-        For every position the ones around it.
+        For every position the ones close enough to affect the choice.
+        Long contacts between like heavy halogens cannot give a bond or
+        exclude either position.
     """
 
     def __init__(
@@ -138,6 +147,12 @@ class Positions:
             strict=True,
         ):
             ratio = distance / (radii[i] + radii[j])
+            if (
+                ratio > HALOGEN_BOND_SCALE
+                and self.numbers[i] == self.numbers[j]
+                and self.numbers[i] in HEAVY_HALOGENS
+            ):
+                continue
             self.near[i].append(Near(j, (a, b, c), distance, ratio))
 
     def drop(self, i: int, reason: str) -> None:
@@ -184,6 +199,13 @@ class Positions:
 
     def too_short(self, i: int, j: int, ratio: float) -> bool:
         """Return whether two sites overlap even for a multiple bond."""
+        # Two halogens of the same element cannot form a multiple bond.
+        # Even sites listed at full occupancy can be alternatives.
+        if (
+            self.numbers[i] == self.numbers[j]
+            and self.numbers[i] in HEAVY_HALOGENS
+        ):
+            return ratio < MIN_BOND_DISORDERED
         return ratio < MIN_BOND or (
             ratio < MIN_METAL_OXYGEN and self.metal_oxygen(i, j)
         )

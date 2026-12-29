@@ -14,6 +14,12 @@ BORON = 5
 CARBON = 6
 OXYGEN = 8
 PHOSPHORUS = 15
+HEAVY_HALOGENS = frozenset({17, 35, 53})
+
+# An I–I bond in a triiodide can be longer than in I2. Beyond 3.06 Å
+# even two I2 molecules can touch. Keep such contacts out of the bond
+# graph both when choosing sites and when joining the chosen atoms.
+HALOGEN_BOND_SCALE = 1.1
 
 
 def formula(numbers: Iterable[int | np.integer]) -> str:

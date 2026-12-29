@@ -109,3 +109,34 @@ def test_framework_of_unknown_origin_is_refused(info):
     )
     with pytest.raises(ValueError, match="does not come from a builder"):
         pm.find_doubts(framework)
+
+
+def test_nonbonded_hydrogens_can_overlap_inside_one_block():
+    """Two C–H tips almost coincide across the cell face of one rigid block."""
+    for gap in np.random.default_rng(7).uniform(0.5, 0.7, 8):
+        atoms = ase.Atoms(
+            "CHHC",
+            [(1.1, 0, 0), (0, 0, 0), (15 - gap, 0, 0), (13.9 - gap, 0, 0)],
+            cell=[15] * 3,
+            pbc=True,
+        )
+        info = {"doubts": [], "min_contact": 1.0}
+        built = pm.Framework(atoms, [[0, 1], [2, 3]], ["S", "S"], info)
+        warnings = pm.find_doubts(built)
+        assert len(warnings) == 1
+        warning = warnings[0]
+        assert "overlap" in warning
+        assert "H" in warning and "atoms 1 and 2" in warning
+        assert f"{gap:.2f} angstrom" in warning
+        assert built.info["min_contact"] == 1.0
+
+        atoms.positions[2:] -= [1.0, 0, 0]
+        apart = pm.Framework(atoms, [[0, 1], [2, 3]], ["S", "S"], info)
+        assert not pm.find_doubts(apart)
+
+
+def test_molecular_hydrogen_is_not_an_overlap():
+    """A short H₂ bond has no competing attachments to heavier atoms."""
+    atoms = ase.Atoms("H2", [(0, 0, 0), (0.737, 0, 0)], cell=[15] * 3, pbc=True)
+    info = {"doubts": [], "min_contact": 1.0}
+    assert not pm.find_doubts(pm.Framework(atoms, [[0, 1]], ["S"], info))

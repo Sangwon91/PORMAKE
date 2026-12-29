@@ -556,6 +556,12 @@ the older decomposer. Please check these points:
   prints a Python traceback.
 - The examples now explain that `min_contact` excludes bonded pairs and the two ends
   of a bond angle. The calculation is unchanged.
+- `find_doubts` now names overlapping hydrogen atoms inside a rigid block
+  when their separation is shorter than the bond in H₂. The fit between
+  blocks and `min_contact` are unchanged.
+- `decompose` distinguishes split sites of chlorine, bromine and iodine
+  from bonded pairs. It no longer joins neighboring bromides around zinc
+  or adds bonds across long iodine contacts in disordered crystals.
 - `decompose` no longer infers a direct metal–phosphorus bond across the
   oxygen of a phosphate or phosphonate. This removes four extra Ba–P bonds
   from the rebuilt structure of CEBDOD.

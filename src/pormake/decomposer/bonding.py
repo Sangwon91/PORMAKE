@@ -1,8 +1,9 @@
 """Find the bonds of a crystal from the distances between its atoms.
 
-Two atoms are bonded if they are closer than 1.2 times the sum of their covalent
-radii, as everywhere in the package. The bonds of metal atoms to donors such as
-oxygen are softer and may be a little longer. For large metal atoms this limit is so wide
+The usual bond limit is 1.2 times the sum of the covalent radii. For Cl–Cl,
+Br–Br and I–I it is narrower to separate molecules and neighboring halides.
+Bonds from metals to donors such as oxygen are softer and may be a little
+longer. For large metal atoms this limit is so wide
 that it includes the atoms behind the ones they are bonded to, and hydrogen atoms
 may come close to more than one atom. Metal ions that share an oxygen atom can be as
 close as bonded ones. Such pairs are taken out again.
@@ -18,7 +19,15 @@ from numpy.typing import NDArray
 
 from ..assembly.contacts import touching_pairs
 from ..blocks.metals import MAX_METAL_BOND, METAL_BOND_SCALE
-from .elements import CARBON, HYDROGEN, OXYGEN, PHOSPHORUS, is_metal
+from .elements import (
+    CARBON,
+    HALOGEN_BOND_SCALE,
+    HEAVY_HALOGENS,
+    HYDROGEN,
+    OXYGEN,
+    PHOSPHORUS,
+    is_metal,
+)
 from .graph import Cell, Copy, add, subtract
 
 # Atoms closer than this multiple of the sum of their radii are bonded.
@@ -101,7 +110,8 @@ def find_bonds(
     Returns
     -------
     Bonds
-        Every bond once, in the order of the atoms.
+        Every bond once, in the order of the atoms. Longer contacts between
+        heavy halogens are recorded separately like other close contacts.
     """
     numbers = np.asarray(numbers)
     radii = covalent_radii[numbers]
@@ -127,6 +137,8 @@ def find_bonds(
         )
         if both:
             is_bond = ratio <= METAL_BOND_SCALE and distance <= MAX_METAL_BOND
+        elif numbers[i] == numbers[j] and numbers[i] in HEAVY_HALOGENS:
+            is_bond = ratio <= HALOGEN_BOND_SCALE
         else:
             is_bond = ratio <= BOND_SCALE or (
                 to_donor

@@ -1009,3 +1009,36 @@ def test_a_shortened_site_list_counts_only_distinct_names(n):
     if n > 6:
         expected += f" and {n - 6} more"
     assert sites.names_of([0, 0, *range(n), 1]) == expected
+
+
+@pytest.mark.parametrize(
+    "element, split, molecule",
+    [("Cl", 1.45, 1.99), ("Br", 1.60, 2.28), ("I", 1.90, 2.67)],
+)
+def test_split_halogen_sites_are_not_dihalogen_molecules(
+    tmp_path, element, split, molecule
+):
+    """Two full sites far shorter than a single bond describe only one atom."""
+    sites = [(0, 0, 0), (split, 0, 0), (0, 5, 0), (molecule, 5, 0)]
+    for order in (range(4), reversed(range(4))):
+        rows = [(f"{element}{i}", element, sites[i]) for i in order]
+        crystal = read_crystal(write(tmp_path / "halogen.cif", rows, []))
+        assert len(crystal.atoms) == 3
+        assert sum(entry.count for entry in crystal.set_aside) == 1
+        assert np.linalg.norm(crystal.bond_vectors, axis=1) == pytest.approx(
+            [molecule], abs=0.001
+        )
+
+
+def test_long_iodine_contact_cannot_displace_the_major_site(tmp_path):
+    """A 3.24 Å contact would close a fictitious I–C–I triangle."""
+    sites = [
+        ("C1", "C", (0, 0, 0), 1),
+        ("I1", "I", (2.1, 0, 0), 1),
+        ("I2", "I", (-0.4, 2.06, 0), 0.8),
+        ("I3", "I", (-1.8, 1.08, 0), 0.2),
+    ]
+    path = write(tmp_path / "sites.cif", sites, ["occupancy"])
+    crystal = read_crystal(path)
+    assert set(crystal.labels) == {"C1", "I1", "I2"}
+    assert len(crystal.bonds) == 2

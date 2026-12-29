@@ -293,3 +293,25 @@ def test_long_bonds_to_donors(metal, distance, is_bond):
     pairs, found = bonded([metal, "O"], [(0, 0, 0), (distance, 0, 0)])
     assert bool(pairs) == is_bond
     assert bool(found.contacts) != is_bond
+
+
+def test_bromides_on_one_zinc_are_not_bonded_to_each_other():
+    """Both 2.35 Å Zn–Br bonds survive a narrow Br–Zn–Br angle."""
+    height = np.sqrt(2.35**2 - 1.4**2)
+    pairs, _ = bonded("ZnBr2", [(0, height, 0), (-1.4, 0, 0), (1.4, 0, 0)])
+    assert pairs == {("Zn0", "Br1"), ("Zn0", "Br2")}
+
+
+def test_contact_between_iodine_molecules_is_not_a_covalent_bond():
+    """Two I2 molecules touch across a cell face. A triiodide stays intact."""
+    pairs, found = bonded(
+        "I4", [(1.6, 0, 0), (4.3, 0, 0), (10.7, 0, 0), (13.4, 0, 0)]
+    )
+    assert pairs == {("I0", "I1"), ("I2", "I3")}
+    assert len(found.contacts) == 1
+    i, j, image, distance = found.contacts[0]
+    assert (i, j, image) == (0, 3, (-1, 0, 0))
+    assert distance == pytest.approx(3.2)
+
+    pairs, _ = bonded("I3", [(-2.9, 0, 0), (0, 0, 0), (2.9, 0, 0)])
+    assert pairs == {("I0", "I1"), ("I1", "I2")}

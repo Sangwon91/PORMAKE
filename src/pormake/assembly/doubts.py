@@ -19,6 +19,7 @@ from .contacts import (
     closest_contact,
     closest_pair,
     has_room,
+    touching_pairs,
 )
 from .framework import Framework, bond_images_of, check_framework
 from .owners import Owners, blocks_of, find_owners
@@ -30,6 +31,9 @@ NO_ROOM = "is too small for its atoms"
 # (angstrom) between the hydrogen atom and the one that it is not bonded to.
 _HYDROGEN_BONDED = frozenset({"N", "O", "F"})
 _MIN_HYDROGEN_BOND = 1.5
+
+# Even the bond in molecular hydrogen is this long (angstrom).
+_H2_LENGTH = 0.74
 
 
 class _Contacting(NamedTuple):
@@ -64,6 +68,9 @@ def find_doubts(framework: Framework) -> list[str]:
         The comparison counts the elements bonded to each atom. It cannot
         distinguish, for example, cis and trans positions of the same donors
         around a single metal atom.
+        If no overlap was found between blocks, check hydrogen atoms
+        attached to heavier atoms even within a block. Report the closest
+        pair if their separation is shorter than the bond in H2.
         An empty list means no problems were found.
         The builders log these same messages as warnings (for
         :meth:`PeriodicBuilder.build_all <pormake.rods_sheets.periodic_builder.PeriodicBuilder.build_all>`,
@@ -86,7 +93,37 @@ def find_doubts(framework: Framework) -> list[str]:
     is_said = any(NO_ROOM in doubt for doubt in doubts)
     if info["min_contact"] < CLASH_FRACTION and not is_said:
         doubts.insert(0, describe_overlap(framework))
+    elif not is_said and (warning := _hydrogen_overlap(framework)):
+        doubts.insert(0, warning)
     return doubts
+
+
+def _hydrogen_overlap(framework: Framework) -> str | None:
+    """Name the closest pair of attached hydrogens closer than in H2, if any.
+
+    The fit between blocks cannot see a clash inside a rigid linker. Check
+    the finished positions separately so such a clash cannot steer the fit.
+    """
+    atoms = framework.atoms
+    cell = cell_of(atoms)
+    if not len(framework.bonds) or not has_room(len(atoms), cell):
+        return None
+    bonds = np.asarray(framework.bonds, dtype=int)
+    hydrogen = atoms.numbers[bonds] == 1
+    attached = np.unique(bonds[hydrogen & ~hydrogen[:, ::-1]])
+    if len(attached) < 2:
+        return None
+    first, second, distances, _ = touching_pairs(
+        atoms.positions[attached], cell, np.full(len(attached), _H2_LENGTH / 2)
+    )
+    if not distances.size:
+        return None
+    k = np.lexsort((second, first, distances.round(6)))[0]
+    return (
+        f"Hydrogen atoms {attached[first[k]]} and "
+        f"{attached[second[k]]} overlap at {distances[k]:.2f} angstrom. "
+        "Check their positions in the original structure."
+    )
 
 
 def describe_overlap(framework: Framework) -> str:
