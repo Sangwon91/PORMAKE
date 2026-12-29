@@ -82,7 +82,8 @@ LIMITS = {
         "jobs that did not": NONE,
         "coverage in %": AtLeast(95),
         "errors put in": AtLeast(200),
-        "errors found in %": AtLeast(90),
+        "errors found in %": AtLeast(80),
+        "missed errors that change a structure in %": AtMost(2),
     },
     7: {
         "pieces of old code": AtLeast(38),
