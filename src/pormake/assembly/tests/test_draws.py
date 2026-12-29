@@ -47,7 +47,6 @@ def count(sizes, share, seed=1):
     [
         ([10, 20, 30], "10%", [1, 2, 3]),
         ([8, 16], "10%", [1, 1]),  # 0.8 and 1.6, which are 2.4 together
-        ([3, 4, 0], "100%", [3, 4, 0]),
         ([1, 99], "50%", [0, 50]),  # both have half a linker left
     ],
 )
@@ -57,6 +56,12 @@ def test_every_type_gives_its_share(sizes, share, expected):
     for each in counts:
         assert sum(each) == sum(expected)
         assert np.abs(np.subtract(each, expected)).max() <= 1
+
+
+def test_a_type_without_linkers_left_gives_none():
+    amounts = dict.fromkeys([(0, 0), (0, 1), (0, 2)], "100%")
+    drawn = draw_linkers(net_of([3, 4, 2]), amounts, without=[7, 8])
+    assert drawn == list(range(7))
 
 
 def test_a_larger_amount_contains_the_smaller_one():
@@ -82,6 +87,16 @@ def test_linkers_that_go_anyway_change_no_other_lot():
 def test_what_is_no_amount_is_refused(amount):
     with pytest.raises(ValueError, match="'10%'"):
         draw_linkers(net_of([5]), {(0, 0): amount})
+
+
+def test_a_type_that_the_net_lacks_is_refused(tbo):
+    """No linker was drawn, and nothing said why."""
+    net, bbs = tbo
+    message = r"tbo has no edge type \(1, 0\)\. It has \(0, 1\), -1$"
+    with pytest.raises(ValueError, match=message):
+        draw_linkers(net, {(0, 1): 1, (1, 0): 1})
+    with pytest.raises(ValueError, match=r"no node type 2\. It has 0, 1$"):
+        draw_nodes(net, bbs, {2: 1})
 
 
 # Nodes, on a net with two types: of three edges and of four.

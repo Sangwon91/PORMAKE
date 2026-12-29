@@ -101,7 +101,8 @@ def draw_linkers(
     Raises
     ------
     ValueError
-        If an amount is neither a whole number nor a share up to 100%.
+        If the net lacks one of the types, or an amount is neither a whole
+        number nor a share up to 100%.
 
     Examples
     --------
@@ -117,6 +118,7 @@ def draw_linkers(
     check_type(
         amounts, Mapping, 'a dictionary such as {(0, 0): "25%"} as amounts'
     )
+    _refuse_unknown(amounts, _linker_types(topology), "edge", topology)
     chance = random.Random(seed)
     # Python promises the same sequence for random() alone, not for sample().
     lots = {i: chance.random() for i in topology.edge_indices.tolist()}
@@ -182,7 +184,8 @@ def draw_nodes(
     Raises
     ------
     ValueError
-        If an amount is neither a whole number nor a share up to 100%.
+        If the net lacks one of the types, or an amount is neither a whole
+        number nor a share up to 100%.
     """
     check_slots(topology, bbs)
     check_type(amounts, Mapping, "a dictionary such as {0: 2} as amounts")
@@ -248,6 +251,9 @@ def draw_among_nodes(
     endless : collection of int
         The slots that hold rods and sheets.
     """
+    _refuse_unknown(
+        amounts, topology.unique_node_types.tolist(), "node", topology
+    )
     chance = random.Random(seed)
     lots = {i: chance.random() for i in topology.node_indices.tolist()}
     types = topology.node_types.tolist()
@@ -275,6 +281,31 @@ def draw_among_nodes(
             drawn[node_type].append(unit)
     counts_of = {node_type: len(units) for node_type, units in pools.items()}
     return Drawn(drawn, counts_of)
+
+
+def _linker_types(topology: Topology) -> list[LinkerType]:
+    """Return the types of the edges of a net, and then their classes."""
+    edges = topology.edge_indices
+    pairs = {
+        (first, second) for first, second in topology.edge_types[edges].tolist()
+    }
+    classes = set(topology.node_types[edges].tolist())
+    return [*sorted(pairs), *sorted(classes, reverse=True)]
+
+
+def _refuse_unknown[Name](
+    asked: Iterable[Name],
+    present: Collection[Name],
+    what: str,
+    topology: Topology,
+) -> None:
+    """Refuse types that a net lacks: nothing would be drawn, and nobody told."""
+    for each in asked:
+        if each not in present:
+            names = ", ".join(map(str, present))
+            raise ValueError(
+                f"{topology.name} has no {what} type {each}. It has {names}"
+            )
 
 
 def in_a_row[Name](
