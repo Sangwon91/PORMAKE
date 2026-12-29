@@ -184,6 +184,15 @@ gives: a file without a space group gives every node a type of its own.
 The linkers become as alike as their shape allows, for
 [a limited price](numerics.md#equivalent-linkers-and-nodes).
 
+On a slightly distorted net, two shifts can each fit the nodes while their sum
+does not. Before using shifts to group equivalent nodes, `nets/operations.py`
+drops the least accurate shifts until every sum is present. It then checks the
+rotations. Two rotations together can leave a fractional shift that must also
+be present. The check uses fractions of a cell with the number of nodes as
+denominator, since averaging a permutation cancels the node positions.
+`nets/tests/test_operations.py` checks the products on the slots of distorted
+supercells of `pcu`.
+
 With `optimize_orientation=False`, the `Locator` finds one fit per node, and the net is
 assembled once, without the shift of the nodes and the choice of the twist. A custom
 locator has the same effect, because it has the last word on how blocks are oriented. See
