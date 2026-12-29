@@ -70,7 +70,10 @@ Edges given by endpoints or centers keep their own numbering.
 | `_LARGEST_ERROR` | 0.25 | `src/pormake/nets/group_names.py` | How far the product of two operations may be from a third one and a lattice vector, in edges of the primitive cell. The vector is then clear, and everything after it is exact, so this value cannot choose between two names |
 
 `Topology.check_edge_zerosum` accepts an edge whose two half vectors cancel within
-1e-3.
+1e-3 per component (`_VECTOR_TOLERANCE` in `src/pormake/nets/net_slots.py`). For an
+edge to a node's own image, `Topology.update_properties` uses the same tolerance
+for the displacement from each end back to the midpoint. Even on a very short
+edge the two connections must point in opposite directions along the edge.
 
 ## Placing nodes and scaling
 
