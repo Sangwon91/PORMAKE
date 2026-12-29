@@ -3,9 +3,11 @@
 import ase.io
 import numpy as np
 import pytest
+from ase.io.cif import parse_cif
 from pymatgen.core import Structure
 
 from pormake.platform.cif import Bond, cif_path, write_cif, write_molecule_cif
+from pormake.platform.local_structure import LocalStructure
 
 CELL = [[8.0, 0.0, 0.0], [1.0, 9.0, 0.0], [0.0, 2.0, 10.0]]
 SYMBOLS = ["Zn", "O", "C"]
@@ -181,3 +183,13 @@ def test_a_molecule_has_two_angstroms_to_the_walls(tmp_path, center):
     np.testing.assert_allclose(cell.get_center_of_mass(), [3, 3, 3], atol=1e-5)
     # Fractional coordinates are printed to five decimal places.
     assert cell.get_distance(0, 1) == pytest.approx(2, abs=6e-5)
+
+
+def test_the_center_of_a_slot_has_one_bond_to_each_point(tmp_path):
+    """It was bonded to itself as well."""
+    slot = LocalStructure([[1, 0, 0], [0, 1, 0], [-1, -1, 0]], [0, 1, 2])
+    slot.write_cif(tmp_path / "slot.cif")
+    (block,) = parse_cif(str(tmp_path / "slot.cif"))
+    ends = block["_geom_bond_atom_site_label_2"]
+    assert block["_geom_bond_atom_site_label_1"] == ["He0"] * 3
+    assert [label[-1] for label in ends] == ["1", "2", "3"]

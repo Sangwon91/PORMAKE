@@ -226,3 +226,52 @@ def read_bond_types(
             ", ".join(map(repr, unknown)),
         )
     return words
+
+
+def read_block_bonds(
+    bonds: ArrayLike,
+    bond_types: Iterable[object] | None,
+    n_atoms: int,
+    owner: str,
+) -> tuple[NDArray[np.int64], list[str]]:
+    """Return the bonds of a molecule, a rod or a sheet after checking them.
+
+    Unlike in a crystal, no atom has a bond to another copy of itself, and two
+    atoms have one bond. Both would end up in a file, and in every structure.
+
+    Parameters
+    ----------
+    bonds, n_atoms, owner
+        As for :func:`read_bonds`.
+    bond_types
+        As for :func:`read_bond_types`.
+
+    Raises
+    ------
+    ValueError
+        If the bonds or their types are refused by these functions, an atom is
+        bonded to itself, or the same bond has two types.
+    """
+    pairs = read_bonds(bonds, n_atoms, owner)
+    types = read_bond_types(bond_types, len(pairs), owner)
+    loops = np.flatnonzero(pairs[:, 0] == pairs[:, 1])
+    if loops.size:
+        raise ValueError(
+            f"{owner}: bond {loops[0]} joins the atom {pairs[loops[0], 0]} to "
+            "itself"
+        )
+    refuse_two_types(pairs, types, owner)
+    return pairs, types
+
+
+def refuse_two_types(
+    pairs: NDArray[np.int64], types: Iterable[str], owner: str
+) -> None:
+    """Raise a ``ValueError`` if a bond is listed again with another type."""
+    first: dict[tuple[int, int], str] = {}
+    for (i, j), name in zip(np.sort(pairs).tolist(), types, strict=True):
+        if first.setdefault((i, j), name) != name:
+            raise ValueError(
+                f"{owner}: the bond between the atoms {i} and {j} is listed as "
+                f"{first[i, j]} and as {name}"
+            )

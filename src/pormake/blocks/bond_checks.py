@@ -9,6 +9,7 @@ import numpy as np
 from ase.data import covalent_radii
 from numpy.typing import NDArray
 
+from ..platform.input_checks import refuse_two_types
 from ..platform.log import logger
 
 # A bond inside a block may be this many times as long as the sum of the
@@ -44,17 +45,14 @@ def drop_repeated_bonds(
     ValueError
         If the same bond has two types.
     """
-    first: dict[tuple[int, int], int] = {}
+    pairs = bonds.reshape(-1, 2)
+    refuse_two_types(pairs, types, name)
+    seen: set[tuple[int, int]] = set()
     kept = []
-    for k, (i, j) in enumerate(np.sort(bonds.reshape(-1, 2)).tolist()):
-        same = first.setdefault((i, j), k)
-        if types[same] != types[k]:
-            raise ValueError(
-                f"{name}: the bond between the atoms {i} and {j} is listed as "
-                f"{types[same]} and as {types[k]}"
-            )
-        if same == k or 0 in atoms.numbers[[i, j]]:
+    for k, (i, j) in enumerate(np.sort(pairs).tolist()):
+        if (i, j) not in seen or 0 in atoms.numbers[[i, j]]:
             kept.append(k)
+        seen.add((i, j))
     return bonds[kept], [types[k] for k in kept]
 
 

@@ -157,7 +157,7 @@ class LocalStructure:
             Destination path for the CIF file.
         """
         atoms = ase.Atoms("He") + self.atoms
-        bonds = [(0, i) for i in range(len(atoms))]
+        bonds = [(0, i) for i in range(1, len(atoms))]
         bond_types = ["S" for _ in bonds]
 
         write_molecule_cif(filename, atoms, bonds, bond_types)
