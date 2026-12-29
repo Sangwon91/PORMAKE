@@ -311,6 +311,26 @@ def test_update_properties_refuses_a_broken_neighbor_list(database, damage):
         topo.update_properties()
 
 
+@pytest.mark.parametrize("reverse", [False, True])
+def test_both_images_of_an_edge_need_a_connection(database, reverse):
+    """Node 0 sees the center of edge 3 half a cell above and below."""
+    topo = make_topology(database, "pcu")
+    above, below = topo.neighbor_list[0][-2:]
+    assert above.index == below.index == 3
+    np.testing.assert_allclose(above.distance_vector, [0, 0, 0.5])
+    np.testing.assert_allclose(below.distance_vector, [0, 0, -0.5])
+    if reverse:
+        topo.neighbor_list[3].reverse()
+    topo.update_properties()
+    assert topo.neighbor_list[0][-2:] == [above, below]
+
+    below.distance_vector = above.distance_vector.copy()
+    assert topo.check_coordination_numbers() and topo.check_edge_zerosum()
+    with pytest.raises(NetConnectivityError, match=r"pcu.*node 0.*edge 3"):
+        topo.update_properties()
+    assert not topo.check_validity()
+
+
 def test_layers_can_be_lowered_to_a_subgroup():
     """Symmetry reduction works on the 3D cell of a layer."""
     hcb = Topology.from_net(rcsr_nets()["hcb"])

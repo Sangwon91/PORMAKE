@@ -20,6 +20,8 @@ from ..platform.local_structure import (
 from .neighbor_list import Neighbor, NeighborList
 from .net import NetConnectivityError
 
+_VECTOR_TOLERANCE = 1e-3
+
 
 class NetSlots:
     """The nodes and edges of a net that building blocks can fill.
@@ -52,7 +54,8 @@ class NetSlots:
         Raises
         ------
         NetConnectivityError
-            If the neighbor list does not match ``atoms``.
+            If the neighbor list does not match ``atoms`` or a node lacks
+            a connection to either end of an edge to its own image.
         """
         self._validate()
         self.calculate_properties()
@@ -61,11 +64,8 @@ class NetSlots:
         """Read the names, and refuse neighbors that do not match ``atoms``."""
         self.name: str = self.atoms.info["name"]
         self.spacegroup: str = self.atoms.info["spacegroup"]
-        if not self.check_validity():
-            raise NetConnectivityError(
-                f"net {self.name}: the neighbor list does not match the "
-                "coordination numbers"
-            )
+        if reason := self._connectivity_error():
+            raise NetConnectivityError(f"net {self.name}: {reason}")
 
     def check_coordination_numbers(self) -> bool:
         """Verify each slot's neighbor count matches its expected CN.
@@ -96,7 +96,7 @@ class NetSlots:
                 for e in np.flatnonzero(self.atoms.get_tags() < 0)
             )
         ]
-        return bool((np.abs(sums) < 1e-3).all())
+        return bool((np.abs(sums) < _VECTOR_TOLERANCE).all())
 
     def check_validity(self) -> bool:
         """Check that the connectivity is self-consistent.
@@ -104,10 +104,46 @@ class NetSlots:
         Returns
         -------
         bool
-            ``True`` only if both ``check_coordination_numbers`` and
-            ``check_edge_zerosum`` pass.
+            ``True`` if neighbor counts agree, edges are centered and a
+            node lists both directions of each edge to its own image.
         """
-        return self.check_coordination_numbers() and self.check_edge_zerosum()
+        return self._connectivity_error() is None
+
+    def _connectivity_error(self) -> str | None:
+        """Return the first inconsistency in the neighbor list."""
+        if not self.check_coordination_numbers():
+            return "the neighbor list does not match the coordination numbers"
+        if not self.check_edge_zerosum():
+            return "the neighbor list does not match the edge midpoints"
+        for edge in np.flatnonzero(self.atoms.get_tags() < 0):
+            first, second = self.neighbor_list[edge]
+            if first.index != second.index:
+                continue
+            vectors = [
+                n.distance_vector
+                for n in self.neighbor_list[first.index]
+                if n.index == edge
+            ]
+            # The node may list the two images in either order. Each end
+            # must have its own connection pointing back to the midpoint.
+            if len(vectors) == 2:
+                a, b = vectors
+                u, v = first.distance_vector, second.distance_vector
+                if a @ u > 0:
+                    a, b = b, a
+                if (
+                    a @ u < 0 < b @ u
+                    and b @ v < 0 < a @ v
+                    and (np.abs(a + u) < _VECTOR_TOLERANCE).all()
+                    and (np.abs(b + v) < _VECTOR_TOLERANCE).all()
+                ):
+                    continue
+            return (
+                f"node {first.index} must list edge {edge} twice, once in "
+                "each direction, with displacements opposite to those "
+                "at the edge center"
+            )
+        return None
 
     def calculate_properties(self) -> None:
         """Derive cached node/edge indices, types, and counts.
