@@ -498,3 +498,37 @@ def test_a_larger_cell_that_fails_does_not_undo_the_smaller_one(
     found = builder.build(net, bbs)
     assert len(tried) == 2
     np.testing.assert_allclose(found.atoms.positions, expected.atoms.positions)
+
+
+def test_strand_error_describes_the_given_cell(builder, database):
+    """A rod fits the count in rob, even if the smaller cell takes only four arms."""
+    net = database.get_topo("rob")
+    block = database.get_bb("R5")
+    assert find_strands(net)[-1,] == (block.n_connection_points,) == (8,)
+    with pytest.raises(PeriodicBuildError) as failure:
+        builder.build_by_type(
+            net, {0: block}, {-1: block, -2: database.get_bb("E14")}
+        )
+    assert "4 bonds per period" not in str(failure.value)
+
+
+def test_sheet_needs_exactly_as_many_points_as_the_layer(builder, database):
+    """A rod can repeat along a strand, but a sheet must fill its layer once."""
+    net = database.get_topo("rob")
+    block = database.get_bb("Zn2-bdc2")
+    assert find_strands(net, periodicity=2)[-2,] == (4,)
+    with pytest.raises(PeriodicBuildError, match=r"sheet.*exactly 4"):
+        builder.build_by_type(
+            net, {0: block}, {-2: block, -1: database.get_bb("dabco")}
+        )
+
+
+def test_text_cannot_allow_mirror_images(builder, database):
+    """A nonempty string such as 'false' would allow a change of handedness."""
+    with pytest.raises(TypeError, match="mirror=True or mirror=False"):
+        builder.build_by_type(
+            layer("sql", TETRAGONAL, 1.0, 4, (0.0, 0.0, 0.0)),
+            {0: database.get_bb("Al-MIL-53")},
+            {(0, 0): database.get_bb("E1")},
+            mirror="false",
+        )

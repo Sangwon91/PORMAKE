@@ -150,7 +150,13 @@ class OnStrands(Arranger):
         offered = _n_bonds(self.net, self.bbs, slots, self.strand_edges)
         n = block.n_connection_points
         times, rest = divmod(offered, n)
-        if rest or (times > 1 and block.periodicity > 1):
+        if block.periodicity == 2 and n != offered:
+            raise PeriodicBuildError(
+                f"{block.name} has {n} connection points per period, but a "
+                f"sheet on {self.name} through node slot {slots[0]} needs "
+                f"exactly {offered}, one for each bond of the layer"
+            )
+        if rest:
             raise PeriodicBuildError(
                 f"{block.name} has {n} connection points per period, but the "
                 f"strand of {self.name} through node slot {slots[0]} has "

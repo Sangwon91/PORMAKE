@@ -539,6 +539,17 @@ the older decomposer. Please check these points:
 
 ### Fixed
 
+- `decompose` keeps the bond types of the input in extracted blocks and when rebuilding
+  the crystal. Previously even aromatic rings came back with only single bonds. A new
+  bond between blocks takes the type both ends specify, or a single bond if they disagree.
+- `decompose` refuses damaged rows in CIF atom and typed bond tables and invalid cell values
+  or coordinates that could change the structure or stop the calculation.
+- The functions that draw blocks refuse unknown slot numbers, and `find_strands` refuses
+  unknown node types. Invalid positions and neighbor cutoffs are rejected before use.
+- `PeriodicBuilder` refuses strings such as `mirror="false"`. When a rod fails to fit,
+  it reports the problem in the cell supplied by the caller. A sheet needs exactly
+  one connection point per bond of the layer.
+
 - Damaged files of building blocks are refused with the number of the wrong line. Before, a file
   with fewer atoms than its first line says was read without a word, and other slips ended in
   errors of Python such as `KeyError`. A block without atoms or a bond with an index that no atom

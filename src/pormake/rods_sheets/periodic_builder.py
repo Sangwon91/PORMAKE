@@ -53,7 +53,10 @@ on strands, are left to :mod:`~pormake.rods_sheets.mixed_nets`.
 
 import math
 from collections.abc import Mapping, Sequence
+from types import NoneType
 from typing import NamedTuple, TypedDict, Unpack
+
+import numpy as np
 
 from ..assembly.builder import MAX_ENLARGED_ATOMS, Builder
 from ..assembly.capping import find_stand_ins
@@ -68,6 +71,7 @@ from ..nets.net import NetDescription, NetEdge, NetNode
 from ..nets.repeats import repeat
 from ..nets.topology import Topology
 from ..platform.ase_values import cell_of
+from ..platform.input_checks import check_type
 from ..platform.log import logger
 
 # Whoever builds needs the error as well.
@@ -297,6 +301,8 @@ class PeriodicBuilder:
 
         Raises
         ------
+        TypeError
+            If ``mirror`` is neither a boolean nor ``None``.
         PeriodicBuildError
             If the blocks do not suit the net, have no common period, leave
             connection points unpaired or cannot be joined without large gaps or
@@ -349,6 +355,8 @@ class PeriodicBuilder:
 
         Raises
         ------
+        TypeError
+            If ``mirror`` is neither a boolean nor ``None``.
         PeriodicBuildError
             See :meth:`build`. Also raised if the time limit expires.
         """
@@ -365,6 +373,11 @@ class PeriodicBuilder:
     ) -> list[Framework]:
         """Return the frameworks for :meth:`build` and :meth:`build_all`."""
         check_slots(topology, bbs)
+        check_type(
+            options.mirror,
+            (bool, np.bool_, NoneType),
+            "mirror=True or mirror=False",
+        )
         refuse_defects(bb for bb in bbs if isinstance(bb, BuildingBlock))
         for block in bbs:
             if block is not None and block.has_several_bonds:
