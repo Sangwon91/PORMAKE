@@ -1,5 +1,7 @@
 """Building in the crystal itself: all of its nets, layers, turns and twists."""
 
+from dataclasses import replace
+
 import ase
 import ase.build
 import numpy as np
@@ -14,6 +16,7 @@ from pormake.assembly.fits import mirror_gain
 from pormake.assembly.owners import blocks_of
 from pormake.blocks.periodic_block import rotation
 from pormake.decomposer import DecompositionError
+from pormake.decomposer.whole_crystal import _own_rod
 
 from .reference_crystals import ANSWERS, crystals, taken_apart
 
@@ -395,6 +398,30 @@ def test_staggered_layers_stay_above_the_pores(flat_layers, database):
     thirds = 3 * offsets
     np.testing.assert_allclose(thirds, np.rint(thirds), atol=0.02)
     assert (np.rint(thirds) % 3).any()
+
+
+@pytest.mark.parametrize("fraction", [0.25, 0.5])
+def test_the_origin_of_a_rod_does_not_choose_its_period(fraction):
+    """Moving the representative must leave the first atom in its crystal image."""
+    net = taken_apart("MIL-47-V").frameworks[0]
+    unit, member = next(pair for pair in net.units if pair[0].is_periodic)
+    fragment = net.network.part.fragments[member.fragment]
+    shift = fraction * unit.block.lattice[0]
+    moved = replace(unit, block=unit.block.transformed(np.eye(3), shift))
+    rod = _own_rod(net.crystal, fragment, moved, member).block
+
+    # In MIL-47 the period is longer than twice the longest bond. Each bond
+    # must still reach the nearest image, even across the end of the period.
+    first, second = rod.bonds.T
+    vectors = rod.atoms.positions[second] - rod.atoms.positions[first]
+    nearest, _ = find_mic(vectors, rod.atoms.cell, rod.atoms.pbc)
+    np.testing.assert_allclose(rod.bond_vectors, nearest, atol=1e-8)
+    atoms = net.crystal.atoms
+    anchor = member.atoms[0]
+    expected = (
+        atoms.positions[anchor] + fragment.cell_of[anchor] @ atoms.cell.array
+    )
+    np.testing.assert_allclose(rod.atoms.positions[0], expected, atol=1e-8)
 
 
 def test_a_layer_of_rods_is_built(database):
