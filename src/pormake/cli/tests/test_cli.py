@@ -201,6 +201,19 @@ def test_nets_are_listed_by_connection_points(capsys):
     assert capsys.readouterr().out == "0 nets whose nodes have 47 neighbors\n"
 
 
+def test_net_search_counts_symmetry_classes_and_topology_counts_pairs(capsys):
+    """In bnn, edges within the honeycomb and between layers both join 0 to 0."""
+    assert cli.main(["nets", "5", "--periodicity", "3"]) == 0
+    table = capsys.readouterr().out
+    assert "symmetry edge classes" in table.splitlines()[1]
+    assert re.search(r"(?m)^ +bnn +5 +2 +3 directions$", table)
+
+    assert cli.main(["topology", "bnn", "--fits", "0"]) == 0
+    description = capsys.readouterr().out
+    assert "# of edge types: 1" in description
+    assert "Edge type: (0, 0)" in description
+
+
 @pytest.fixture
 def few_nets(tmp_path, monkeypatch):
     """Let the commands know three nets only.

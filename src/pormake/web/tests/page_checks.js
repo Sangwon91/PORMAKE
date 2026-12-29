@@ -140,7 +140,7 @@ function normalAnswer({ path, body }) {
   if (path === "/api/topologies" && !body) return { names: ["one", "two"] };
   if (path.startsWith("/api/topologies/search")) {
     const nets = body.coordination_numbers.length === 2 ? ["two", "three"] : [];
-    return { nets: nets.map((name) => ({ name, coordination_numbers: [3, 4], n_edge_types: 1, periodicity: 3 })), is_complete: false };
+    return { nets: nets.map((name, i) => ({ name, coordination_numbers: [3, 4], n_edge_types: i + 1, periodicity: 3 })), is_complete: false };
   }
   if (path.startsWith("/api/topologies/ranking")) {
     if (body.blocks.includes("N9")) return [{ error: "The search failed." }];
@@ -852,6 +852,8 @@ const CHECKS = {
     $("blocks-form").requestSubmit();
     await until(() => $("found-nets").childElementCount, "the nets");
     equal($("found-note").textContent.startsWith("2 nets,"), true, "how many there are");
+    equal($("found-nets").firstElementChild.title.includes("1 symmetry edge class,"), true, "one class");
+    equal($("found-nets").lastElementChild.title.includes("2 symmetry edge classes,"), true, "two classes");
     equal($("found-note").textContent.includes("Not all nets could be searched"), true, "what is missing");
     $("found-nets").firstElementChild.click();
     await until(() => $("net-facts").textContent.startsWith("two:"), "the net");

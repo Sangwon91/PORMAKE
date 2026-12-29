@@ -63,6 +63,12 @@ One edge type can contain several symmetry edge classes. `edge_bbs` in
 `Builder.build_by_type` accepts both as keys, and the class wins when both match
 an edge. `topology.describe(symmetry_edge_type=True)` lists the classes.
 
+The search results of `pormake nets` and `Database.find_topologies` count symmetry
+edge classes (`NetSummary.n_edge_types`). The report of `pormake topology` counts
+pairs of node types (`Topology.n_edge_types`). For example, `bnn` has two classes,
+one within each honeycomb layer and one between layers. Both join nodes of type
+0, so there is just one pair, `(0, 0)`.
+
 `Topology` stores all types in the ASE tags of its atoms, node types as numbers
 from 0, symmetry edge classes as negative numbers.
 

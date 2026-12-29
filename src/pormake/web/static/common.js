@@ -71,7 +71,7 @@ export async function reportTo(id, task) {
   }
 }
 
-export const plural = (n, word) => `${n.toLocaleString("en")} ${word}${n === 1 ? "" : "s"}`;
+export const plural = (n, word, suffix = "s") => `${n.toLocaleString("en")} ${word}${n === 1 ? "" : suffix}`;
 export const capitalize = (text) => text[0].toUpperCase() + text.slice(1);
 // Lets the numbers in a formula stand below the line.
 export const formula = (text) => text.split(/(\d+)/)
