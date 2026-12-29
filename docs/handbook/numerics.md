@@ -834,7 +834,7 @@ belong to the metal, as in a terminal Zr–H bond of 1.85 Å.
 | Constant | Value | Place in `src/pormake/decomposer/` | Meaning and reason |
 | --- | --- | --- | --- |
 | `BOND_SCALE` | 1.2 | `bonding.py` | Atoms closer than this multiple of the sum of their covalent radii are bonded |
-| `METAL_BOND_SCALE`, `MAX_METAL_BOND` | 1.1, 3.4 | `bonding.py` | The same between two metal atoms, and at most this long. Metal atoms that share a small donor have the next limits |
+| `METAL_BOND_SCALE`, `MAX_METAL_BOND` | 1.1, 3.4 | `bonding.py` | Upper limits for two metal atoms, shared with manual cuts through `src/pormake/blocks/metals.py`. For a shared small donor the decomposer also applies the next limits |
 | `BRIDGED_BOND_SCALE`, `MAX_BRIDGED_BOND` | 0.9, 3.0 | `bonding.py` | The same between two metal atoms that share an N, O or F atom. In 1,000 development crystals, the bonds of Mo(V) dimers go up to 0.854 times the radii (2.63 Å). Above them come ions that the shared atom holds together: Zr–Zr from 0.877 and 3.07 Å, V–V from 0.915, W–W from 1.0, and pairs with Na or Mg |
 | `DONOR_BOND_SCALE`, `MAX_LONG_BOND` | 1.28, 2.8 | `bonding.py` | The same between a metal atom and a donor such as N or O. These distances in the bundled blocks have a gap from 1.28 to 1.36 |
 | `_BEHIND` | 1.05 | `bonding.py` | For pairs other than C–C, the farther atom lies behind the nearer one above this ratio of distances in units of the respective sums of radii. For carbon behind a donor the ratio is 1. Peroxide and nitrate donors differed by up to a factor of 1.02 in 335 crystals |
@@ -929,7 +929,10 @@ atom to a translated copy of itself.
 
 - Bonds guessed from distances for a structure or a block use 1.2 times the sum of the covalent radii: the
   default of `covalent_neighbor_list` in `src/pormake/nets/neighbor_list.py`, and `BOND_SCALE` in
-  `src/pormake/blocks/periodic_block.py`.
+  `src/pormake/blocks/periodic_block.py`. For two metal atoms, `cut_blocks` and its bond
+  list use the same upper limits as the decomposer (1.1 times the sum, at most 3.4 Å).
+  At 3.272 Å the Mn sites of ATIBUA would otherwise form rods after cutting all
+  Mn–O bonds. Manual cutting applies no further checks for bridging donors.
 - `MAX_BOND_LENGTH` is 3.5 in `src/pormake/assembly/framework.py`. `Builder` warns about joints
   that are longer. A `Framework` made without `bond_images` guesses them: further
   periodic images of a bonded pair count as bonds only below this length.

@@ -27,7 +27,10 @@ that version 0.2 pickled.
 **Periodicity** is the number of directions in which a net repeats. Most nets
 have 3. A **layer** such as `hcb` has 2 and repeats along the cell vectors `a`
 and `b`. A net that repeats only along `c` has 1; RCSR calls these rods, but they
-are nets, not building blocks.
+are nets, not building blocks. The group in the CGD file sets this value unless
+the file declares `PERIODICITY`. For example, `GROUP P1` gives a three-dimensional
+array even when the bonds connect only along `c`. Add `PERIODICITY 1` to describe
+one chain in that cell.
 
 The **coordination number** of a node is the number of edges that meet there. The
 **coordination sequence** counts the nodes that are exactly 1, 2, 3, … edges
@@ -204,6 +207,13 @@ bonds that it cut. Blocks from crystals are cut in the middle of a bond. Where t
 nitrogen to a metal atom, it was longer than a bond to hydrogen, so the cap comes closer. An oxygen or
 nitrogen atom that was bonded to several metal atoms gets one cap only, since it can bind no more than
 one hydrogen atom instead of them.
+
+When `cap=None` leaves a site open, the returned framework records the severed
+bonds by block, local atom and connection point. A later call can cap each surviving
+partner even after another removal changes the atom numbers. The original rod
+or sheet still identifies which periods have to be capped together. Copying the framework
+into a larger cell discards this record. Cap the site before copying or remove
+the block in the larger cell. An open site without a record cannot be capped.
 
 A linker can also be a pair of molecules held by **hydrogen bonds**, such as two carboxylic
 acids. They are no bonds in `Framework.bonds` nor in the CIF file: simulation programs

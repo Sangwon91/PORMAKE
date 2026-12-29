@@ -178,7 +178,11 @@ class Topology(NetSlots):
 
     @property
     def periodicity(self) -> int:
-        """Return the number of directions in which the net repeats.
+        """Return the number of repeating directions declared by the net source.
+
+        A CGD file with ``GROUP P1`` describes a three-dimensional array even
+        if each connected component is a chain. Add ``PERIODICITY 1`` to
+        describe a rod with three coordinates per node.
 
         Returns
         -------

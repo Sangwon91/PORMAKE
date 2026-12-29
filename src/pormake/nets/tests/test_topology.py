@@ -561,3 +561,26 @@ def test_describe_groups_every_slot_with_its_neighbors(database, name):
             group.extend(slots)
     assert sorted(nodes) == sorted(net.node_indices)
     assert sorted(edges) == sorted(net.edge_indices)
+
+
+def test_a_chain_in_a_three_dimensional_array(tmp_path):
+    """The CGD declaration determines which copies belong to the net."""
+    path = tmp_path / "chain.cgd"
+    record = """CRYSTAL
+NAME chain
+GROUP P1
+CELL 10 8 4 90 90 90
+VERTEX Ag 2 0 0 0
+VERTEX I 2 0 1/8 1/2
+BOND Ag I
+BOND I 0 0 1
+END
+"""
+    path.write_text(record)
+    array = Topology(path)
+    assert array.periodicity == 3
+    assert reachable_nodes(array * (2, 2, 1)) == 2
+    path.write_text(record.replace("END", "PERIODICITY 1\nEND"))
+    chain = Topology(path)
+    assert chain.periodicity == 1
+    assert reachable_nodes(chain * (1, 1, 2)) == 4
