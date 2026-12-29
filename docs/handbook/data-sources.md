@@ -240,6 +240,8 @@ original cuts no longer apply. Older files and the bundled blocks give
 no preference for partners.
 
 A partial charge can follow the coordinates as a fifth value in the line.
+It must be finite. The reader names the line of a bad charge. The writer
+checks the charges again before it opens the output file.
 
 Rods and sheets add `Lattice` and `pbc` in the comment line: `pbc="F F T"` is a rod
 along the third lattice vector and `pbc="T T F"` a sheet along the first two. The

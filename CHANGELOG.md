@@ -539,6 +539,11 @@ the older decomposer. Please check these points:
 
 ### Fixed
 
+- `decompose` no longer infers a direct metal–phosphorus bond across the
+  oxygen of a phosphate or phosphonate. This removes four extra Ba–P bonds
+  from the rebuilt structure of CEBDOD.
+- A nonfinite partial charge in an XYZ block now gives the file name and line
+  before the build starts. Writing such a block leaves the old file intact.
 - `decompose` keeps the bond types of the input in extracted blocks and when rebuilding
   the crystal. Previously even aromatic rings came back with only single bonds. A new
   bond between blocks takes the type both ends specify, or a single bond if they disagree.

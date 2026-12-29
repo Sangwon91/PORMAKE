@@ -133,6 +133,22 @@ def test_build_explains_a_mistake_without_writing(
     assert not output.exists()
 
 
+@pytest.mark.parametrize("charge", ["nan", "-inf", "1e999", "unknown"])
+def test_bad_charge_names_the_line_before_building(tmp_path, capsys, charge):
+    node = tmp_path / "potassium.xyz"
+    node.write_text(
+        f"3\nK\nX 0 0 -1.5 0\nK 0 0 0 {charge}\nX 0 0 1.5 0\n0 1 S\n1 2 S\n"
+    )
+    output = tmp_path / "previous.cif"
+    output.write_text("data_previous\n")
+    message = fail(
+        capsys, "build", "stack", "-n", f"0={node}", "-o", str(output)
+    )
+    assert "potassium.xyz" in message and "line 4" in message
+    assert "charge" in message and charge in message
+    assert output.read_text() == "data_previous\n"
+
+
 def test_build_checks_the_output_before_anything_else(tmp_path, capsys):
     """Nobody waits for a build whose result cannot be written."""
     missing = tmp_path / "missing" / "out.cif"
