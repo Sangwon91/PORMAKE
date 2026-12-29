@@ -331,6 +331,18 @@ def test_both_images_of_an_edge_need_a_connection(database, reverse):
     assert not topo.check_validity()
 
 
+@pytest.mark.parametrize("slot", [-1, 2, 4])
+def test_an_edge_must_point_to_an_existing_node(database, slot):
+    topo = make_topology(database, "pcu")
+    for end in topo.neighbor_list[3]:
+        end.index = slot
+    assert not topo.check_validity()
+    with pytest.raises(
+        NetConnectivityError, match=rf"pcu.*edge 3.*slot {slot}"
+    ):
+        topo.update_properties()
+
+
 def test_layers_can_be_lowered_to_a_subgroup():
     """Symmetry reduction works on the 3D cell of a layer."""
     hcb = Topology.from_net(rcsr_nets()["hcb"])

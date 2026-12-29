@@ -547,9 +547,9 @@ the older decomposer. Please check these points:
   A malformed occupancy such as `nan` now names the offending atom in an error.
   Missing occupancies still count as full.
 - A bond type containing a NUL character can no longer corrupt a CIF or XYZ file.
-- `Topology.update_properties()` now rejects an edited neighbor list that gives a
-  node the same direction twice for an edge to its own image. Scaling such a net
-  could lose one of the two connections.
+- `Topology.update_properties()` now identifies edges that point to a missing
+  node or list the same direction twice at a node joined to its own image.
+  Scaling such a net could lose one of the two connections.
 - The functions that draw blocks refuse unknown slot numbers, and `find_strands` refuses
   unknown node types. Invalid positions and neighbor cutoffs are rejected before use.
 - `PeriodicBuilder` refuses strings such as `mirror="false"`. When a rod fails to fit,

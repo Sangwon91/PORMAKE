@@ -115,8 +115,12 @@ class NetSlots:
             return "the neighbor list does not match the coordination numbers"
         if not self.check_edge_zerosum():
             return "the neighbor list does not match the edge midpoints"
-        for edge in np.flatnonzero(self.atoms.get_tags() < 0):
+        tags = self.atoms.get_tags()
+        for edge in np.flatnonzero(tags < 0):
             first, second = self.neighbor_list[edge]
+            for node in (first.index, second.index):
+                if not 0 <= node < len(tags) or tags[node] < 0:
+                    return f"edge {edge} needs a node at slot {node}"
             if first.index != second.index:
                 continue
             vectors = [
