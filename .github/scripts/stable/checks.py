@@ -174,22 +174,30 @@ def watch(child, progress, times):
     """Bound collection and each test separately. Return why the child ended."""
     deadline = time.monotonic() + 120
     last = ""
-    with progress.open(encoding="utf-8") as stream:
-        while child.poll() is None:
-            for line in stream:
+    pending = b""
+    with progress.open("rb") as stream:
+        while True:
+            # Poll first so the final read includes even a very fast failure.
+            finished = child.poll() is not None
+            # The worker may still be writing the last test name.
+            *lines, pending = (pending + stream.read()).split(b"\n")
+            for line in lines:
                 last = json.loads(line)
                 normal = times.get(last, 120)
                 deadline = time.monotonic() + COLD_START + 10 * normal
+            if finished:
+                break
             if time.monotonic() > deadline:
                 return f"timeout {last}"
             if memory_of(child.pid) > 2 * 2**30:
                 return f"memory limit {last}"
             time.sleep(0.05)
     if child.returncode:
-        # A fast failure can finish between polls.
-        lines = progress.read_text("utf-8").splitlines()
-        last = json.loads(lines[-1]) if lines else ""
         return f"exit {child.returncode} {last or 'during collection'}"
+    if pending:
+        raise ValueError(
+            "Worker exited successfully with an incomplete test name"
+        )
     return ""
 
 

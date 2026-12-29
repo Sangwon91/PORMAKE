@@ -225,6 +225,47 @@ def test_timeout_and_memory_are_distinct(tmp_path, checks, monkeypatch):
     assert "memory" in checks.watch(Child(), path, {})
 
 
+def test_progress_can_arrive_in_pieces(tmp_path, checks, monkeypatch):
+    """Only a complete test name resets the deadline, even on the last poll."""
+    from types import SimpleNamespace
+
+    path = tmp_path / "progress"
+    path.write_bytes(b'"first"\n"sec')
+    parts = iter([b'ond"', b'\n"third"\n"four'])
+    seen = []
+
+    def advance(_):
+        assert seen == ["first"]
+        with path.open("ab") as stream:
+            stream.write(next(parts))
+
+    class Times(dict):
+        def get(self, name, default):
+            seen.append(name)
+            return default
+
+    polls = iter((None, None, 1))
+    child = SimpleNamespace(pid=1, poll=lambda: next(polls), returncode=1)
+    monkeypatch.setattr(checks, "memory_of", lambda _: 0)
+    monkeypatch.setattr(checks.time, "sleep", advance)
+    assert checks.watch(child, path, Times()) == "exit 1 third"
+    assert seen == ["first", "second", "third"]
+
+
+@pytest.mark.parametrize(
+    ("data", "code"), [(b'"broken\n', 1), (b'"unfinished', 0)]
+)
+def test_bad_progress_record_is_an_error(tmp_path, checks, data, code):
+    """Only an interrupted worker can leave an unfinished test name."""
+    from types import SimpleNamespace
+
+    path = tmp_path / "progress"
+    path.write_bytes(data)
+    child = SimpleNamespace(poll=lambda: code, returncode=code)
+    with pytest.raises(ValueError):
+        checks.watch(child, path, {})
+
+
 def test_default_sample_compiles(checks):
     """Verify that the fixed sample consists of distinct, legal changes."""
     files, changes = checks.sample([], checks.SEED, 200)

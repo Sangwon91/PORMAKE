@@ -104,7 +104,11 @@ changes that are in no commit.
   The saved `coverage.json` and its parts belong to that commit. For each change, the tests
   that reached the line run fastest first. Imports, cached results and shared test data can
   affect later tests too, so those tests follow. A failure, crash, hang or lost test counts
-  as found. A new skip alone does not. A line never reached always counts as missed.
+  as found. The worker writes each test name on its own line. Only a complete line
+  starts the timer for that test. If the worker crashes halfway through a line, the
+  report gives the last complete name. An unfinished line after a successful exit
+  invalidates the measurement. A new skip alone does not count as found.
+  A line of code never reached always counts as missed.
   Somebody who did not write the program reviews a copy of `survivors.json` and adds a
   `reviewer` name and a `reason` to each change that cannot affect the result.
   Then `make stable ARGS="checks --try FILE --crystals DATA --out FOLDER"` tries every
