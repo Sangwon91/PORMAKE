@@ -19,6 +19,7 @@ from numpy.typing import NDArray
 from ..blocks.building_block import BuildingBlock
 from ..blocks.partners import remember, surroundings
 from ..blocks.periodic_block import Block, PeriodicBlock
+from ..platform.input_checks import SINGLE
 from .crystal import Crystal
 from .cutting import Cuts
 from .elements import HYDROGEN, formula, is_metal
@@ -460,7 +461,33 @@ def shape_of(
         bonds,
         np.array(fragment.lattice, dtype=float).reshape(-1, 3) @ cell,
         ties=[(index[i], index[j]) for i, j in fragment.ties],
+        types=_types_of(
+            crystal, bonds, [*inner, *(end.bond for end in fragment.ends)]
+        ),
     )
+
+
+def _types_of(
+    crystal: Crystal,
+    bonds: Sequence[tuple[int, int]],
+    numbers: Sequence[int],
+) -> list[str] | None:
+    """Return the types of the bonds of a unit from the crystal, if it has any.
+
+    ``numbers`` are those of the bonds in the crystal. A block has one type for a pair
+    of atoms. Where the pair is bonded twice, to other copies or to two atoms behind
+    the same connection point, and the types differ, it is that of a single bond.
+    """
+    if crystal.bond_types is None:
+        return None
+    types = [crystal.bond_types[n] for n in numbers]
+    of_pair = defaultdict(set)
+    for (i, j), kind in zip(bonds, types, strict=True):
+        of_pair[min(i, j), max(i, j)].add(kind)
+    return [
+        kind if len(of_pair[min(i, j), max(i, j)]) == 1 else SINGLE
+        for (i, j), kind in zip(bonds, types, strict=True)
+    ]
 
 
 def block_of(
@@ -494,7 +521,9 @@ def block_of(
         several = any(
             len(shape.neighbors[i]) > 1 for i in np.flatnonzero(is_point)
         )
-        return BuildingBlock.from_atoms(atoms, name, bonds, joint_bonds=several)
+        return BuildingBlock.from_atoms(
+            atoms, name, bonds, shape.types, joint_bonds=several
+        )
     cell = np.zeros((3, 3))
     pbc = np.array(
         [False, False, True] if len(shape.lattice) == 1 else [True, True, False]
@@ -502,7 +531,7 @@ def block_of(
     cell[pbc] = shape.lattice
     atoms.set_cell(cell)
     atoms.set_pbc(pbc)
-    return PeriodicBlock.from_atoms(atoms, name, bonds)
+    return PeriodicBlock.from_atoms(atoms, name, bonds, shape.types)
 
 
 def _partners(

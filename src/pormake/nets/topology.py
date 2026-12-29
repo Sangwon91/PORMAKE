@@ -26,7 +26,7 @@ from numpy.typing import NDArray
 
 from ..platform.ase_values import cell_of
 from ..platform.cif import Bond, cif_path, write_cif
-from ..platform.input_checks import check_type
+from ..platform.input_checks import check_stream, check_type
 from ..platform.local_structure import Normalization
 from .cgd import format_cgd, read_cgd_nets
 from .connectivity import expand
@@ -505,7 +505,13 @@ class Topology(NetSlots):
         file : file-like, optional
             Destination stream for the report. If ``None`` (default),
             ``sys.stdout``.
+
+        Raises
+        ------
+        TypeError
+            If ``file`` cannot be written to, such as the name of a file.
         """
+        check_stream(file)
 
         def comma_numbers(nums: Iterable[int]) -> str:
             """Join numbers into a comma-separated string."""

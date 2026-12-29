@@ -28,6 +28,7 @@ from ..assembly.contacts import closest_contact, number_parts
 from ..assembly.edge_cells import on_their_edges
 from ..assembly.edge_ends import Image
 from ..assembly.framework import Framework
+from ..assembly.joint_types import common_type, types_at_points
 from ..assembly.several_bonds import join
 from ..blocks.partners import PARTNERS
 from ..blocks.periodic_block import Block
@@ -48,6 +49,9 @@ NODE_DISTANCE = 0.01
 
 # Two bodies or vertices, and the unit cell of the second one.
 type _Bond = tuple[int, int, tuple[int, ...]]
+
+# At each joint of a crystal, the type of each bond between its two blocks.
+type _Known = Mapping[tuple[int, int], Mapping[tuple[int, int], str]]
 
 
 class PeriodicInfo(TypedDict):
@@ -413,7 +417,7 @@ def framework_of(
     mirrored: Iterable[int] = (),
     wrap: bool = True,
     measures_contact: bool = False,
-    known: Mapping[tuple[int, int], list[tuple[int, int]]] | None = None,
+    known: _Known | None = None,
 ) -> Framework:
     """Merge placed blocks into a framework of one unit cell.
 
@@ -432,7 +436,7 @@ def framework_of(
     wrap : bool, optional
         Whether to move all atoms into the unit cell.
     known : dict, optional
-        Pairs of atoms known from a crystal, by block and point.
+        Bond types by atom pair at each known (block, point) of the crystal.
     measures_contact : bool, optional
         Whether to measure the closest contact again. By default it is that of the
         solution.
@@ -485,7 +489,7 @@ def merge(
     mirrored: Iterable[int] = (),
     wrap: bool = True,
     contact: float | None = None,
-    known: Mapping[tuple[int, int], list[tuple[int, int]]] | None = None,
+    known: _Known | None = None,
 ) -> Framework:
     """Merge the blocks of one or many cells of a solution into a framework.
 
@@ -510,7 +514,7 @@ def merge(
     wrap : bool, optional
         Whether to move all atoms into the unit cell.
     known : dict, optional
-        Pairs of atoms known from a crystal, by block and point.
+        Bond types by atom pair at each known (block, point) of the crystal.
     contact : float, optional
         The closest contact. By default it is measured.
 
@@ -580,6 +584,7 @@ def merge(
     for k, piece in enumerate(pieces):
         of_body[piece.body].append(k)
     anchors = [piece.block.anchors for piece in pieces]
+    at_points = [types_at_points(piece.block) for piece in pieces]
     partners = known or {}
     met = []
     for joint, (a, p, b, q, *step) in enumerate(
@@ -588,6 +593,7 @@ def merge(
         for one in of_body[a]:
             two, cell = partner(pieces[one], b, step)
             ends = int(anchors[one][p]), int(anchors[two][q])
+            recorded = partners.get((a, p))
             pairs_here = _bonds_between(
                 pieces[one].block,
                 p,
@@ -595,13 +601,20 @@ def merge(
                 q,
                 ends,
                 cell @ atoms.cell.array,
-                partners.get((a, p)),
+                recorded,
             )
             for left, right in pairs_here:
                 i, j = int(numbers[one][left]), int(numbers[two][right])
                 bonds.append((i, j))
                 images.append(cell)
-                types.append("S")
+                types.append(
+                    recorded[left, right]
+                    if recorded is not None
+                    else common_type(
+                        at_points[one].get((p, left)),
+                        at_points[two].get((q, right)),
+                    )
+                )
                 reach = atoms.positions[j] - atoms.positions[i]
                 met.append(
                     _Met(
@@ -657,13 +670,13 @@ def _bonds_between(
     q: int,
     ends: tuple[int, int],
     shift: NDArray[np.float64],
-    known: list[tuple[int, int]] | None,
+    known: Mapping[tuple[int, int], str] | None,
 ) -> list[tuple[int, int]]:
     """Return the pairs of atoms at one joint."""
     if min(ends) < 0:
         return []
     if known is not None:
-        return known
+        return list(known)
     if first.has_several_bonds or second.has_several_bonds:
         return join(first, p, second, q, shift)
     return [ends]

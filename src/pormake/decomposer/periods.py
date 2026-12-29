@@ -160,12 +160,15 @@ def _in_cell(
 
     bonds: Counter[Bond] = Counter()
     types: dict[Bond, str] = {}
+    conflicts = set()
     for k, (i, j) in enumerate(crystal.bonds.tolist()):
         if i in index and j in index:
             bond = moved(i, j, crystal.bond_images[k].tolist())
             bonds[bond] += 1
             if crystal.bond_types is not None:
-                types.setdefault(bond, crystal.bond_types[k])
+                label = crystal.bond_types[k]
+                if types.setdefault(bond, label) != label:
+                    conflicts.add(bond)
     if set(bonds.values()) - {len(translations)}:
         return None
     contacts = {
@@ -173,12 +176,20 @@ def _in_cell(
         for i, j, image, distance in crystal.contacts
         if i in index and j in index
     }
+    notes = list(crystal.warnings)
+    if conflicts:
+        notes.append(
+            f"The file gives different bond types for copies of the same "
+            f"bond in {len(conflicts)} places. The smaller cell keeps the "
+            "first type listed for each."
+        )
     chosen = atoms[kept]
     smaller = crystal.atoms[chosen]
     smaller.set_cell(basis @ crystal.atoms.cell.array)
     return dataclasses.replace(
         crystal,
         atoms=smaller,
+        warnings=notes,
         bonds=np.array([(a, b) for a, b, _ in bonds]).reshape(-1, 2),
         bond_images=np.array([cell for *_, cell in bonds]).reshape(-1, 3),
         bond_types=[types[bond] for bond in bonds] if types else None,

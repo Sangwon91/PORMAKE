@@ -21,6 +21,7 @@ from ..assembly.framework import Framework
 from ..assembly.resting_blocks import Newcomer, compare_ends
 from ..blocks.periodic_block import Block, PeriodicBlock
 from ..platform.ase_values import cell_of
+from ..platform.input_checks import SINGLE
 from ..platform.log import logger
 from ..rods_sheets.block_framework import (
     Edge,
@@ -36,6 +37,7 @@ from .crystal import Crystal
 from .errors import DecompositionError
 from .framework_net import FrameworkNet
 from .graph import Cell, lattice_basis
+from .matching import Shape
 from .network import Network
 from .rebuild import with_single_edges
 from .taking_places import take_place, take_rod_place
@@ -181,8 +183,11 @@ def build_in_crystal(
 
 def _kept_bonds(
     frameworks: Sequence[FrameworkNet], replacements: Mapping[str, Block]
-) -> dict[tuple[int, int], list[tuple[int, int]]]:
-    """Keep the exact partners at joints where neither block changed."""
+) -> dict[tuple[int, int], dict[tuple[int, int], str]]:
+    """Keep each partner and bond type at unchanged, multi-bond joints.
+
+    A single connection point can hide two different bonds to the same atom.
+    """
     known = {}
     offset = 0
     for framework in frameworks:
@@ -208,13 +213,13 @@ def _kept_bonds(
                         framework.units[other][1].atoms.tolist()
                     )
                 }
-                pairs = []
+                pairs = {}
+                labels = framework.crystal.bond_types
                 for bond in joint.bonds:
                     end = fragment.ends[bond[side]]
                     atoms = framework.crystal.graph.bonds[end.bond]
-                    pairs.append(
-                        (here[atoms[end.side]], there[atoms[1 - end.side]])
-                    )
+                    pair = here[atoms[end.side]], there[atoms[1 - end.side]]
+                    pairs[pair] = SINGLE if labels is None else labels[end.bond]
                 known[offset + f, p] = pairs
         offset += len(part.fragments)
     return known
@@ -253,15 +258,32 @@ def _place_blocks(
     return placed
 
 
+def _copy_types(block: Block, shape: Shape, order: NDArray[np.int64]) -> None:
+    """Give a placed copy the types of its own bonds in the crystal.
+
+    The representative can have different labels, even on the same ring.
+    The order maps its atoms and connection points to those of this copy.
+    """
+    if shape.types is None:
+        return
+    labels = {
+        (min(i, j), max(i, j)): kind
+        for (i, j), kind in zip(shape.bonds, shape.types, strict=True)
+    }
+    block.bond_types[:] = [
+        labels[min(i, j), max(i, j)] for i, j in order[block.bonds].tolist()
+    ]
+
+
 def _own_block(
     crystal: Crystal, fragment: Fragment, unit: Unit, member: Member
 ) -> AtPlace:
     """Return the copy of a unit that is in the crystal at some place."""
     shape = shape_of(crystal, fragment)
     block = finite(unit.block).copy()
-    block.atoms.set_positions(
-        shape.positions[in_order(fragment, member, block)]
-    )
+    order = in_order(fragment, member, block)
+    block.atoms.set_positions(shape.positions[order])
+    _copy_types(block, shape, order)
     still = np.zeros(3, dtype=int)
     return AtPlace(
         block,
@@ -282,6 +304,7 @@ def _own_rod(
     block = periodic(laid.block).transformed(laid.turn)
     shape = shape_of(crystal, fragment)
     order = in_order(fragment, member, block)
+    _copy_types(block, shape, order)
     lattice = np.array(fragment.lattice, dtype=int)
     # The atoms in the order of the block, in the period in which it has them.
     cell = cell_of(crystal.atoms)

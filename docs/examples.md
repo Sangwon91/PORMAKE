@@ -1348,6 +1348,12 @@ Some options for real crystals:
 - `bonds="file"` takes the bonds that a file lists as they are, and `bonds="distances"` ignores them. By default, a bond list with bond types is used, missing bonds are filled in from interatomic distances, and a warning lists the added pairs.
 - `hydrogen_bonds=True` joins molecules through their hydrogen bonds if they make up no framework otherwise.
 
+The blocks keep the bond types listed in the file. A new bond between blocks takes the type
+on both connection points if they agree. Otherwise it is single. In the original crystal,
+`parts.build()` uses the labels of each copy, even if they differ between rings. When a
+smaller cell for rods or sheets combines different labels, the first one stays and
+`parts.warnings` says so.
+
 Read `parts.warnings` before you use a result. `decompose` refuses a crystal with a reason when it finds no answer, for example a crystal of separate molecules.
 
 In phosphates and dense oxides, the metal atoms are joined through single atoms in every direction, so there are no clusters, rods or sheets to cut out. Every metal atom becomes a unit then, as with `convention="ligand"`, and a warning says so. The inorganic part of such a crystal is rigid. Its ligands can only be replaced with others of about the same size.
@@ -1364,7 +1370,7 @@ print(library.summary())
 
 ```text
 2 files: 2 done
-2 of 2 were built again with all atoms in place
+2 of 2 were rebuilt with all atoms in place
 Nets: 2 pcu
 3 distinct blocks
   N16: 2 files

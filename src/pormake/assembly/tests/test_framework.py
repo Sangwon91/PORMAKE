@@ -445,6 +445,17 @@ def test_an_atom_is_bonded_to_its_copies_only():
         given.bond_images = [(0, 0, 0)]
 
 
+@pytest.mark.parametrize("word", ["T\x00", "S\x7f", "D\x1bX"])
+def test_control_characters_cannot_overwrite_a_cif(tmp_path, word):
+    path = tmp_path / "types.cif"
+    path.write_text("data_previous\n")
+    built = framework([[0, 0, 0], [0.2, 0, 0]], [6, 6, 6], [(0, 1)])
+    built.bond_types[0] = word
+    with pytest.raises(ValueError, match="type of bond 0"):
+        built.write_cif(path)
+    assert path.read_text() == "data_previous\n"
+
+
 def test_too_few_bond_types_are_refused(tmp_path):
     path = tmp_path / "types.cif"
     built = framework(**TWICE_BONDED)

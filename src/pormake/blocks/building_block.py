@@ -376,12 +376,22 @@ class BuildingBlock:
         centroid : array_like of shape (3,)
             The Cartesian position the connection-point centroid
             should be moved to.
+
+        Raises
+        ------
+        ValueError
+            If these are no three finite numbers.
         """
+        target = np.asarray(centroid, dtype=float)
+        if target.shape not in ((), (3,)) or not np.isfinite(target).all():
+            raise ValueError(
+                f"a centroid must be three finite numbers, not {centroid!r}"
+            )
         positions = self.atoms.positions
         # Move centroid to zero.
         positions = positions - self.centroid
         # Recentroid by given value.
-        positions = positions + np.asarray(centroid)
+        positions = positions + target
         self.atoms.set_positions(positions)
 
     @property

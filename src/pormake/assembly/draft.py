@@ -21,6 +21,7 @@ from ..platform.ase_values import cell_of
 from . import settling
 from .contacts import closest_contact, has_room, number_parts, total_overlap
 from .edge_ends import Blocks, EdgeEnds, Permutations, filled, list_joints
+from .joint_types import common_type, types_at_points
 from .orientation import LONELY_WEIGHT
 from .scaler import LooseCell
 from .several_bonds import join
@@ -292,7 +293,8 @@ def _join_blocks(
         bond_types += bb.bond_types
 
     anchors = [None if bb is None else bb.anchors for bb in bbs]
-    joined, joint_images, lonely = [], [], []
+    at_points = [{} if bb is None else types_at_points(bb) for bb in bbs]
+    joined, joint_images, joint_types, lonely = [], [], [], []
     for slot, point, other, other_point, image in list_joints(
         edges, bbs, permutations
     ):
@@ -310,6 +312,12 @@ def _join_blocks(
             for i, j in pairs_of_joint:
                 joined.append((i + offsets[slot], j + offsets[other]))
                 joint_images.append(image)
+                joint_types.append(
+                    common_type(
+                        at_points[slot].get((point, i)),
+                        at_points[other].get((other_point, j)),
+                    )
+                )
         elif atom >= 0:
             lonely.append((slot, other))
         elif partner >= 0:
@@ -318,7 +326,7 @@ def _join_blocks(
     is_x = atoms.numbers == 0
     kept = [not (is_x[i] or is_x[j]) for i, j in pairs]
     pairs = [*compress(pairs, kept), *joined]
-    bond_types = [*compress(bond_types, kept), *["S"] * len(joined)]
+    bond_types = [*compress(bond_types, kept), *joint_types]
     bond_images = np.zeros((len(pairs), 3), dtype=int)
     bond_images[len(pairs) - len(joined) :] = np.reshape(joint_images, (-1, 3))
 

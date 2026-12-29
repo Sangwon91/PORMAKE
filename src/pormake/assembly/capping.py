@@ -578,14 +578,9 @@ def _check_slots(
 ) -> list[int]:
     """Return slot numbers without repetition, all of the given kind."""
     check_slots(topology, bbs)
-    slots = read_slots(given)
+    slots = read_slots(topology, given)
     nodes = set(topology.node_indices.tolist())
     for slot in slots:
-        if not 0 <= slot < topology.n_slots:
-            raise ValueError(
-                f"{topology.name} has slots 0 to {topology.n_slots - 1}, not "
-                f"{slot}"
-            )
         if (slot in nodes) != (kind == "node"):
             found = (
                 "a node, not an edge"

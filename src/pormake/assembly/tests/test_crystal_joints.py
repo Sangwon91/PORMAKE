@@ -67,3 +67,17 @@ def test_the_two_bonds_decide_which_way_round_a_linker_goes(database):
     result = pm.Builder().build(topology, blocks)
     degrees = np.bincount(result.bonds.ravel())
     assert Counter(degrees[result.atoms.numbers == 26]) == {6: 4, 12: 4}
+
+
+def test_only_matching_ends_give_a_multiple_bond(database):
+    """Four points on one atom can carry four different instructions."""
+    node = database.get_bb("N_square_Pt").copy()
+    linker = database.get_bb("E_pyrazine").copy()
+    node.bond_types[:] = ["S", "D", "T", "D"]
+    linker.bond_types[-2:] = ["D", "D"]
+    built = pm.Builder().build_by_type(
+        database.get_topo("qzd"), {0: node}, {(0, 0): linker}
+    )
+    # Each of the three Pt atoms has two matching points.
+    assert built.bond_types.count("D") == 6
+    assert "T" not in built.bond_types

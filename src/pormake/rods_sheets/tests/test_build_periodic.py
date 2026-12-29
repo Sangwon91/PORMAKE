@@ -1289,3 +1289,17 @@ def test_a_common_repeat_needs_one_to_four_periods_of_every_rod(
         np.testing.assert_array_equal(
             _common_multiple(np.array(lengths), names), counts
         )
+
+
+def test_two_points_of_one_linker_atom_keep_their_types(sql, database):
+    """Only one of the two cuts on the same atom agrees with the rod."""
+    rod = database.get_bb("Al-MIL-53").copy()
+    rod.bond_types[-4:] = ["D"] * 4
+    linker = BuildingBlock.from_atoms(
+        ase.Atoms("XCX", positions=[[-0.76, 0, 0], [0, 0, 0], [0.76, 0, 0]]),
+        "bridge",
+        [(0, 1), (1, 2)],
+        ["D", "S"],
+    )
+    result = build(sql, rod, linker, max_enlarged_atoms=0)
+    assert result.bond_types.count("D") == rod.bond_types[:-4].count("D") + 2

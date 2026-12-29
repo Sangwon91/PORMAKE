@@ -117,23 +117,31 @@ def check_slots(topology: Topology, bbs: Sequence[Block | None]) -> None:
             raise ValueError(f"No building block for node slot {i}")
 
 
-def read_slots(given: object) -> list[int]:
-    """Return the slots that a user named, one or several, as a list.
+def read_slots(topology: Topology, given: object) -> list[int]:
+    """Return the slots of a net that a user named, one or several, as a list.
 
     Parameters
     ----------
+    topology : Topology
+        The net.
     given : object
         What the user gave: a whole number, or an iterable of them.
 
     Raises
     ------
     ValueError
-        If it is anything else.
+        If it is anything else, or the net has no such slot.
     """
     slots = list(given) if isinstance(given, Iterable) else [given]
     whole = [int(slot) for slot in slots if isinstance(slot, Integral)]
     if len(whole) < len(slots):
         raise ValueError(f"Slots must be whole numbers, not {slots}")
+    for slot in whole:
+        if not 0 <= slot < topology.n_slots:
+            raise ValueError(
+                f"{topology.name} has slots 0 to {topology.n_slots - 1}, not "
+                f"{slot}"
+            )
     return whole
 
 

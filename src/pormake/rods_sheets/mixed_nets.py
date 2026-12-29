@@ -116,7 +116,9 @@ def build_on_net(
             break
         # Atoms overlap in the smallest cell, and may find room in a larger one.
     if found is None:
-        raise errors[0]
+        # The whole cell is the one the user supplied. A rod can have
+        # the right number of arms there but too many in the smaller cell.
+        raise errors[-1]
     return [each.framework(topology, stand_ins, wrap) for each in found]
 
 

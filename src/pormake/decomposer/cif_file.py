@@ -18,7 +18,8 @@ from pathlib import Path
 import numpy as np
 from ase.data import atomic_numbers
 from ase.geometry import cellpar_to_cell
-from ase.io.cif import CIFBlock, parse_cif
+from ase.io.cif import CIFBlock, parse_cif, parse_loop, parse_multiline_string
+from ase.io.cif_unicode import format_unicode
 from ase.spacegroup.spacegroup import parse_sitesym
 from numpy.typing import NDArray
 
@@ -76,6 +77,13 @@ _MAX_OPERATIONS = 192
 _MAX_POSITIONS = 200_000
 # A place can hold no more than one atom. A little more is an error of refinement.
 _MAX_OCCUPANCY = 1.01
+
+# What the parser says about a line that it leaves out.
+_DAMAGED_LINE = re.compile(
+    r"Wrong number (\d+) of tokens, expected (\d+): (.*)", re.DOTALL
+)
+# A number of a CIF file, such as 0.1234(5).
+_MEASURED = re.compile(r"[-+]?(\d+\.?\d*|\.\d+)([eE][-+]?\d+)?(\(\d*\)?)?")
 
 
 # Rotations of shape (n, 3, 3) and translations of shape (n, 3), for fractional
@@ -172,8 +180,8 @@ def read_cif(path: str | Path, block: str | int | None = None) -> CifStructure:
     path = Path(path)
     data = path.read_bytes()
     try:
-        with warnings.catch_warnings():
-            warnings.simplefilter("ignore")
+        with warnings.catch_warnings(record=True) as remarks:
+            warnings.simplefilter("always")
             blocks = list(parse_cif(io.BytesIO(data), reader="ase"))
     except Exception as error:
         raise DecompositionError(
@@ -183,6 +191,9 @@ def read_cif(path: str | Path, block: str | int | None = None) -> CifStructure:
 
     notes: list[str] = []
     chosen = _choose_block(blocks, block, path.name, notes)
+    if any(_DAMAGED_LINE.match(str(r.message)) for r in remarks):
+        index = next(i for i, item in enumerate(blocks) if item is chosen)
+        _refuse_damaged_lines(data, index, path.name)
     name = chosen.name or path.stem
     cell = _cell(chosen, path.name)
     sites, skipped = _sites(chosen, path.name, notes)
@@ -219,6 +230,43 @@ def _why_unreadable(data: bytes, error: Exception) -> str:
         return str(error)
     # The parser stumbled over something that it did not expect.
     return "its lines do not follow the rules of the format"
+
+
+def _refuse_damaged_lines(data: bytes, index: int, filename: str) -> None:
+    """Identify the table of a row that ASE skipped in a readable CIF file.
+
+    ASE reports the number of columns but not the table. Only on that warning,
+    read the loops of the chosen block separately with the same parser. A
+    damaged row in an unused table of the same width need not stop the build.
+    """
+    text = format_unicode(data.decode("latin1"))
+    lines = [line for line in reversed(text.split("\n")) if line]
+    number = -1
+    with warnings.catch_warnings(record=True) as remarks:
+        warnings.simplefilter("always")
+        while lines:
+            line = lines.pop().strip()
+            if line.startswith(";"):
+                parse_multiline_string(lines, line)
+            elif line.lower().startswith("data_"):
+                number += 1
+                if number > index:
+                    break
+            elif number == index and line.lower().startswith("loop_"):
+                remarks.clear()
+                tags = parse_loop(lines)
+                if (
+                    "_atom_site_fract_x" not in tags
+                    and "_ccdc_geom_bond_type" not in tags
+                ):
+                    continue
+                for remark in remarks:
+                    if found := _DAMAGED_LINE.match(str(remark.message)):
+                        raise DecompositionError(
+                            f"a table in {filename} has {found[2]} columns, but "
+                            f"{found[1]} values at {found[3]}. Check that line "
+                            "and the one before it"
+                        )
 
 
 def _place_in_order(
@@ -290,7 +338,13 @@ def _cell(block: CIFBlock, filename: str) -> NDArray[np.float64]:
     """Return the lattice vectors."""
     tags = [f"_cell_length_{x}" for x in "abc"]
     tags += [f"_cell_angle_{x}" for x in ("alpha", "beta", "gamma")]
-    values = [_number(_first(block, [tag])) for tag in tags]
+    raw = [_first(block, [tag]) for tag in tags]
+    values = [_measured(value) for value in raw]
+    for tag, given, value in zip(tags, raw, values, strict=True):
+        if given is not None and value is None:
+            raise DecompositionError(
+                f"{filename} gives {given!r} as {tag}, which is not a finite number"
+            )
     # Right angles are sometimes left out.
     values[3:] = [90.0 if v is None else v for v in values[3:]]
     if None in values:
@@ -321,6 +375,17 @@ def _number(value: object) -> float | None:
     return float(match.group(1)) if match else None
 
 
+def _measured(value: object) -> float | None:
+    """Return a finite number with or without its uncertainty, or None for other text.
+
+    Unlike :func:`_number`, this does not take the 1 of ``"1/3"`` for the number.
+    """
+    if isinstance(value, str) and not _MEASURED.fullmatch(value.strip()):
+        return None
+    number = _number(value)
+    return number if number is not None and np.isfinite(number) else None
+
+
 # Atoms.
 
 
@@ -334,11 +399,13 @@ def _sites(
     labels = _column(block, "_atom_site_label") or [
         f"{symbol}{k + 1}" for k, symbol in enumerate(symbols)
     ]
+    shares = _column(block, "_atom_site_occupancy") or [None] * n
     for what, column in (
         ("y coordinates", xyz[1]),
         ("z coordinates", xyz[2]),
         ("type symbols", symbols),
         ("labels", labels),
+        ("occupancies", shares),
     ):
         if len(column) != n:
             raise DecompositionError(
@@ -353,14 +420,22 @@ def _sites(
         values = _column(block, tag)
         return values if len(values) == n else [None] * n
 
-    shares = optional("_atom_site_occupancy")
-    _note_excess(labels, shares, notes)
+    occupancies: list[float] = []
+    for label, share in zip(labels, shares, strict=True):
+        value = _measured(share)
+        if value is None and not _is_missing(share):
+            raise DecompositionError(
+                f"{filename} gives {share!r} as the occupancy of {label}, "
+                "which is not a finite number"
+            )
+        occupancies.append(1.0 if value is None else value)
+    _note_excess(labels, occupancies, notes)
     sites, skipped, unknown = [], [], []
     for (
         label,
         symbol,
         *place,
-        share,
+        occupancy,
         flag,
         assembly,
         group,
@@ -369,7 +444,7 @@ def _sites(
         labels,
         symbols,
         *xyz,
-        shares,
+        occupancies,
         optional("_atom_site_calc_flag"),
         optional("_atom_site_disorder_assembly"),
         optional("_atom_site_disorder_group"),
@@ -377,15 +452,15 @@ def _sites(
         strict=True,
     ):
         label = str(label)
-        x, y, z = (_number(value) for value in place)
-        occupancy = _number(share)
+        x, y, z = (_measured(value) for value in place)
         if x is None or y is None or z is None:
+            _refuse_other_text(place, label, filename)
             skipped.append((label, "the file gives no coordinates"))
             continue
         if str(flag).strip().lower() == "dum":
             skipped.append((label, "marked as a dummy site in the file"))
             continue
-        if occupancy is not None and occupancy <= 0:
+        if occupancy <= 0:
             value = f"{occupancy:g}, below zero" if occupancy else "zero"
             skipped.append((label, f"its occupancy is {value}"))
             continue
@@ -400,7 +475,7 @@ def _sites(
                 label,
                 number,
                 (x, y, z),
-                1.0 if occupancy is None else min(occupancy, 1.0),
+                min(occupancy, 1.0),
                 _group(assembly, group),
                 int(_number(times) or 0),
             )
@@ -415,14 +490,26 @@ def _sites(
     return sites, skipped
 
 
+def _refuse_other_text(
+    place: Iterable[object], label: str, filename: str
+) -> None:
+    """Refuse coordinates that are given, but are no numbers."""
+    for value in place:
+        if _measured(value) is None and not _is_missing(value):
+            raise DecompositionError(
+                f"{filename} gives {value!r} as a coordinate of {label}, which "
+                "is not a number"
+            )
+
+
 def _note_excess(
-    labels: Sequence[object], shares: Sequence[object], notes: list[str]
+    labels: Sequence[object], shares: Sequence[float], notes: list[str]
 ) -> None:
     """Say which atoms the file has more than once at the same place."""
     above = [
         f"{label} ({value:g})"
-        for label, share in zip(labels, shares, strict=True)
-        if (value := _number(share)) is not None and value > _MAX_OCCUPANCY
+        for label, value in zip(labels, shares, strict=True)
+        if value > _MAX_OCCUPANCY
     ]
     if above:
         more = f" and {len(above) - 8} more" if len(above) > 8 else ""

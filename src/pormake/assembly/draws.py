@@ -19,7 +19,7 @@ from ..blocks.periodic_block import Block, PeriodicBlock
 from ..nets.topology import Topology, check_topology
 from ..platform.input_checks import check_type
 from .capping import find_refusal, is_gone, whole_rods
-from .edge_ends import check_slots, filled
+from .edge_ends import check_slots, filled, read_slots
 
 #: Two node types, or the class of symmetry of the edges, a negative number.
 LinkerType = tuple[int, int] | int
@@ -101,8 +101,8 @@ def draw_linkers(
     Raises
     ------
     ValueError
-        If the net lacks one of the types, or an amount is neither a whole
-        number nor a share up to 100%.
+        If the net lacks a requested type or an excluded slot, or an amount
+        is neither a whole number nor a share up to 100%.
 
     Examples
     --------
@@ -122,7 +122,7 @@ def draw_linkers(
     chance = random.Random(seed)
     # Python promises the same sequence for random() alone, not for sample().
     lots = {i: chance.random() for i in topology.edge_indices.tolist()}
-    linkers = linkers_by_type(topology, amounts, without)
+    linkers = linkers_by_type(topology, amounts, read_slots(topology, without))
     by_share: dict[Fraction, list[list[int]]] = defaultdict(list)
     drawn: list[int] = []
     for edge_type, amount in amounts.items():
@@ -184,8 +184,8 @@ def draw_nodes(
     Raises
     ------
     ValueError
-        If the net lacks one of the types, or an amount is neither a whole
-        number nor a share up to 100%.
+        If the net lacks a requested type or an excluded slot, or an amount
+        is neither a whole number nor a share up to 100%.
     """
     check_slots(topology, bbs)
     check_type(amounts, Mapping, "a dictionary such as {0: 2} as amounts")
@@ -196,7 +196,7 @@ def draw_nodes(
         topology,
         amounts,
         seed=seed,
-        without=without,
+        without=read_slots(topology, without),
         gone=gone,
         empty=[i for i in topology.edge_indices.tolist() if bbs[i] is None],
         endless=[
