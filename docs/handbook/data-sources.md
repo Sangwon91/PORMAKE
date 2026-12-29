@@ -192,6 +192,13 @@ searched for as in RCSR data, and the user can say the number:
 `Topology("my.cgd", copies=2)`. The number never overrules the edges; a wrong one is
 refused.
 
+## Site occupancy in a crystal
+
+When the CIF omits `_atom_site_occupancy` or gives `?` or `.` for a site,
+`decompose` assumes full occupancy. A supplied column needs one entry per
+site. A measured value such as `0.45(3)` gives an occupancy of 0.45.
+Invalid values such as `nan` stop the read and the error names the site.
+
 ## Building block files
 
 The first line of an XYZ file is the number of atoms. The second is a comment, one
@@ -241,6 +248,8 @@ the published crystal they were cut from in `source=`.
 
 ### Bond types
 
+Each bond type must be one printable word. PORMAKE refuses control characters
+such as NUL before opening the output file. Unusual printable types give a warning.
 PORMAKE copies the types into the CIF file. They do not affect the geometry,
 but a program that assigns a force field can use them. The bundled files
 give single (`S`), double (`D`), triple (`T`) and aromatic or delocalized

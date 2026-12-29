@@ -67,6 +67,20 @@ def test_a_bond_type_with_a_special_character_is_read_back(tmp_path, word):
     assert info["_ccdc_geom_bond_type"] == [word, "S"]
 
 
+def test_nul_cannot_be_quoted_as_a_bond_type(tmp_path):
+    path = tmp_path / "bad.cif"
+    with pytest.raises(ValueError, match="bond"):
+        write_cif(
+            path,
+            name="bad",
+            cell=CELL,
+            symbols=SYMBOLS,
+            fractional=FRACTIONAL,
+            bonds=[Bond(0, 1, 1.2, type="T\x00")],
+        )
+    assert not path.exists()
+
+
 def test_pymatgen_reads_back_the_same_composition(written):
     """A second, stricter parser accepts the file."""
     structure = Structure.from_file(written)

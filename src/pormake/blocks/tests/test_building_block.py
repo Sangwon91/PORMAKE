@@ -173,7 +173,7 @@ def test_block_from_atoms_is_independent_and_finds_bonds(database):
         )
 
 
-@pytest.mark.parametrize("wrong", ["", "one half", 1, None])
+@pytest.mark.parametrize("wrong", ["", "one half", "T\x00", 1, None])
 def test_a_bond_type_that_no_file_can_hold_is_refused(wrong):
     """The columns of the file would no longer be bonds."""
     atoms = ase.Atoms("XCX", [(0, 0, -0.75), (0, 0, 0), (0, 0, 0.75)])

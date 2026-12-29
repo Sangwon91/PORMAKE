@@ -544,6 +544,9 @@ the older decomposer. Please check these points:
   bond between blocks takes the type both ends specify, or a single bond if they disagree.
 - `decompose` refuses damaged rows in CIF atom and typed bond tables and invalid cell values
   or coordinates that could change the structure or stop the calculation.
+  A malformed occupancy such as `nan` now names the offending atom in an error.
+  Missing occupancies still count as full.
+- A bond type containing a NUL character can no longer corrupt a CIF or XYZ file.
 - The functions that draw blocks refuse unknown slot numbers, and `find_strands` refuses
   unknown node types. Invalid positions and neighbor cutoffs are rejected before use.
 - `PeriodicBuilder` refuses strings such as `mirror="false"`. When a rod fails to fit,

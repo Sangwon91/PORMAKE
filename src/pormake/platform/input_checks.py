@@ -198,6 +198,17 @@ def read_bonds(
     return pairs.astype(int)
 
 
+def bond_word(name: object, k: int, owner: str) -> str:
+    """Return one printable word for bond k, suitable for a text file."""
+    word = name.strip() if isinstance(name, str) else ""
+    if not word.isprintable() or len(word.split()) != 1:
+        raise ValueError(
+            f"{owner}: the type of bond {k} must be one word of printable "
+            f"characters like 'S', 'D', 'T' or 'A', not {name!r}"
+        )
+    return word
+
+
 def read_bond_types(
     bond_types: Iterable[object] | None, n_bonds: int, owner: str
 ) -> list[str]:
@@ -226,13 +237,7 @@ def read_bond_types(
         raise ValueError(
             f"{owner}: {len(types)} bond types were given for {n_bonds} bonds"
         )
-    for k, name in enumerate(types):
-        if not isinstance(name, str) or len(name.split()) != 1:
-            raise ValueError(
-                f"{owner}: the type of bond {k} must be one word like 'S', "
-                f"'D', 'T' or 'A', not {name!r}"
-            )
-    words = [str(name).strip() for name in types]
+    words = [bond_word(name, k, owner) for k, name in enumerate(types)]
     if unknown := sorted(set(words) - BOND_TYPES):
         logger.warning(
             "%s: %s is no usual type of a bond. Programs that read CIF files "

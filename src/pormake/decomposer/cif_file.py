@@ -399,11 +399,13 @@ def _sites(
     labels = _column(block, "_atom_site_label") or [
         f"{symbol}{k + 1}" for k, symbol in enumerate(symbols)
     ]
+    shares = _column(block, "_atom_site_occupancy") or [None] * n
     for what, column in (
         ("y coordinates", xyz[1]),
         ("z coordinates", xyz[2]),
         ("type symbols", symbols),
         ("labels", labels),
+        ("occupancies", shares),
     ):
         if len(column) != n:
             raise DecompositionError(
@@ -418,14 +420,22 @@ def _sites(
         values = _column(block, tag)
         return values if len(values) == n else [None] * n
 
-    shares = optional("_atom_site_occupancy")
-    _note_excess(labels, shares, notes)
+    occupancies: list[float] = []
+    for label, share in zip(labels, shares, strict=True):
+        value = _measured(share)
+        if value is None and not _is_missing(share):
+            raise DecompositionError(
+                f"{filename} gives {share!r} as the occupancy of {label}, "
+                "which is not a finite number"
+            )
+        occupancies.append(1.0 if value is None else value)
+    _note_excess(labels, occupancies, notes)
     sites, skipped, unknown = [], [], []
     for (
         label,
         symbol,
         *place,
-        share,
+        occupancy,
         flag,
         assembly,
         group,
@@ -434,7 +444,7 @@ def _sites(
         labels,
         symbols,
         *xyz,
-        shares,
+        occupancies,
         optional("_atom_site_calc_flag"),
         optional("_atom_site_disorder_assembly"),
         optional("_atom_site_disorder_group"),
@@ -443,7 +453,6 @@ def _sites(
     ):
         label = str(label)
         x, y, z = (_measured(value) for value in place)
-        occupancy = _number(share)
         if x is None or y is None or z is None:
             _refuse_other_text(place, label, filename)
             skipped.append((label, "the file gives no coordinates"))
@@ -451,7 +460,7 @@ def _sites(
         if str(flag).strip().lower() == "dum":
             skipped.append((label, "marked as a dummy site in the file"))
             continue
-        if occupancy is not None and occupancy <= 0:
+        if occupancy <= 0:
             value = f"{occupancy:g}, below zero" if occupancy else "zero"
             skipped.append((label, f"its occupancy is {value}"))
             continue
@@ -466,7 +475,7 @@ def _sites(
                 label,
                 number,
                 (x, y, z),
-                1.0 if occupancy is None else min(occupancy, 1.0),
+                min(occupancy, 1.0),
                 _group(assembly, group),
                 int(_number(times) or 0),
             )
@@ -494,13 +503,13 @@ def _refuse_other_text(
 
 
 def _note_excess(
-    labels: Sequence[object], shares: Sequence[object], notes: list[str]
+    labels: Sequence[object], shares: Sequence[float], notes: list[str]
 ) -> None:
     """Say which atoms the file has more than once at the same place."""
     above = [
         f"{label} ({value:g})"
-        for label, share in zip(labels, shares, strict=True)
-        if (value := _number(share)) is not None and value > _MAX_OCCUPANCY
+        for label, value in zip(labels, shares, strict=True)
+        if value > _MAX_OCCUPANCY
     ]
     if above:
         more = f" and {len(above) - 8} more" if len(above) > 8 else ""

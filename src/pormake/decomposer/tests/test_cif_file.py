@@ -207,6 +207,25 @@ def test_what_is_no_atom_is_listed_with_the_reason(tmp_path):
     assert reasons[3] == "its occupancy is -0.5, below zero"
 
 
+@pytest.mark.parametrize("value", ["nan", "-inf", "1e999", "1/2", "0.5junk"])
+def test_invalid_occupancy_is_not_full_occupancy(tmp_path, value):
+    path = write(tmp_path / "a.cif", [f"Ni1 0 0 0 {value}"], ["occupancy"])
+    with pytest.raises(DecompositionError, match=r"a.cif.*occupancy of Ni1"):
+        read_cif(path)
+
+
+def test_one_occupancy_cannot_describe_two_sites(tmp_path):
+    path = write(tmp_path / "a.cif", ["Ni1 0 0 0", "Ni2 0.5 0 0"])
+    path.write_text(path.read_text() + "loop_\n_atom_site_occupancy\n0.25\n")
+    with pytest.raises(DecompositionError, match="but 1 occupanc"):
+        read_cif(path)
+
+
+def test_occupancy_with_uncertainty(tmp_path):
+    path = write(tmp_path / "a.cif", ["Ni1 0 0 0 0.45(3)"], ["occupancy"])
+    assert read_cif(path).sites[0].occupancy == 0.45
+
+
 def test_an_occupancy_above_one_is_noted(tmp_path):
     """The atom is there once. An error of refinement needs no words."""
     path = write(

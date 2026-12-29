@@ -19,7 +19,12 @@ from ase import Atoms
 from ase.cell import Cell
 from numpy.typing import ArrayLike, NDArray
 
-from .input_checks import check_atoms, check_positions, read_block_bonds
+from .input_checks import (
+    bond_word,
+    check_atoms,
+    check_positions,
+    read_block_bonds,
+)
 
 #: Site symmetry codes count cell translations from 555, one digit per axis.
 _ORIGIN = 5
@@ -119,7 +124,8 @@ def write_cif(
     ------
     ValueError
         If the atom arrays differ in length, a charge is no finite number, a
-        bond names a missing atom, or a lattice image is too far to be encoded.
+        bond names a missing atom, a bond type is not one printable word,
+        or a lattice image is too far to be encoded.
     OSError
         If the file cannot be written.
     """
@@ -176,12 +182,12 @@ def write_cif(
             "_geom_bond_site_symmetry_2",
             "_ccdc_geom_bond_type",
         ]
-    for bond in bonds:
+    for k, bond in enumerate(bonds):
         if not (0 <= bond.i < len(labels) and 0 <= bond.j < len(labels)):
             raise ValueError(f"{bond} names an atom that does not exist")
         lines.append(
             f"{labels[bond.i]} {labels[bond.j]} {bond.length:.3f} "
-            f"{_site_symmetry(bond.image)} {_quoted(bond.type)}"
+            f"{_site_symmetry(bond.image)} {_quoted(bond_word(bond.type, k, name))}"
         )
 
     Path(path).write_text(
