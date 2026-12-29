@@ -371,5 +371,7 @@ def _tell_images_apart(task: Task) -> Image | None:
 
 def _is_bent(linker: BuildingBlock) -> bool:
     """Tell whether the two bonds of a linker point in different directions."""
+    if linker.open_ends.size:
+        return False
     first, second = outward_directions(linker, linker.attached_atoms.tolist())
     return bool(first @ second > -np.cos(np.radians(MIN_BEND)))

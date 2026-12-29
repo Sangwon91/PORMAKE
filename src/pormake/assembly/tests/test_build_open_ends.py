@@ -203,6 +203,25 @@ def test_a_layer_may_lack_all_atoms(layers, builder, warnings_of):
     )
 
 
+@pytest.mark.parametrize(
+    ("bonds", "n_atoms"), [([], 23), ([(0, 1), (1, 2)], 29)]
+)
+def test_a_linker_with_open_ends_may_join_a_node_to_its_image(
+    database, builder, bonds, n_atoms
+):
+    """The direction of its bonds was asked for, but an open end has none."""
+    atoms = ase.Atoms("XCCX", [(x, 0, 0) for x in (-1.3, -0.6, 0.6, 2.5)])
+    if not bonds:
+        del atoms[[1, 2]]
+    linker = pm.BuildingBlock.from_atoms(atoms, "open", bonds)
+    framework = builder.build_by_type(
+        database.get_topo("pcu"), {0: database.get_bb("N16")}, {(0, 0): linker}
+    )
+    assert len(framework.atoms) == n_atoms
+    assert framework.info["settled"] is False
+    assert np.isnan(framework.info["strain"])
+
+
 def test_something_must_have_atoms(database, builder):
     pcu = database.get_topo("pcu")
     nothing = by_hand(pm.vacancy(database.get_bb("N16")))
