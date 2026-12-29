@@ -99,6 +99,10 @@ type Stacking = Literal["eclipsed", "inclined", "serrated", "staggered", "abc"]
 
 STACKINGS: tuple[Stacking, ...] = get_args(Stacking.__value__)
 
+# How far a layer moves if nothing is said (angstrom). It is a typical value and no
+# prediction: whoever knows the slip of a material passes it.
+USUAL_SLIP = 1.7
+
 
 def has_slip(stacking: Stacking) -> bool:
     """Tell whether a layer moves by a length that one can choose."""
@@ -122,7 +126,7 @@ def stack_layers(
     framework: Framework,
     stacking: Stacking | ArrayLike,
     *,
-    slip: float = 1.7,
+    slip: float | None = None,
     direction: float | None = None,
     spacing: float | None = None,
 ) -> Framework:
@@ -159,7 +163,8 @@ def stack_layers(
         last one leads to the first layer of the next cell: ``[(0.1, 0)]``
         slants the cell, ``[(0.1, 0), (-0.1, 0)]`` goes back and forth.
     slip : float, optional
-        Length of the offset in angstrom for ``inclined`` and ``serrated``.
+        Length of the offset in angstrom for ``inclined`` and ``serrated``, by
+        default 1.7. The other stackings refuse it.
     direction : float, optional
         Direction of this offset, in degrees from the first cell vector towards
         the second one. By default, the direction that minimizes interlayer
@@ -206,11 +211,12 @@ def stack_layers(
     check_framework(framework)
     given = _read_stacking(stacking)
     slips = isinstance(given, str) and has_slip(given)
-    if direction is not None and not slips:
+    if not slips and not (slip is None and direction is None):
         raise ValueError(
-            "direction applies to 'inclined' and 'serrated' only; to move the "
-            "layers in another way, pass their offsets as stacking"
+            "slip and direction are for 'inclined' and 'serrated' only; to move "
+            "the layers in another way, pass their offsets as stacking"
         )
+    slip = USUAL_SLIP if slip is None else slip
     if direction is not None and not math.isfinite(direction):
         raise ValueError(f"direction must be a finite angle: {direction}")
     if not (slip >= 0 and math.isfinite(slip)):

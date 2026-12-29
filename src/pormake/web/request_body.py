@@ -21,7 +21,7 @@ from .combinations import GROUPS, Combinations, Group, Place
 from .defects import MAX_SEED, USUAL_CAP, Defects, parse_amount
 from .messages import SelectionError
 from .nets import MAX_SHEETS, EdgeType, Net, parse_supercell, parse_symmetry
-from .packings import MAX_NETS, SLIP, Packing, parse_stacking
+from .packings import MAX_NETS, Packing, parse_stacking
 from .selection import (
     Options,
     Selection,
@@ -421,7 +421,7 @@ def _read_packing(body: Body) -> Packing:
     """Read how the pieces of a structure are to be packed."""
     stacking = read_text(body, "stacking") if "stacking" in body else ""
     return Packing(
-        slip=read_number(body, "slip", SLIP, 0, 100),
+        slip=read_number(body, "slip", None, 0, 100),
         direction=read_number(body, "direction", None, -360, 360),
         spacing=read_number(body, "spacing", None, 0.1, 1000),
         nets=read_integer(body, "nets", 1, 1, MAX_NETS),
