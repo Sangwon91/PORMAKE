@@ -288,7 +288,6 @@ def is_close(old: ArrayLike, new: ArrayLike) -> bool:
 
 def find_result(name: str) -> object:
     """Return the result of a case as the record has it."""
-    pm.log.disable_print()
     return as_written(CASES[name]())
 
 
@@ -298,7 +297,10 @@ def main() -> None:
     lines = []
     # As in the tests, only the bundled nets are known.
     os.environ["PORMAKE_OFFLINE"] = "1"
-    with TemporaryDirectory() as folder, ProcessPoolExecutor(4) as pool:
+    with (
+        TemporaryDirectory() as folder,
+        ProcessPoolExecutor(4, initializer=pm.log.disable_print) as pool,
+    ):
         os.environ["PORMAKE_CACHE_DIR"] = folder
         for name, new in zip(CASES, pool.map(find_result, CASES), strict=True):
             lines.append(f"{json.dumps(name)}: {json.dumps(new)}")

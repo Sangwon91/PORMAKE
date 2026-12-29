@@ -85,6 +85,20 @@ def isolated_rcsr(tmp_path_factory):
         yield cache
 
 
+@pytest.fixture(autouse=True)
+def messages_are_restored():
+    """Undo what a test changes in the log, or a later one lacks its messages.
+
+    The command line prints only warnings, which suits a process of its own. The
+    tests do not always run in the same order.
+    """
+    logger, console = pormake.log.logger, pormake.log.console_log_handler
+    levels = logger.level, console.level
+    yield
+    logger.setLevel(levels[0])
+    console.setLevel(levels[1])
+
+
 def _layer(name, groups, cell, nodes):
     """Write a layer net in the format of RCSR."""
     lines = ["start", "1", name, "0", "0", "0", "0", *groups, cell]
