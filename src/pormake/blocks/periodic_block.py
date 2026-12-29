@@ -45,7 +45,7 @@ from ..platform.input_checks import (
     check_atoms,
     check_positions,
     check_type,
-    read_bond_types,
+    read_block_bonds,
     read_bonds,
     read_turn,
 )
@@ -228,8 +228,9 @@ class PeriodicBlock:
         self.connection_point_indices = np.flatnonzero(atoms.symbols == "X")
         if bonds is None:
             bonds = _find_bonds(atoms)
-        self.bonds = read_bonds(bonds, len(atoms), name)
-        self.bond_types = read_bond_types(bond_types, len(self.bonds), name)
+        bonds, types = read_block_bonds(bonds, bond_types, len(atoms), name)
+        self.bonds = bonds
+        self.bond_types = types
         self.bond_vectors = _nearest_images(atoms, self.bonds)
         warn_about_unbonded_atoms(name, atoms, self.bonds)
         warn_about_long_bonds(name, atoms, self.bonds, self.bond_vectors)

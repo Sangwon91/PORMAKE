@@ -594,6 +594,11 @@ the older decomposer. Please check these points:
 - Bonds that 81 building blocks listed twice appeared twice in CIF files. The same happened for
   your own blocks if a program had written each bond from both of its atoms. A block now holds
   every bond once, and a bond listed with two different types is refused.
+- A block with a bond of an atom to itself was accepted, and every structure had this bond with a
+  length of zero. Such a block is refused now. `LocalStructure.write_cif` wrote one for the center.
+- `utils.write_molecule_cif` and `utils.write_building_block_xyz` refuse what they could only write
+  into a wrong file: a bond of an atom that does not exist, of an atom to itself or with two types, a
+  bond type of several words, an atom without a position, and a comment of several lines.
 - A bond type with a special character, such as `#`, made CIF files that no program could read. It
   is now written in quotes.
 - `BuildingBlock` raises `TypeError` for an invalid `has_metal`.

@@ -16,7 +16,6 @@ import pormake
 from pormake import cli
 from pormake.nets.net import AmbiguousNetError
 from pormake.packing.packing import STACKINGS
-from pormake.platform import log
 from pormake.web.selection import MIRRORS
 
 BBS = Path(pormake.__file__).parent / "database" / "bbs"
@@ -24,11 +23,9 @@ BBS = Path(pormake.__file__).parent / "database" / "bbs"
 
 @pytest.fixture(autouse=True)
 def quiet_settings_are_undone():
-    """Undo the silencing of messages that suits a process of its own."""
-    level = log.console_log_handler.level
+    """Undo the silencing of warnings that suits a process of its own."""
     with warnings.catch_warnings():
         yield
-    log.console_log_handler.setLevel(level)
 
 
 def fail(capsys, *args):

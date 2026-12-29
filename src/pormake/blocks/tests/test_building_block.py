@@ -6,6 +6,8 @@ import pytest
 
 import pormake
 from pormake.blocks.block_defects import refuse_defects
+from pormake.blocks.block_file import write_building_block_xyz
+from pormake.platform.cif import write_molecule_cif
 
 
 def test_node_bb_basic_properties(database):
@@ -441,6 +443,54 @@ def test_a_bond_of_two_types_is_refused():
     with pytest.raises(ValueError, match="1 and 2 is listed as D and as S"):
         pormake.BuildingBlock.from_atoms(
             atoms, "ethene", bonds, ["S", "D", "S", "S"]
+        )
+
+
+def test_a_bond_of_an_atom_to_itself_is_refused(make_block):
+    """Every structure had it, with a length of zero, and nothing said so."""
+    text = "3\n\nC 0 0 0\nX 1 0 0\nX -1 0 0\n0 1 S\n0 2 S\n"
+    with pytest.raises(ValueError, match="line 8 joins the atom 0 to itself"):
+        make_block("odd", f"{text}0 0 S\n")
+    atoms = make_block("fine", text).atoms
+    bonds = [(0, 1), (0, 0), (0, 2)]
+    with pytest.raises(ValueError, match="odd: bond 1 joins the atom 0 to it"):
+        pormake.BuildingBlock.from_atoms(atoms, "odd", bonds)
+    atoms.set_cell([9, 9, 2])
+    atoms.pbc = (False, False, True)
+    with pytest.raises(ValueError, match="odd: bond 1 joins the atom 0 to it"):
+        pormake.PeriodicBlock.from_atoms(atoms, "odd", bonds)
+
+
+@pytest.mark.parametrize(
+    "write", [write_building_block_xyz, write_molecule_cif]
+)
+@pytest.mark.parametrize(
+    ("bond", "bond_type", "said"),
+    [
+        ((2, 4), "S", "bond 3 joins the atoms 2 and 4"),
+        ((1, 1), "S", "bond 3 joins the atom 1 to itself"),
+        ((2, 1), "S", "between the atoms 1 and 2 is listed as D and as S"),
+        ((0, 3), "double bond", "must be one word"),
+        ((0, 3), "S\n1 3 S", "must be one word"),
+    ],
+)
+def test_a_wrong_bond_is_not_written(tmp_path, write, bond, bond_type, said):
+    """The file was damaged, or held the wrong bond, and nothing said so."""
+    azo = ase.Atoms("XNNX", [(x, 0, 0) for x in (0, 0.72, 2, 2.72)])
+    bonds, types = [(0, 1), (1, 2), (2, 3), bond], ["S", "D", "S", bond_type]
+    path = tmp_path / "azo.cif"
+    more = ["azo"] if write is write_building_block_xyz else []
+    with pytest.raises(ValueError, match=f"azo: .*{said}"):
+        write(path, azo, bonds, types, *more)
+    assert not path.exists()
+
+
+def test_a_comment_of_two_lines_is_not_written(tmp_path):
+    """The atoms after it would be read one line too early."""
+    atoms = ase.Atoms("XCX", [(x, 0, 0) for x in (-0.7, 0, 0.7)])
+    with pytest.raises(ValueError, match="comment must be one line"):
+        write_building_block_xyz(
+            tmp_path / "a.xyz", atoms, [(0, 1)], ["S"], "carbon\nabout it"
         )
 
 

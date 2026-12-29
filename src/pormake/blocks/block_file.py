@@ -9,6 +9,11 @@ from ase.data import atomic_numbers
 from ase.io.extxyz import key_val_str_to_dict
 from numpy.typing import NDArray
 
+from ..platform.input_checks import (
+    check_atoms,
+    check_positions,
+    read_block_bonds,
+)
 from ..platform.log import logger
 from .partners import read_partners, with_partners
 
@@ -147,6 +152,8 @@ def _read_bond(tokens: list[str], where: str, n_atoms: int) -> tuple[int, int]:
             f"{where} joins the atoms {i} and {j}, but the {n_atoms} atoms "
             f"are numbered from 0 to {n_atoms - 1}"
         )
+    if i == j:
+        raise ValueError(f"{where} joins the atom {i} to itself")
     return i, j
 
 
@@ -220,12 +227,25 @@ def write_building_block_xyz(
         One type per bond.
     comment : str
         The second line of the file.
+
+    Raises
+    ------
+    ValueError
+        If the file could not be read again: an atom lacks a position, a bond
+        names a missing atom, joins an atom to itself or has two types, a type
+        is no single word, or the comment has several lines.
     """
+    name = Path(filename).stem
+    check_atoms(atoms)
+    check_positions(atoms.positions, name)
+    listed = [(i, j) for i, j in bonds]
+    pairs, types = read_block_bonds(listed, bond_types, len(atoms), name)
+    if len(comment.splitlines()) > 1:
+        raise ValueError(f"{name}: the comment must be one line: {comment!r}")
     charges = atoms.get_initial_charges()
     suffixes = [f" {q:9.6f}" if charges.any() else "" for q in charges]
-    bonds = list(bonds)
     header = with_partners(
-        atoms, comment, bonds, JOINT_BONDS in comment.split()
+        atoms, comment, pairs, JOINT_BONDS in comment.split()
     )
     lines = [str(len(atoms)), header]
     lines += [
@@ -236,7 +256,7 @@ def write_building_block_xyz(
     ]
     lines += [
         f"{i:4d} {j:4d} {t}"
-        for (i, j), t in zip(bonds, bond_types, strict=True)
+        for (i, j), t in zip(pairs.tolist(), types, strict=True)
     ]
     Path(filename).write_text(
         "\n".join(lines) + "\n", encoding="utf-8", newline="\n"

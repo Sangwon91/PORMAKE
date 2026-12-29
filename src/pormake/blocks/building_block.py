@@ -25,8 +25,7 @@ from ..platform.cif import write_molecule_cif
 from ..platform.input_checks import (
     check_atoms,
     check_positions,
-    read_bond_types,
-    read_bonds,
+    read_block_bonds,
     read_turn,
 )
 from ..platform.local_structure import (
@@ -179,8 +178,9 @@ class BuildingBlock:
         if bond_types is not None and bonds is None:
             raise ValueError("bond_types needs an explicit list of bonds")
         if bonds is not None:
-            bonds = read_bonds(bonds, len(atoms), name)
-            bond_types = read_bond_types(bond_types, len(bonds), name)
+            bonds, bond_types = read_block_bonds(
+                bonds, bond_types, len(atoms), name
+            )
         atoms.info = {
             "name": name,
             "cpi": np.flatnonzero(atoms.symbols == "X"),

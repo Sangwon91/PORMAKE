@@ -19,6 +19,8 @@ from ase import Atoms
 from ase.cell import Cell
 from numpy.typing import ArrayLike, NDArray
 
+from .input_checks import check_atoms, check_positions, read_block_bonds
+
 #: Site symmetry codes count cell translations from 555, one digit per axis.
 _ORIGIN = 5
 
@@ -215,20 +217,25 @@ def write_molecule_cif(
 
     Raises
     ------
+    ValueError
+        If an atom lacks a position, a bond names a missing atom, joins an atom
+        to itself or has two types, or a type is no single word.
     OSError
         If the file cannot be written.
     """
     path = cif_path(filename)
+    check_atoms(atoms)
+    check_positions(atoms.positions, path.stem)
+    listed = np.array([(i, j) for i, j in bond_pairs])
+    pairs, types = read_block_bonds(listed, bond_types, len(atoms), path.stem)
     symbols = atoms.get_chemical_symbols()
     positions: NDArray[np.float64] = atoms.get_positions()
     com: NDArray[np.float64] = atoms.get_center_of_mass()
 
     box_length = 2 * np.max(np.linalg.norm(positions - com, axis=1)) + 4
     bonds = [
-        Bond(
-            int(i), int(j), np.linalg.norm(positions[i] - positions[j]), type=t
-        )
-        for (i, j), t in zip(bond_pairs, bond_types, strict=True)
+        Bond(i, j, np.linalg.norm(positions[i] - positions[j]), type=t)
+        for (i, j), t in zip(pairs.tolist(), types, strict=True)
     ]
 
     write_cif(
