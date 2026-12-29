@@ -51,7 +51,8 @@ class NetSummary:
     coordination_numbers : tuple of int
         Number of neighbors of the nodes of type 0, 1, and so on.
     n_edge_types : int or None
-        Number of edge types that the symmetry of the net distinguishes.
+        Number of symmetry edge classes. Edges joining the same node types
+        can belong to different classes.
         ``None`` if the source leaves out the edges, and they depend on the
         number of interpenetrating nets, ``copies``.
     periodicity : int

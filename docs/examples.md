@@ -519,7 +519,9 @@ print(nets[3])
 NetSummary(name='tbo', coordination_numbers=(3, 4), n_edge_types=1, periodicity=3)
 ```
 
-Nets with the fewest types of nodes and edges come first. `periodicity=2` finds layers, and without this option the list has both. The nets of [RCSR](#7-any-net-of-rcsr-by-name) are searched as well.
+Nets with the fewest node types and then the fewest symmetry edge classes come first. The search counts these classes in `NetSummary.n_edge_types`. Several classes can join the same pair of node types, so `Topology.n_edge_types`, which counts the pairs, can be smaller.
+
+`periodicity=2` finds layers, and without this option the list has both. The nets of [RCSR](#7-any-net-of-rcsr-by-name) are searched as well.
 
 `rank_nets` compares the shapes of the blocks as well. It scales the nets to the sizes of the blocks, builds the best ones, and ranks them by the strain, bond lengths and contacts of the structures. This takes a few seconds to five minutes. A linker, if there is one, is the second argument:
 

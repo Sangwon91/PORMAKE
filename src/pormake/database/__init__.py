@@ -266,12 +266,12 @@ class Database:
         Returns
         -------
         list of pormake.database.net_search.NetSummary
-            Name, coordination numbers by node type, number of edge types and
-            periodicity of each net. Those with the fewest types of nodes and
-            then of edges come first, since most materials have such nets. Nets
-            that RCSR names after another one, such as ``pcu-a``, follow, and at
-            the end those that need the option ``copies`` of
-            :meth:`get_topology`. A net with two names, such as ``raf`` and
+            Name, coordination numbers by node type, number of symmetry edge
+            classes and periodicity of each net. Nets with fewer node types
+            come first. Ties are broken by the number of symmetry edge classes.
+            Nets that RCSR names after another one, such as ``pcu-a``, follow.
+            Those that need the ``copies`` option of :meth:`get_topology` come
+            last. A net with two names, such as ``raf`` and
             ``raa``, appears once, under its primary RCSR name.
 
         Raises

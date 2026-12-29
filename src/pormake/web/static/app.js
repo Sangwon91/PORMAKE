@@ -240,13 +240,13 @@ async function listNets(numbers, linker, periodicity, signal) {
   signal.throwIfAborted();
   const shown = nets.slice(0, MOST_NETS_SHOWN);
   $("found-note").textContent = [
-    nets.length ? `${plural(nets.length, "net")}, those with the fewest types of nodes and edges first.` : "There is no such net.",
+    nets.length ? `${plural(nets.length, "net")}, those with the fewest node types and symmetry edge classes first.` : "There is no such net.",
     nets.length > shown.length ? `The first ${shown.length}:` : "",
     isComplete ? "" : NOT_ALL_NETS,
   ].filter(Boolean).join(" ");
   $("found-nets").replaceChildren(...shown.map((net) => makeNetLink(net.name, {
     title: `${plural(net.coordination_numbers.length, "type")} of nodes with ${net.coordination_numbers.join(", ")} neighbors, `
-      + `${net.n_edge_types === null ? "" : `${plural(net.n_edge_types, "type")} of edges, `}repeats in ${plural(net.periodicity, "direction")}`,
+      + `${net.n_edge_types === null ? "" : `${plural(net.n_edge_types, "symmetry edge class", "es")}, `}repeats in ${plural(net.periodicity, "direction")}`,
   })));
 }
 

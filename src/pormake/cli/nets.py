@@ -20,7 +20,8 @@ def add_to(commands: Commands) -> None:
         description="Rank the nets by how well they suit the shapes of your "
         "building blocks. This tries many nets and takes a few minutes. With "
         "numbers instead of names, list all nets whose nodes have these numbers "
-        "of neighbors, those with the fewest types of nodes and edges first.",
+        "of neighbors, those with the fewest node types and symmetry edge "
+        "classes first.",
     )
     nets.add_argument(
         "blocks",
@@ -86,7 +87,9 @@ def _list(database: "Database", args: argparse.Namespace) -> None:
     print(f"{len(found)} nets whose nodes have {numbers} neighbors")
     if not found:
         return
-    rows = [("net", "CN of the node types", "edge types", "repeats in")]
+    rows = [
+        ("net", "CN of the node types", "symmetry edge classes", "repeats in")
+    ]
     for net in found[: args.show]:
         directions = "direction" if net.periodicity == 1 else "directions"
         rows.append(

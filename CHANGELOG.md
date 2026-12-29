@@ -545,6 +545,8 @@ the older decomposer. Please check these points:
 
 ### Fixed
 
+- `pormake nets` and the web search now label the count of symmetry edge classes.
+  `pormake topology` counts pairs of node types. The numbers and search order are unchanged.
 - Piping `pormake` into a command that stops reading early, such as `head`, no longer
   prints a Python traceback.
 - The examples now explain that `min_contact` excludes bonded pairs and the two ends
