@@ -22,6 +22,7 @@ FARTHEST = 1e6
 # What CIF files have as the type of a bond: single, double, triple, quadruple,
 # aromatic, polymeric, delocalized, and pi.
 BOND_TYPES = frozenset("SDTQACEP")
+SINGLE = "S"
 
 
 def check_type(

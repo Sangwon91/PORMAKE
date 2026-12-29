@@ -9,6 +9,7 @@ from collections import Counter
 
 import numpy as np
 import pytest
+from net_tools import DATA
 
 import pormake as pm
 
@@ -73,3 +74,59 @@ def test_random_frameworks_come_back(disguise, case):
     assert proof.cell_change < 1e-5
     # What is left are turns of the linkers and a few degrees of the nodes.
     assert proof.without_twist < 0.6
+
+
+def test_pyrazine_keeps_its_six_aromatic_bonds(database, tmp_path):
+    """Each of six rings has six aromatic bonds, including the two nitrogens."""
+    built = pm.Builder().build_by_type(
+        database.get_topo("qzd"),
+        {0: database.get_bb("N_square_Pt")},
+        {(0, 0): database.get_bb("E_pyrazine")},
+    )
+    path = tmp_path / "pyrazine.cif"
+    built.write_cif(path)
+    parts = pm.decompose(path, bonds="file")
+    assert parts.linkers[0].block.bond_types.count("A") == 6
+    assert parts.build().bond_types.count("A") == 36
+
+
+def test_each_copy_keeps_its_own_bond_types(database):
+    """Even symmetry-related copies may have different labels on individual bonds."""
+    built = pm.Builder().build_by_type(
+        database.get_topo("qzd"),
+        {0: database.get_bb("N_square_Pt")},
+        {(0, 0): database.get_bb("E_pyrazine")},
+    )
+    rng = np.random.default_rng(308)
+    built.bond_types[:] = rng.choice(list("SDTA"), len(built.bonds)).tolist()
+    parts = pm.decompose(built, bonds="file")
+    rebuilt = parts.build()
+    # Compare the actual atom pairs in the original unit cell, across any
+    # permutation and wrapping of the atoms made by the decomposition.
+    delta = (
+        rebuilt.atoms.get_scaled_positions()[:, None]
+        - built.atoms.get_scaled_positions()
+    )
+    distance = np.linalg.norm(delta - np.rint(delta), axis=2)
+    assert np.max(distance.min(axis=1)) < 1e-6
+    original = distance.argmin(axis=1)
+    expected = {
+        tuple(sorted(pair)): t
+        for pair, t in zip(built.bonds, built.bond_types, strict=True)
+    }
+    assert len(expected) == len(rebuilt.bonds)
+    for pair, kind in zip(rebuilt.bonds, rebuilt.bond_types, strict=True):
+        assert expected[tuple(sorted(original[pair]))] == kind
+
+
+def test_two_bonds_to_one_metal_can_have_different_types():
+    """A chelating oxalate uses one connection point for two distinct Pr–O bonds."""
+    source = pm.decompose(DATA / "core_mof_2019" / "DUQCAU.cif")
+    crystal = source.crystal
+    joint = next(j for j in source.net.network.part.joints if len(j.bonds) > 1)
+    fragment = source.net.network.part.fragments[joint.fragments[0]]
+    first = fragment.ends[joint.bonds[0][0]].bond
+    crystal.bond_types = ["S"] * len(crystal.bonds)
+    crystal.bond_types[first] = "D"
+    parts = pm.decompose(crystal)
+    assert parts.build().bond_types.count("D") == 1

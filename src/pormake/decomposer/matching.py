@@ -60,6 +60,9 @@ class Shape:
         Classes of equivalent atoms, see :class:`Colors`.
     ties : list of (int, int)
         Atoms that belong together although no bonds connect them.
+    types : list of str or None
+        The type of each bond if they are known. Units with other types are not told
+        apart, because a program may write a ring in several ways.
     """
 
     numbers: NDArray[np.int64]
@@ -68,6 +71,7 @@ class Shape:
     lattice: NDArray[np.float64]
     colors: tuple[int, ...] = ()
     ties: list[tuple[int, int]] = field(default_factory=list)
+    types: list[str] | None = None
 
     @cached_property
     def neighbors(self) -> list[list[int]]:

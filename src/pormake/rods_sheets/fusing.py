@@ -17,6 +17,7 @@ from ..assembly.contacts import (
     row_codes,
     touching_pairs,
 )
+from ..assembly.joint_types import common_type, types_at_points
 from ..blocks.building_block import BuildingBlock
 from ..blocks.periodic_block import Block, PeriodicBlock
 from .layouts import Solution
@@ -80,6 +81,8 @@ def fuse(task: ParallelTask, solution: Solution, located: Located) -> Merged:
         offsets[i] = np.array(starts)
 
     fused, reaches = [], []
+    joint_types = []
+    at_nodes = {i: types_at_points(located.nodes[i]) for i in task.nodes}
     linkers: list[tuple[int, int, int]] = []
     n_blocks = len(pieces)
     for edge in task.edges:
@@ -94,15 +97,31 @@ def fuse(task: ParallelTask, solution: Solution, located: Located) -> Merged:
                 offsets[edge.nodes[c // q]][layer]
                 for c, layer in enumerate(ends.layers)
             ]
+            link = solution.links[edge.slot][n][0]
+            points = link.first + link.second
+            node_types = [
+                at_nodes[edge.nodes[c // q]].get((point, int(ends.others[c])))
+                for c, point in enumerate(points)
+            ]
             if placed is None:
                 # Both ends stand for the same bond.
                 is_bond[1:] = False
                 own = others[::-1]
+                facing = node_types[::-1]
             else:
                 own = ends.own + total
+                at_linker = types_at_points(placed[n])
+                facing = [
+                    at_linker.get((point, int(ends.own[c])))
+                    for c, point in enumerate(link.order)
+                ]
                 pieces.append(placed[n])
                 linkers.append((edge.slot, n, k))
                 total += placed[n].n_atoms
+            joint_types.extend(
+                common_type(node_types[c], facing[c])
+                for c in np.flatnonzero(is_bond)
+            )
             fused.append(np.column_stack([others, own])[is_bond])
             reaches.append((ends.own_places - ends.places)[is_bond])
 
@@ -138,7 +157,7 @@ def fuse(task: ParallelTask, solution: Solution, located: Located) -> Merged:
         part = piece.atoms.copy()
         part.info = {}
         atoms += part
-    bond_types += ["S"] * sum(map(len, fused))
+    bond_types += joint_types
     pairs = np.vstack([*bonds, *fused])
     reach = np.vstack([*vectors, *reaches])
 

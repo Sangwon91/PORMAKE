@@ -65,6 +65,7 @@ INTERNAL_MODULES = {
     "edge_cells": "puts linkers next to the nodes of the net",
     "edge_ends": "resolves the ends of edges for the builders",
     "equivalence": "turns linkers alike for Builder",
+    "joint_types": "restores bond types when the builders join two blocks",
     "joint_net": "describes the net of the joints for settling",
     "joint_symmetry": "finds what the joints allow for settling",
     "layers": "stacks layers for Builder",

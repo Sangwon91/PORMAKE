@@ -200,6 +200,11 @@ line per atom follows, and `X` marks a connection point. After the atoms, each l
 Without a bond list, atoms closer than 1.2 times the sum of their covalent radii
 are bonded with type `S`.
 
+A bond to `X` carries the type of the cut bond. Both ends must agree for a new
+joint to keep that type. If several bonds between an atom and the same `X` would
+need different types, the block lists them as single. When rebuilding the original
+crystal, the decomposer has the individual atom pairs and restores their types.
+
 The lists of the bundled blocks have no bonds between metal ions that only share an O, N or F
 atom, such as Na–Na at 3.4 Å. The limits are those of [`decompose`](numerics.md#taking-crystals-apart),
 and `tests/test_periodic_bundle.py` checks them. The two metal atoms of a paddlewheel share no

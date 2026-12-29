@@ -289,3 +289,11 @@ def test_the_builder_says_that_it_gave_up(build):
     net = shrink(framework.network)
     with pytest.raises(DecompositionError, match="did not finish within 0 s"):
         build_rods(framework.crystal, net, framework.units, seconds=0.0)
+
+
+def test_conflicting_bond_types_in_a_repeated_cell_are_reported(build):
+    """Reducing two periods to one must not silently choose one label."""
+    larger = pm.make_supercell(build("mil53"), (1, 1, 2))
+    larger.bond_types[0] = "T"
+    parts = pm.decompose(larger, bonds="file")
+    assert any("bond types" in text for text in parts.warnings)

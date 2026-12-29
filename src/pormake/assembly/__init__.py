@@ -22,6 +22,7 @@ __all__ = [
     "fits",
     "framework",
     "framework_draws",
+    "joint_types",
     "locator",
     "moving_vectors",
     "net_symmetry",
