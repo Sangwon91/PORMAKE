@@ -101,8 +101,8 @@ def draw_linkers(
     Raises
     ------
     ValueError
-        If the net lacks one of the types, or an amount is neither a whole
-        number nor a share up to 100%.
+        If the net lacks a requested type or an excluded slot, or an amount
+        is neither a whole number nor a share up to 100%.
 
     Examples
     --------
@@ -184,8 +184,8 @@ def draw_nodes(
     Raises
     ------
     ValueError
-        If the net lacks one of the types, or an amount is neither a whole
-        number nor a share up to 100%.
+        If the net lacks a requested type or an excluded slot, or an amount
+        is neither a whole number nor a share up to 100%.
     """
     check_slots(topology, bbs)
     check_type(amounts, Mapping, "a dictionary such as {0: 2} as amounts")

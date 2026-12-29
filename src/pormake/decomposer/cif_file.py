@@ -18,7 +18,8 @@ from pathlib import Path
 import numpy as np
 from ase.data import atomic_numbers
 from ase.geometry import cellpar_to_cell
-from ase.io.cif import CIFBlock, parse_cif
+from ase.io.cif import CIFBlock, parse_cif, parse_loop, parse_multiline_string
+from ase.io.cif_unicode import format_unicode
 from ase.spacegroup.spacegroup import parse_sitesym
 from numpy.typing import NDArray
 
@@ -190,9 +191,9 @@ def read_cif(path: str | Path, block: str | int | None = None) -> CifStructure:
 
     notes: list[str] = []
     chosen = _choose_block(blocks, block, path.name, notes)
-    _refuse_damaged_lines(
-        chosen, [str(remark.message) for remark in remarks], path.name
-    )
+    if any(_DAMAGED_LINE.match(str(r.message)) for r in remarks):
+        index = next(i for i, item in enumerate(blocks) if item is chosen)
+        _refuse_damaged_lines(data, index, path.name)
     name = chosen.name or path.stem
     cell = _cell(chosen, path.name)
     sites, skipped = _sites(chosen, path.name, notes)
@@ -231,32 +232,41 @@ def _why_unreadable(data: bytes, error: Exception) -> str:
     return "its lines do not follow the rules of the format"
 
 
-def _refuse_damaged_lines(
-    block: CIFBlock, remarks: Iterable[str], filename: str
-) -> None:
-    """Refuse a file whose atoms or bonds the parser did not read completely.
+def _refuse_damaged_lines(data: bytes, index: int, filename: str) -> None:
+    """Identify the table of a row that ASE skipped in a readable CIF file.
 
-    It leaves a line out that has not one value for each column of its table, and a
-    line that is too short takes the next one along. All it does is to warn.
+    ASE reports the number of columns but not the table. Only on that warning,
+    read the loops of the chosen block separately with the same parser. A
+    damaged row in an unused table of the same width need not stop the build.
     """
-    tables = [
-        [
-            tag
-            for tag in block
-            if tag.startswith("_atom_site_")
-            and not tag.startswith("_atom_site_aniso_")
-        ]
-    ]
-    if "_ccdc_geom_bond_type" in block:
-        tables.append([tag for tag in block if "_geom_bond_" in tag])
-    widths = {len(tags) for tags in tables}
-    for remark in remarks:
-        found = _DAMAGED_LINE.match(remark)
-        if found and int(found[2]) in widths:
-            raise DecompositionError(
-                f"a table in {filename} has {found[2]} columns, but {found[1]} "
-                f"values at {found[3]}. Check that line and the one before it"
-            )
+    text = format_unicode(data.decode("latin1"))
+    lines = [line for line in reversed(text.split("\n")) if line]
+    number = -1
+    with warnings.catch_warnings(record=True) as remarks:
+        warnings.simplefilter("always")
+        while lines:
+            line = lines.pop().strip()
+            if line.startswith(";"):
+                parse_multiline_string(lines, line)
+            elif line.lower().startswith("data_"):
+                number += 1
+                if number > index:
+                    break
+            elif number == index and line.lower().startswith("loop_"):
+                remarks.clear()
+                tags = parse_loop(lines)
+                if (
+                    "_atom_site_fract_x" not in tags
+                    and "_ccdc_geom_bond_type" not in tags
+                ):
+                    continue
+                for remark in remarks:
+                    if found := _DAMAGED_LINE.match(str(remark.message)):
+                        raise DecompositionError(
+                            f"a table in {filename} has {found[2]} columns, but "
+                            f"{found[1]} values at {found[3]}. Check that line "
+                            "and the one before it"
+                        )
 
 
 def _place_in_order(
@@ -328,7 +338,13 @@ def _cell(block: CIFBlock, filename: str) -> NDArray[np.float64]:
     """Return the lattice vectors."""
     tags = [f"_cell_length_{x}" for x in "abc"]
     tags += [f"_cell_angle_{x}" for x in ("alpha", "beta", "gamma")]
-    values = [_measured(_first(block, [tag])) for tag in tags]
+    raw = [_first(block, [tag]) for tag in tags]
+    values = [_measured(value) for value in raw]
+    for tag, given, value in zip(tags, raw, values, strict=True):
+        if given is not None and value is None:
+            raise DecompositionError(
+                f"{filename} gives {given!r} as {tag}, which is not a finite number"
+            )
     # Right angles are sometimes left out.
     values[3:] = [90.0 if v is None else v for v in values[3:]]
     if None in values:

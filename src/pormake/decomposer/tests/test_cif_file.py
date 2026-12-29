@@ -139,12 +139,8 @@ def test_a_damaged_line_of_the_bond_list_is_refused(tmp_path):
         (["_geom_bond_distance", "_geom_bond_publ_flag"], False),
     ):
         table = "\n".join(["loop_", *tags, *more])
-        # Four columns would be mistaken for the atom list.
-        extra = "_atom_site_occupancy"
-        text = atoms.replace("_z\n", f"_z\n{extra}\n").replace(
-            "0.1\n", "0.1 1\n"
-        )
-        path.write_text(f"{text}\n{table}\n{rows}", encoding="utf-8")
+        # The atom table and both bond tables all have four columns.
+        path.write_text(f"{atoms}\n{table}\n{rows}", encoding="utf-8")
         if refused:
             with pytest.raises(DecompositionError, match="4 columns, but 7"):
                 read_cif(path)
@@ -566,3 +562,23 @@ C1 O1 {start} {end} 1.20 D
 """)
     expected = [("C1", "O1", (image, 0, 0), 1.2, "D")] if group == "P 1" else []
     assert read_cif(path).bonds == expected
+
+
+def test_a_damaged_row_in_another_structure_does_not_hide_the_chosen_one(
+    tmp_path,
+):
+    """Warnings from a different data block have no bearing on this atom table."""
+    path = write(tmp_path / "two.cif", ["C1 0 0 0", "C2 0 0 0 0"], name="bad")
+    first = path.read_text()
+    write(path, ["N1 0 0 0"], name="good")
+    path.write_text(first + path.read_text())
+    assert len(read_cif(path, block="good").sites) == 1
+
+
+@pytest.mark.parametrize("angle", ["1e400", "wrong", "1/3"])
+def test_a_damaged_angle_is_not_a_missing_angle(tmp_path, angle):
+    """Only an omitted angle may default to a right angle."""
+    path = write(tmp_path / "a.cif", ["C1 0.5 0.5 0.5"])
+    path.write_text(path.read_text().replace("alpha 90", f"alpha {angle}"))
+    with pytest.raises(DecompositionError, match="cell_angle_alpha"):
+        read_cif(path)

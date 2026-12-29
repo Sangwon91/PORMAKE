@@ -69,9 +69,9 @@ def draw_blocks(
     Raises
     ------
     ValueError
-        If no block has that name, if an amount is neither a non-negative
-        integer nor a percentage up to 100%, or if it is not known which atoms
-        belong to which slot.
+        If a name or excluded slot is unknown, an amount is neither a
+        non-negative integer nor a percentage up to 100%, or it is not
+        known which atoms belong to which slot.
     """
     return draw_among_blocks(
         framework, amounts, seed=seed, without=without

@@ -17,7 +17,7 @@ from pormake.nets.topology import Topology
 class EdgesOnly(Topology):
     """As much of a net as is needed, with types (0, 0), (0, 1), ..."""
 
-    edge_types = node_types = edge_indices = None
+    edge_types = node_types = edge_indices = n_slots = None
 
     def __init__(self, sizes):
         """Take the number of edges of each type."""
@@ -25,6 +25,7 @@ class EdgesOnly(Topology):
         self.edge_types = np.array(types)
         self.node_types = np.array([-1 - t for _, t in types])
         self.edge_indices = np.arange(len(types))
+        self.n_slots = len(types)
 
 
 def net_of(sizes):
