@@ -1,0 +1,390 @@
+{
+  "origin": {
+    "commit": "9818ca0a2f12a5af29490abf1e0b2a9f1d68b793",
+    "sources": "5491d222d1d94f841106233b6aee13df7a8b454ae45ce4d9138014108638006a",
+    "folders": [],
+    "program": [
+      "2fd32b3276b817df4b2eecf85d1a01985fa0a31efd9281c803b8170836bca578",
+      "ee7cbbf54ec439089ce2896e4185bdaebfa1042c19694904af800a2fd604dd58",
+      "8fca898a2eae9807d995d44d7acd49b77d741b3454434761fe1674ff2cadfd2d",
+      "d8878823a243be48a2d7eebffa2e9e078a7944d868f2e8bd2b284d3448712a8d"
+    ],
+    "python": "3.12.16 (main, Dec 15 2026, 20:41:48) [Clang 23.1.3 ]",
+    "coverage": "7.18.0",
+    "seed": 628019,
+    "errors": 200
+  },
+  "survivors": [
+    {
+      "id": "d0ebcffaf4ddd7fc1db5794f8dc8683fb8981f1f0ba96ebf0a2bd455b4351dc4",
+      "file": "src/pormake/assembly/block_periods.py",
+      "line": 18,
+      "structure": {
+        "suite": "016bcc20337a1e29a33f257645c94c253a2adfe88495fee9a82c322a8e78f233",
+        "result": "same",
+        "seconds": 274.257
+      }
+    },
+    {
+      "id": "7bbb4c5ac807ad1da94a9e912d99c56757668216c64572b02c12692ca6b16c00",
+      "file": "src/pormake/assembly/atom_symmetry.py",
+      "line": 205,
+      "structure": {
+        "suite": "016bcc20337a1e29a33f257645c94c253a2adfe88495fee9a82c322a8e78f233",
+        "result": "same",
+        "seconds": 54.332
+      }
+    },
+    {
+      "id": "1de154831558f971cdfb2562ef6a5dd73bda38d26c6655077ebbae47f3e37acf",
+      "file": "src/pormake/decomposer/rods.py",
+      "line": 380,
+      "structure": {
+        "suite": "016bcc20337a1e29a33f257645c94c253a2adfe88495fee9a82c322a8e78f233",
+        "result": "changed",
+        "seconds": 9.444,
+        "case": "MEKDUC_clean.cif",
+        "why": "by type 1 cell: 85.242 is now 94.758"
+      }
+    },
+    {
+      "id": "ffeef9f6ed01aabe2d2e38b92f7502abc1061bfaadc1ab906df77058d33aa3ac",
+      "file": "src/pormake/rods_sheets/rod_neighbors.py",
+      "line": 320,
+      "structure": {
+        "suite": "016bcc20337a1e29a33f257645c94c253a2adfe88495fee9a82c322a8e78f233",
+        "result": "unreached"
+      }
+    },
+    {
+      "id": "59da0a2f0df1e9aa6204b40098b6381b1ed5e352280f40fee0302c5b695373e2",
+      "file": "src/pormake/assembly/scaler.py",
+      "line": 440,
+      "structure": {
+        "suite": "016bcc20337a1e29a33f257645c94c253a2adfe88495fee9a82c322a8e78f233",
+        "result": "same",
+        "seconds": 222.476
+      },
+      "reviewer": "Codex (GPT-6.3 Astra), independent criterion 6 reviewer",
+      "reason": "The optimizer keeps a NumPy vector of 3 coordinates per slot followed by 9 cell entries. After removing the cell, both −1 and −2 mark the sole inferred dimension in NumPy reshape. The divisor is 3 in both cases, with the same coordinates and order."
+    },
+    {
+      "id": "554ef6711425c18cdbeaa956a2f474e6af8218a86aac887a2075db85f75b3767",
+      "file": "src/pormake/decomposer/matching.py",
+      "line": 438,
+      "structure": {
+        "suite": "016bcc20337a1e29a33f257645c94c253a2adfe88495fee9a82c322a8e78f233",
+        "result": "same",
+        "seconds": 93.054
+      }
+    },
+    {
+      "id": "cd74b064abd05e0364ea0bf005dd47fdb9737631928f29ce8f5f109203fcd7b4",
+      "file": "src/pormake/assembly/leaning_linkers.py",
+      "line": 441,
+      "structure": {
+        "suite": "016bcc20337a1e29a33f257645c94c253a2adfe88495fee9a82c322a8e78f233",
+        "result": "same",
+        "seconds": 28.55
+      },
+      "reviewer": "Codex (GPT-6.3 Astra), independent criterion 6 reviewer",
+      "reason": "The early return from _Bends._try creates a fresh Path and bypasses the ways cache. Its sole caller, settle, uses only the last strain, arrangement and separate is_new flag. The replaced is_done field is never read or passed on along this branch."
+    },
+    {
+      "id": "346eea170427c6b721307f4e7bf4e8a61912b5bb9d2d532744a14a7686ba32e8",
+      "file": "src/pormake/database/graph_isomorphism.py",
+      "line": 74,
+      "structure": {
+        "suite": "016bcc20337a1e29a33f257645c94c253a2adfe88495fee9a82c322a8e78f233",
+        "result": "same",
+        "seconds": 296.192
+      }
+    },
+    {
+      "id": "58855691801503aa8ca974fbca471aab65691aa653d44945cd7975dd11986a95",
+      "file": "src/pormake/web/catalog.py",
+      "line": 550,
+      "structure": {
+        "suite": "016bcc20337a1e29a33f257645c94c253a2adfe88495fee9a82c322a8e78f233",
+        "result": "unreached"
+      },
+      "reviewer": "Codex (GPT-6.3 Astra), independent criterion 6 reviewer",
+      "reason": "np.asarray with integer dtype supplies an ndarray. The only negative extent is inferred by NumPy in either version. The fixed width is 2, so both produce identical bond pairs including the empty case. Mismatch diagnostics also treat both leading negative values alike."
+    },
+    {
+      "id": "e8e46c73ce18c84714ae2933e9dbc44b2815949ce432f60f3e17173089cdaeaa",
+      "file": "src/pormake/assembly/orientation.py",
+      "line": 480,
+      "structure": {
+        "suite": "016bcc20337a1e29a33f257645c94c253a2adfe88495fee9a82c322a8e78f233",
+        "result": "same",
+        "seconds": 240.219
+      }
+    },
+    {
+      "id": "17dc2470e9cc9f2916c2f889e24ebc225346ea7c6e53e542c3577461a662b740",
+      "file": "src/pormake/rods_sheets/rod_neighbors.py",
+      "line": 114,
+      "structure": {
+        "suite": "016bcc20337a1e29a33f257645c94c253a2adfe88495fee9a82c322a8e78f233",
+        "result": "unreached"
+      }
+    },
+    {
+      "id": "9ec0c89e3787df92fb7fa126a044e87f6a88988cc29a110dfbbd072dde529f3a",
+      "file": "src/pormake/decomposer/contents.py",
+      "line": 514,
+      "structure": {
+        "suite": "016bcc20337a1e29a33f257645c94c253a2adfe88495fee9a82c322a8e78f233",
+        "result": "same",
+        "seconds": 16.393
+      }
+    },
+    {
+      "id": "668aa741ad2fa29a3085e681789a66915f357e571b57ab9a45f5424efcdb5f11",
+      "file": "src/pormake/nets/operations.py",
+      "line": 418,
+      "structure": {
+        "suite": "016bcc20337a1e29a33f257645c94c253a2adfe88495fee9a82c322a8e78f233",
+        "result": "same",
+        "seconds": 240.794
+      },
+      "reviewer": "Codex (GPT-6.3 Astra), independent criterion 6 reviewer",
+      "reason": "slot_permutations indexes NumPy arrays, swaps their axes and reshapes with the same group order. NumPy infers the only negative extent identically for −1 and −2, preserving the slot sequence. A shape mismatch also formats both trailing negatives identically."
+    },
+    {
+      "id": "e693712ad116681547b8dfb33e32cddbe00a52beca1395c115277efc210b0ceb",
+      "file": "src/pormake/assembly/fits.py",
+      "line": 226,
+      "structure": {
+        "suite": "016bcc20337a1e29a33f257645c94c253a2adfe88495fee9a82c322a8e78f233",
+        "result": "same",
+        "seconds": 206.103
+      }
+    },
+    {
+      "id": "192aa9b5fb0843d7befdfc54038b4e38df30ce6105560da47a5183d1919781d5",
+      "file": "src/pormake/decomposer/decomposition.py",
+      "line": 333,
+      "structure": {
+        "suite": "016bcc20337a1e29a33f257645c94c253a2adfe88495fee9a82c322a8e78f233",
+        "result": "unreached"
+      }
+    },
+    {
+      "id": "28757e958cd1e5b82dbfb8070ef26299f8dbde93b4d6eb54cb3e11dd1bc1ef60",
+      "file": "src/pormake/packing/copying.py",
+      "line": 317,
+      "structure": {
+        "suite": "016bcc20337a1e29a33f257645c94c253a2adfe88495fee9a82c322a8e78f233",
+        "result": "unreached"
+      }
+    },
+    {
+      "id": "34237e95f37f56684cc45f942dfd02717d409d816d8ff76c6df40a7a3bc7cfc7",
+      "file": "src/pormake/rods_sheets/wiring.py",
+      "line": 555,
+      "structure": {
+        "suite": "016bcc20337a1e29a33f257645c94c253a2adfe88495fee9a82c322a8e78f233",
+        "result": "unreached"
+      }
+    },
+    {
+      "id": "e0e250600ee628d041e3c80d60e2d9b9dfa55f53fc3e1f75625352158200cf50",
+      "file": "src/pormake/assembly/partner_orders.py",
+      "line": 68,
+      "structure": {
+        "suite": "016bcc20337a1e29a33f257645c94c253a2adfe88495fee9a82c322a8e78f233",
+        "result": "unreached"
+      },
+      "reviewer": "Codex (GPT-6.3 Astra), independent criterion 6 reviewer",
+      "reason": "Both lengths are nonnegative integers. The guard requires at least one of n and m to be zero. In that branch abs(n − m) and abs(n + m) both equal the nonzero length or zero when both vanish. The other score components stay zero."
+    },
+    {
+      "id": "88154f6a5445939cb099bebf2e43783b712c20562e8557d0dc511655de596e25",
+      "file": "src/pormake/decomposer/comparison.py",
+      "line": 709,
+      "structure": {
+        "suite": "016bcc20337a1e29a33f257645c94c253a2adfe88495fee9a82c322a8e78f233",
+        "result": "unreached"
+      }
+    },
+    {
+      "id": "94e6053fb99faa83559ace02d2760cabaa256fe008e1b07f5bfdf49572daf163",
+      "file": "src/pormake/decomposer/taking_places.py",
+      "line": 224,
+      "structure": {
+        "suite": "016bcc20337a1e29a33f257645c94c253a2adfe88495fee9a82c322a8e78f233",
+        "result": "unreached"
+      }
+    },
+    {
+      "id": "557cb89b5394ee1fcaaf8fc67460b6eef7c34638a8e51856850444ff0704b62e",
+      "file": "src/pormake/assembly/resting_blocks.py",
+      "line": 112,
+      "structure": {
+        "suite": "016bcc20337a1e29a33f257645c94c253a2adfe88495fee9a82c322a8e78f233",
+        "result": "unreached"
+      }
+    },
+    {
+      "id": "98bb38059106bc887a29fc77b57450e8310d519e738098497cd569ecb9c199db",
+      "file": "src/pormake/packing/packing.py",
+      "line": 222,
+      "structure": {
+        "suite": "016bcc20337a1e29a33f257645c94c253a2adfe88495fee9a82c322a8e78f233",
+        "result": "unreached"
+      }
+    },
+    {
+      "id": "57913d95bcb7ffce97d95a97565b5527e116ec1a91d9cf215ccc20105f977655",
+      "file": "src/pormake/decomposer/units.py",
+      "line": 447,
+      "structure": {
+        "suite": "016bcc20337a1e29a33f257645c94c253a2adfe88495fee9a82c322a8e78f233",
+        "result": "same",
+        "seconds": 123.811
+      },
+      "reviewer": "Codex (GPT-6.3 Astra), independent criterion 6 reviewer",
+      "reason": "End.side is defined as 0 or 1. Fragment construction enumerates exactly the two endpoints of each bond. Both tuple slices preserve those two entries in order, so indexing by side never reads the added image entry."
+    },
+    {
+      "id": "c5bcfc177096ec0cf9642f89db6d05af06f69a089bf480d090b056887a7a0711",
+      "file": "src/pormake/assembly/orientation.py",
+      "line": 755,
+      "structure": {
+        "suite": "016bcc20337a1e29a33f257645c94c253a2adfe88495fee9a82c322a8e78f233",
+        "result": "same",
+        "seconds": 96.771
+      },
+      "reviewer": "Codex (GPT-6.3 Astra), independent criterion 6 reviewer",
+      "reason": "_rate_edges unpacks exactly two nodes and passes a list of two ends. Before calling _overlap, _rate_edge exhausts a strict zip of the same ends, edge.connections and (1, −1). Both sequences still have length two. Relaxing the second zip cannot truncate or suppress an error."
+    },
+    {
+      "id": "3b658a6911c5113b8ccf0a73925592aa096216cf8f696fde7c63f7e4ab077408",
+      "file": "src/pormake/nets/cgd.py",
+      "line": 117,
+      "structure": {
+        "suite": "016bcc20337a1e29a33f257645c94c253a2adfe88495fee9a82c322a8e78f233",
+        "result": "same",
+        "seconds": 252.488
+      }
+    },
+    {
+      "id": "2ccf32fd933a74a9deb83f1cab7ae9ada73823dc49cd46931ce016f28f1fb6a2",
+      "file": "src/pormake/assembly/partner_orders.py",
+      "line": 272,
+      "structure": {
+        "suite": "016bcc20337a1e29a33f257645c94c253a2adfe88495fee9a82c322a8e78f233",
+        "result": "changed",
+        "seconds": 60.481,
+        "case": "HOYTUL_clean.cif",
+        "why": "by type 1 cell: 10.63146 is now 10.50937"
+      }
+    },
+    {
+      "id": "5beb4192c8e2e412c7f5518d7dc590e40e8ff9b7150a340b7f67fabcfdb69d7d",
+      "file": "src/pormake/decomposer/cutting.py",
+      "line": 190,
+      "structure": {
+        "suite": "016bcc20337a1e29a33f257645c94c253a2adfe88495fee9a82c322a8e78f233",
+        "result": "changed",
+        "seconds": 0.706,
+        "case": "18000C3.cif",
+        "why": "exit 1 TypeError: unsupported operand type(s) for /: 'str' and 'bool'"
+      }
+    },
+    {
+      "id": "8b90346a0f45efd6d2c99d4643669bcf4c5f7333a8d6f3c8206a9d7528cd27ec",
+      "file": "src/pormake/assembly/framework.py",
+      "line": 355,
+      "structure": {
+        "suite": "016bcc20337a1e29a33f257645c94c253a2adfe88495fee9a82c322a8e78f233",
+        "result": "same",
+        "seconds": 247.349
+      },
+      "reviewer": "Codex (GPT-6.3 Astra), independent criterion 6 reviewer",
+      "reason": "Both callers of _images, the bond_images getter and _bonds_for_cif, first handle missing vectors separately. _keep_images stores the bond array before storing vectors and clears both together. Legacy defaults are both None. Thus when _wanted_vectors runs, both caches exist and only the unchanged atom-count check can trigger this return."
+    },
+    {
+      "id": "6d401d208b035fdf18f20d66b7c9e7fdf25cc56ce76df0044503ee266a76889d",
+      "file": "src/pormake/decomposer/exchanges.py",
+      "line": 289,
+      "structure": {
+        "suite": "016bcc20337a1e29a33f257645c94c253a2adfe88495fee9a82c322a8e78f233",
+        "result": "unreached"
+      }
+    },
+    {
+      "id": "90af54c2e29bf2221d46701b23071e717f464fc9dc1a2aa14f274230bb0b25fc",
+      "file": "src/pormake/decomposer/selection.py",
+      "line": 323,
+      "structure": {
+        "suite": "016bcc20337a1e29a33f257645c94c253a2adfe88495fee9a82c322a8e78f233",
+        "result": "same",
+        "seconds": 0.986
+      }
+    },
+    {
+      "id": "946f10f26fffdfb9ace997ac682f88212052890ce435c4de1e1d3743ce34ffb9",
+      "file": "src/pormake/decomposer/units.py",
+      "line": 562,
+      "structure": {
+        "suite": "016bcc20337a1e29a33f257645c94c253a2adfe88495fee9a82c322a8e78f233",
+        "result": "changed",
+        "seconds": 24.806,
+        "case": "VOPPAT_clean.cif",
+        "why": "by type 1 doubts changed"
+      }
+    },
+    {
+      "id": "bf917a28f2258d0b80842e71fdfe839366048584ea5dad7aaedd5b15a956167e",
+      "file": "src/pormake/web/decompositions.py",
+      "line": 291,
+      "structure": {
+        "suite": "016bcc20337a1e29a33f257645c94c253a2adfe88495fee9a82c322a8e78f233",
+        "result": "unreached"
+      }
+    },
+    {
+      "id": "8f816c9123d349755b7815821019a04cf6f0b90d05d53bc82851b6fa7b809d0e",
+      "file": "src/pormake/nets/rcsr.py",
+      "line": 369,
+      "structure": {
+        "suite": "016bcc20337a1e29a33f257645c94c253a2adfe88495fee9a82c322a8e78f233",
+        "result": "unreached"
+      },
+      "reviewer": "Codex (GPT-6.3 Astra), independent criterion 6 reviewer",
+      "reason": "BASE_URLS is a fixed two-element tuple. The guard excludes the first entry, so this branch occurs only on the last iteration. Both statements follow the same appended diagnostic and go directly to the same failure handling after the loop. There is no loop else clause."
+    },
+    {
+      "id": "421179e686739e063070b7baf49ac43580e725c89c6a34ca837774a408d2f0ab",
+      "file": "src/pormake/rods_sheets/larger_cells.py",
+      "line": 220,
+      "structure": {
+        "suite": "016bcc20337a1e29a33f257645c94c253a2adfe88495fee9a82c322a8e78f233",
+        "result": "same",
+        "seconds": 9.017
+      }
+    }
+  ],
+  "structure_notes": [
+    "Left out CEGWER_clean.cif: over 20 seconds",
+    "Left out DEPXOM_clean.cif: over 20 seconds",
+    "Left out DOKHUH_clean.cif: over 20 seconds",
+    "Left out FERGUG_charged.cif: over 20 seconds",
+    "Left out IZIHIK_clean.cif: over 20 seconds",
+    "Left out KUZZAI_clean.cif: over 20 seconds",
+    "Left out LEQQEE_clean.cif: over 20 seconds",
+    "Left out LUPTAS_clean.cif: over 20 seconds",
+    "Left out NUWVIM_clean.cif: over 20 seconds",
+    "Left out OPAHIY_clean.cif: over 20 seconds",
+    "Left out SISQAO_clean.cif: over 20 seconds",
+    "Left out nets abb: over 20 seconds",
+    "Left out nets baw: over 20 seconds",
+    "Left out nets odk: over 20 seconds",
+    "Left out nets dnn-a: over 20 seconds",
+    "Left out nets ecc: over 20 seconds",
+    "Left out nets isw: over 20 seconds"
+  ]
+}
