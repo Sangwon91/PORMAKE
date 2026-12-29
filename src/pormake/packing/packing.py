@@ -308,9 +308,10 @@ def interpenetrate(
     Returns
     -------
     Framework
-        The new framework in the same cell, with its atoms folded into it. The
-        atoms of the copies follow each other. ``info`` describes all copies, and
-        ``info["packing"]`` what was chosen, see the description of this module.
+        The new framework in the same cell, with its atoms folded into it.
+        Atoms of one copy need not be consecutive. For example, all nodes can
+        come before all linkers. ``info["packing"]["copy_of_atom"]`` gives the
+        copy number of each atom, starting at 0.
 
     Raises
     ------
@@ -340,6 +341,10 @@ def interpenetrate(
     (424, 848)
     >>> two.info["packing"]["shifts"]
     array([[0.25, 0.25, 0.25]])
+    >>> copies = two.info["packing"]["copy_of_atom"]
+    >>> second = two.atoms[copies == 1]
+    >>> len(second)
+    424
     """
     copies = _count(copies, "copies")
     nets = Nets(framework)
