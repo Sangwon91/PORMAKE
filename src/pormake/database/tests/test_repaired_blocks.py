@@ -52,6 +52,9 @@ MOVED = {
     "N655": {3, 18},
 }
 
+# Those whose older files bond metal ions that only share an oxygen atom.
+WITHOUT_METAL_BONDS = {"N138", "N510", "N634", "N659"}
+
 # Something is wrong with these, but their files do not tell what is right. The
 # Handbook lists them in data-sources.md.
 DOUBTFUL = {
@@ -121,11 +124,14 @@ def test_only_the_missing_atoms_were_added(database, older, name):
         after.connection_point_indices, before.connection_point_indices
     )
 
-    np.testing.assert_array_equal(
-        after.bonds[: len(before.bonds)], before.bonds
+    # Bonds between metal ions that only share an oxygen atom went later.
+    is_metal = np.isin(symbols, [*METALS])[before.bonds].all(axis=1)
+    old = (
+        before.bonds[~is_metal] if name in WITHOUT_METAL_BONDS else before.bonds
     )
+    np.testing.assert_array_equal(after.bonds[: len(old)], old)
     # The new atoms have one bond each and follow the others.
-    new = after.bonds[len(before.bonds) :]
+    new = after.bonds[len(old) :]
     assert (new[:, 0] < n).all()
     np.testing.assert_array_equal(new[:, 1], np.arange(n, after.n_atoms))
 

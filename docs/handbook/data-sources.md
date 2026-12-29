@@ -200,6 +200,12 @@ line per atom follows, and `X` marks a connection point. After the atoms, each l
 Without a bond list, atoms closer than 1.2 times the sum of their covalent radii
 are bonded with type `S`.
 
+The lists of the bundled blocks have no bonds between metal ions that only share an O, N or F
+atom, such as Na–Na at 3.4 Å. The limits are those of [`decompose`](numerics.md#taking-crystals-apart),
+and `tests/test_periodic_bundle.py` checks them. The two metal atoms of a paddlewheel share no
+such atom and stay bonded. The guess for a file without a list knows no such limit, so write
+the list if a block has several metal ions.
+
 For a finite block with several bonds at a point, put `pormake=joint-bonds` in
 the comment and list each bond to the same `X`. If atom 4 has two different
 partners across point 9, list `4 9 S` twice. The marker requires a bond list.
@@ -536,6 +542,8 @@ atoms. These rules were kept, and hold for the next one, too:
 
 `Database(repaired=False)` takes these blocks from `bbs_before_repair`, where they are without the
 added atoms. Their connection points are the corrected ones, so they are not the files of 0.2.3.
+`N138`, `N510`, `N634` and `N659` have bonds there between metal ions that only share an oxygen
+atom.
 The list of names, the web page and the command do not know this folder.
 `pormake.decompose` compares with the complete blocks: a crystal whose file lacks these
 hydrogen atoms gets no block name, and the unit has the remark `N419 with 4 hydrogen atoms less`.

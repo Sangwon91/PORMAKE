@@ -64,6 +64,7 @@ Edges given by endpoints or centers keep their own numbering.
 | `_MAX_STEPS` | 100_000 | `src/pormake/nets/missing_edges.py` | Steps of one search. A record that needs more is refused. Without this limit, the search did not end for nets with low symmetry and many neighbors |
 | `_MAX_CHOICES` | 100 | `src/pormake/nets/missing_edges.py` | Complete nets compared with the published sequences |
 | `SPACING` | 10.0 | `src/pormake/nets/net.py` | Cell length in the directions in which a layer or rod does not repeat. RCSR uses the same value for layers |
+| `USUAL_SLIP` | 1.7 Å | `src/pormake/packing/packing.py` | How far `stack_layers` moves a layer in the stackings `inclined` and `serrated` if no `slip` is given. A typical value and no prediction |
 | `_TOLERANCE` | 2e-2 | `src/pormake/nets/operations.py` | Largest mismatch of a symmetry operation, in units of the mean edge length. In a cell that is almost more symmetric than it is, products of such operations can be beyond it. Those with the largest errors are then left out until the others are a group |
 | `_SAME_ERROR` | 1e-6 | `src/pormake/nets/operations.py` | Operations whose errors (ångström) differ by less than this are left out together, so that rounding does not choose between them |
 | `_LARGEST_ERROR` | 0.25 | `src/pormake/nets/group_names.py` | How far the product of two operations may be from a third one and a lattice vector, in edges of the primitive cell. The vector is then clear, and everything after it is exact, so this value cannot choose between two names |
@@ -833,7 +834,8 @@ belong to the metal, as in a terminal Zr–H bond of 1.85 Å.
 | Constant | Value | Place in `src/pormake/decomposer/` | Meaning and reason |
 | --- | --- | --- | --- |
 | `BOND_SCALE` | 1.2 | `bonding.py` | Atoms closer than this multiple of the sum of their covalent radii are bonded |
-| `METAL_BOND_SCALE`, `MAX_METAL_BOND` | 1.1, 3.4 | `bonding.py` | The same between two metal atoms, and at most this long. The wide limit would join the metal atoms of an oxide cluster across its oxygen atoms |
+| `METAL_BOND_SCALE`, `MAX_METAL_BOND` | 1.1, 3.4 | `bonding.py` | The same between two metal atoms, and at most this long. Metal atoms that share a small donor have the next limits |
+| `BRIDGED_BOND_SCALE`, `MAX_BRIDGED_BOND` | 0.9, 3.0 | `bonding.py` | The same between two metal atoms that share an N, O or F atom. In 1,000 development crystals, the bonds of Mo(V) dimers go up to 0.854 times the radii (2.63 Å). Above them come ions that the shared atom holds together: Zr–Zr from 0.877 and 3.07 Å, V–V from 0.915, W–W from 1.0, and pairs with Na or Mg |
 | `DONOR_BOND_SCALE`, `MAX_LONG_BOND` | 1.28, 2.8 | `bonding.py` | The same between a metal atom and a donor such as N or O. These distances in the bundled blocks have a gap from 1.28 to 1.36 |
 | `_BEHIND` | 1.05 | `bonding.py` | For pairs other than C–C, the farther atom lies behind the nearer one above this ratio of distances in units of the respective sums of radii. For carbon behind a donor the ratio is 1. Peroxide and nitrate donors differed by up to a factor of 1.02 in 335 crystals |
 | `_SIDE_ON` | 1.10 | `bonding.py` | Largest ratio of the farther to the nearer metal–carbon distance for a side-on pair. All 418 triangles in 23 development crystals lay below it. The largest ratios were 1.063 in a ferrocene ring and 1.053 and 1.058 in copper and silver alkynes. In the test geometries the diagonal gives 1.155 in titanacyclobutane and 1.180 in platinacyclobutane. A beta-agostic titanium ethyl gives 1.169 |
@@ -925,7 +927,7 @@ atom to a translated copy of itself.
 
 ## Bonds and output
 
-- Bonds guessed from distances use 1.2 times the sum of the covalent radii: the
+- Bonds guessed from distances for a structure or a block use 1.2 times the sum of the covalent radii: the
   default of `covalent_neighbor_list` in `src/pormake/nets/neighbor_list.py`, and `BOND_SCALE` in
   `src/pormake/blocks/periodic_block.py`.
 - `MAX_BOND_LENGTH` is 3.5 in `src/pormake/assembly/framework.py`. `Builder` warns about joints
