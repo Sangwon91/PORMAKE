@@ -17,16 +17,13 @@ from ase.data import covalent_radii
 from numpy.typing import NDArray
 
 from ..assembly.contacts import touching_pairs
+from ..blocks.metals import MAX_METAL_BOND, METAL_BOND_SCALE
 from .elements import CARBON, HYDROGEN, is_metal
 from .graph import Cell, Copy, add, subtract
 
 # Atoms closer than this multiple of the sum of their radii are bonded.
 BOND_SCALE = 1.2
 
-# Bonds between metal atoms are shorter: the wide limit would join the metal
-# atoms of an oxide cluster across the oxygen atoms between them.
-METAL_BOND_SCALE = 1.1
-MAX_METAL_BOND = 3.4
 # Metal ions that share an N, O or F atom are often as close without a bond, such as
 # two sodium ions between the same oxygen atoms. Real bonds are much shorter there.
 BRIDGED_BOND_SCALE = 0.9

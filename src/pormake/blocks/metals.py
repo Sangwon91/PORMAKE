@@ -3,6 +3,11 @@
 import numpy as np
 from ase.data import atomic_numbers
 
+# Bonds between metal atoms are shorter: the wide limit would join the metal
+# atoms of an oxide cluster across the oxygen atoms between them.
+METAL_BOND_SCALE = 1.1
+MAX_METAL_BOND = 3.4
+
 # Metal species.
 METAL_LIKE = [
     "Li",

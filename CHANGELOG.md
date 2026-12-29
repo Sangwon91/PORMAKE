@@ -545,6 +545,14 @@ the older decomposer. Please check these points:
   has is refused as well, and so is a block with an atom more than 20 Å away from all others, which
   filled the memory during a build. A bond that is much too long, and a bond type that CIF files do not have, give a
   warning. The web page shows such warnings when you add a file.
+- `remove_blocks` can now cap sites left open by an earlier call with `cap=None`.
+  Caps on a missing rod or sheet change together across all its periods.
+  A request to cap an open site whose bonds are unknown now raises an error.
+- `cut_blocks` uses the same upper distance limits for metal pairs as `decompose`.
+  This keeps nearby manganese atoms separate in ATIBUA. Rods and sheets keep
+  the uncut bonds when the blocks are made.
+- The documentation of `Topology.periodicity` explains how to declare a chain
+  in a three-dimensional CGD cell with `PERIODICITY 1`.
 - `utils.bound_values` moved whole numbers on the upper boundary to 0, the opposite side.
 - `decompose` no longer bonds two metal ions that only share an oxygen, nitrogen or fluorine atom,
   such as Na–Na at 3.4 Å or Mg–Mg at 3.1 Å. The chain of Mg-MOF-74 gets the net `hcb` by this,

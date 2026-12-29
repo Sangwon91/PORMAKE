@@ -11,7 +11,7 @@ from ..blocks.building_block import BuildingBlock
 from ..blocks.periodic_block import Block, PeriodicBlock
 from ..nets.topology import Topology
 from .framework import Framework, bond_images_of, check_framework
-from .owners import blocks_of, find_owners, placed_blocks
+from .owners import blocks_of, find_owners, find_periods, placed_blocks
 
 
 class Cut(NamedTuple):
@@ -32,6 +32,15 @@ class Cut(NamedTuple):
     place: NDArray[np.float64]
 
 
+class OpenEnd(NamedTuple):
+    """A cut whose partner is identified within its block, across atom renumbering."""
+
+    partner: int
+    atom: int
+    end: int
+    place: NDArray[np.float64]
+
+
 class Whole:
     """A framework whose atoms are known one by one.
 
@@ -46,6 +55,8 @@ class Whole:
         The number of the block of every atom, and its own number in the block.
     is_stand_in : numpy.ndarray of bool, shape (n_slots,)
         Whether a block is missing, and only caps or open ends are there.
+    open_ends : dict
+        Former bonds of each block that can be capped later.
     """
 
     def __init__(self, framework: Framework) -> None:
@@ -67,6 +78,9 @@ class Whole:
             self.is_stand_in[slot] = block.caps is not None
         self.bonds = np.reshape(framework.bonds, (-1, 2)).astype(int)
         self.images = bond_images_of(framework)
+        self.open_ends: dict[int, list[OpenEnd]] = dict(
+            framework.info.get("_open_ends", {})
+        )
 
     def rods_and_sheets(self) -> list[set[int]]:
         """Return the slots of the periods of each rod and sheet."""
@@ -79,9 +93,18 @@ class Whole:
     def spread(self, slots: Iterable[int]) -> set[int]:
         """Add the linkers of nodes, and all periods of rods and sheets."""
         chosen = set(slots)
-        for periods in self.rods_and_sheets():
-            if not chosen.isdisjoint(periods):
-                chosen |= periods
+        # The caps are separate molecules. Use the original rod or sheet
+        # to find which slots still have to change together.
+        first = find_periods(
+            [block.replaces or block for _, block in self.blocks],
+            self.net.atoms.cell.array,
+        )
+        groups = {
+            group for k, group in first.items() if self.blocks[k][0] in chosen
+        }
+        chosen.update(
+            self.blocks[k][0] for k, group in first.items() if group in groups
+        )
         located = self.framework.info["located_bbs"]
         for slot in chosen.intersection(self.net.node_indices.tolist()):
             chosen.update(
@@ -105,7 +128,10 @@ class Whole:
         return set(ends[is_cap[:, ::-1]].tolist())
 
     def find_cuts(
-        self, gone: NDArray[np.bool_], capped: Collection[int]
+        self,
+        gone: NDArray[np.bool_],
+        capped: Collection[int],
+        opened: Collection[int],
     ) -> dict[int, list[Cut]]:
         """Return the bonds between missing blocks and atoms that stay.
 
@@ -114,8 +140,9 @@ class Whole:
         gone : numpy.ndarray of bool, shape (n_atoms,)
             Which atoms are taken out.
         capped : collection of int
-            The numbers of the blocks that caps take the place of. For others, it
-            does not matter where the bonds were.
+            Blocks to replace with caps.
+        opened : collection of int
+            Blocks whose severed bonds to remember for a later call.
 
         Returns
         -------
@@ -139,11 +166,57 @@ class Whole:
                 found.setdefault(int(self.block_of[a]), []).append(
                     (int(self.atom_of[a]), b, stop)
                 )
-        return {
+        for number in opened:
+            if number not in found:
+                # A missing node may have lost all its linkers in this call.
+                caps = self.blocks[number][1].caps
+                if caps is None or caps.on_metal:
+                    self.open_ends[number] = []
+                continue
+            try:
+                cuts = _match_ends(self.blocks[number][1], found[number])
+            except ValueError:
+                # A chelating joint can be left open but cannot take caps.
+                continue
+            self.open_ends[number] = [
+                OpenEnd(
+                    int(self.block_of[c.atom]),
+                    int(self.atom_of[c.atom]),
+                    c.end,
+                    c.place,
+                )
+                for c in cuts
+            ]
+
+        cuts_now = {
             number: _match_ends(self.blocks[number][1], cuts)
             for number, cuts in found.items()
             if number in capped
         }
+        if self.open_ends:
+            cuts_now.update(self._reopen(gone, capped))
+        return cuts_now
+
+    def _reopen(
+        self, gone: NDArray[np.bool_], capped: Collection[int]
+    ) -> dict[int, list[Cut]]:
+        """Recover only the ends whose partners are still present."""
+        present = {
+            (int(self.block_of[i]), int(self.atom_of[i])): int(i)
+            for i in np.flatnonzero(~gone)
+        }
+        recovered = {}
+        for number, ends in list(self.open_ends.items()):
+            kept = [e for e in ends if (e.partner, e.atom) in present]
+            if number in capped:
+                recovered[number] = [
+                    Cut(present[e.partner, e.atom], e.end, e.place)
+                    for e in kept
+                ]
+                del self.open_ends[number]
+            else:
+                self.open_ends[number] = kept
+        return recovered
 
 
 def edges_of(net: Topology, node: int) -> set[int]:
