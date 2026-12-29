@@ -13,6 +13,7 @@ HYDROGEN = 1
 BORON = 5
 CARBON = 6
 OXYGEN = 8
+PHOSPHORUS = 15
 
 
 def formula(numbers: Iterable[int | np.integer]) -> str:
