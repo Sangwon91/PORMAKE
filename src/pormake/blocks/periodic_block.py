@@ -56,7 +56,7 @@ from .block_file import (
 )
 from .bond_checks import warn_about_long_bonds, warn_about_unbonded_atoms
 from .building_block import BuildingBlock, Caps, number_caps
-from .metals import METAL_LIKE
+from .metals import MAX_METAL_BOND, METAL_BOND_SCALE, METAL_LIKE, is_metal
 from .partners import PARTNERS, remember, surroundings
 
 # Atoms closer than this multiple of their covalent radii are bonded, unless
@@ -724,7 +724,8 @@ def find_bonds(crystal: ase.Atoms) -> list[Bond]:
     """Return the bonds of a crystal, among which ``cut_blocks`` can cut.
 
     Atoms are bonded if they are closer than 1.2 times the sum of their
-    covalent radii.
+    covalent radii. For two metal atoms the limit is 1.1 times the sum
+    and at most 3.4 angstrom.
 
     Parameters
     ----------
@@ -754,7 +755,18 @@ def _neighbors(
     first, second, shifts, vectors = ase.neighborlist.neighbor_list(
         "ijSD", crystal, BOND_SCALE * covalent_radii[crystal.numbers]
     )
-    return zip(first.tolist(), second.tolist(), shifts, vectors, strict=True)
+    metal = [is_metal(n) for n in crystal.numbers.tolist()]
+    radii = covalent_radii[crystal.numbers]
+    for i, j, shift, vector in zip(
+        first.tolist(), second.tolist(), shifts, vectors, strict=True
+    ):
+        if metal[i] and metal[j]:
+            limit = min(
+                MAX_METAL_BOND, METAL_BOND_SCALE * (radii[i] + radii[j])
+            )
+            if np.linalg.norm(vector) > limit:
+                continue
+        yield i, j, shift, vector
 
 
 def cut_blocks(
@@ -766,7 +778,9 @@ def cut_blocks(
 
     This is how a block is made from a published structure: list the bonds
     between the units, and every unit comes out with connection points at the
-    middle of the bonds that were cut.
+    middle of the bonds that were cut. Inspect the pairs with ``find_bonds``
+    in this module. This distance rule does not check for bridging donors
+    or use the other chemical checks of ``decompose``.
 
     Parameters
     ----------
@@ -918,13 +932,18 @@ def _unit(
         positions=np.vstack([positions, *points]),
         info=dict(crystal.info),
     )
+    # Keep exactly the uncut bonds. Guessing them again in a rod or sheet
+    # could join nearby metals or reconnect a pair that the user cut.
+    index = {i: k for k, i in enumerate(members)}
+    bonds = [
+        (index[i], index[j])
+        for i in members
+        for j, shift in kept[i]
+        if i < j or (i == j and shift.tolist() > [0, 0, 0])
+    ]
+    owners = [index[i] for i in members for _ in ends[i]]
+    bonds += zip(owners, itertools.count(len(members)), strict=False)
     if dimension == 0:
-        index = {i: k for k, i in enumerate(members)}
-        bonds = [
-            (index[i], index[j]) for i in members for j, _ in kept[i] if i < j
-        ]
-        owners = [index[i] for i in members for _ in ends[i]]
-        bonds += zip(owners, itertools.count(len(members)), strict=False)
         return BuildingBlock.from_atoms(atoms, name, bonds)
 
     translations: NDArray[np.float64] = periods @ cell_of(crystal)
@@ -934,7 +953,7 @@ def _unit(
     cell[list(pbc)] = lattice
     atoms.set_cell(cell)
     atoms.set_pbc(pbc)
-    block = PeriodicBlock.from_atoms(atoms, name)
+    block = PeriodicBlock.from_atoms(atoms, name, sorted(bonds))
     # Put the unit at the origin, where rotations about its axis are easy.
     block.atoms.positions -= np.mean(
         block.connection_points if points else block.atoms.positions, axis=0

@@ -387,3 +387,25 @@ def test_identity_leaves_the_rod_in_place(chain):
     """A rotation without a shift must preserve the origin of a rod."""
     result = chain.transformed(np.eye(3))
     np.testing.assert_allclose(result.atoms.positions, chain.atoms.positions)
+
+
+def test_manganese_contacts_do_not_make_rods():
+    """In ATIBUA, successive Mn sites 3.272 angstrom apart have separate ligands."""
+    crystal = ase.Atoms(
+        "MnO", [[0, 0, 0], [2.2, 0, 0]], cell=[10, 10, 3.272], pbc=True
+    )
+    blocks = cut_blocks(crystal, [(0, 1)])
+    assert [block.atoms.get_chemical_formula() for block in blocks] == [
+        "MnX",
+        "OX",
+    ]
+    assert all(isinstance(block, BuildingBlock) for block in blocks)
+
+
+def test_short_metal_bonds_still_join_the_atoms():
+    """Two copper atoms at the paddlewheel distance in HKUST-1."""
+    crystal = ase.Atoms(
+        "Cu2", [[0, 0, 0], [2.63, 0, 0]], cell=[10] * 3, pbc=True
+    )
+    (pair,) = cut_blocks(crystal, [])
+    assert pair.bonds.tolist() == [[0, 1]]
