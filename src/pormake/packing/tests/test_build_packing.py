@@ -275,6 +275,24 @@ def test_one_net_of_a_crystal_gives_the_crystal_back(name, n_nets):
     assert distances.max() < 0.01
 
 
+def test_copy_numbers_pick_out_the_whole_crystal():
+    """The Cd atoms of both copies precede the cyanides in a rebuild."""
+    path = CRYSTALS / "Cd-CN2.cif"
+    crystal = ase.io.read(path)
+    sites = cKDTree(crystal.get_scaled_positions(), boxsize=1.0)
+    shift = np.array([0.2, 0.34, 0.12])
+    packed = pm.interpenetrate(pm.decompose(path).build(), 2, shift=shift)
+    copies = packed.info["packing"]["copy_of_atom"]
+    for k in range(2):
+        atoms = packed.atoms[copies == k]
+        distances, indices = sites.query(
+            atoms.get_scaled_positions() - k * shift
+        )
+        assert distances.max() < 1e-6
+        np.testing.assert_array_equal(np.sort(indices), np.arange(len(crystal)))
+        np.testing.assert_array_equal(atoms.numbers, crystal.numbers[indices])
+
+
 def test_mof_5_without_a_net_has_room_for_two():
     """Neighboring nodes are mirror images, so half a cell has to be tried."""
     single, _, found = one_net(CRYSTALS / "MOF-5.cif")
