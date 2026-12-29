@@ -175,20 +175,6 @@ class Puzzle:
                 )
         return gain * min(1.0, (MAX_BOND - ratio) / (MAX_BOND - _LONG_BOND))
 
-    def _in_cage(self, i: int) -> bool:
-        """Look for two triangular faces sharing an edge from i to boron."""
-        numbers = self.positions.numbers
-        boron = {
-            (j, image) for j, image in self._bonds_of(i) if numbers[j] == BORON
-        }
-        if len(boron) < 3:
-            return False
-        for j, image in boron:
-            adjacent = {(k, add(image, step)) for k, step in self._bonds_of(j)}
-            if len(boron & adjacent) >= 2:
-                return True
-        return False
-
     def _add_rings(self, region: Sequence[int]) -> None:
         """Exclude three-membered rings except faces of boron cages."""
         numbers = self.positions.numbers
@@ -209,7 +195,7 @@ class Puzzle:
                     if (
                         face.count(BORON) >= 2
                         and set(face) <= {BORON, CARBON}
-                        and self._in_cage(i)
+                        and self.positions.cage_vertex(self._bonds_of(i))
                     ):
                         continue
                     ring = {self.index[x] for x in (i, j, m) if x in self.index}
@@ -257,7 +243,9 @@ class Puzzle:
         numbers = self.positions.numbers
         element = int(numbers[i])
         most = MOST_NEIGHBORS.get(element, 6)
-        if element in (CARBON, BORON) and self._in_cage(i):
+        if element in (CARBON, BORON) and self.positions.cage_vertex(
+            self._bonds_of(i)
+        ):
             most = 6
         nonmetals = [j for j in bonds if not is_metal(numbers[j])]
         if (

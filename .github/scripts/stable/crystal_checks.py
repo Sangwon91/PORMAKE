@@ -158,7 +158,7 @@ def _crowded(near, symbols, radii, missing):
         if symbols[i] in most and len(found) > most[symbols[i]]
     ]
     evidence = {j for i in crowded for j in (i, *around[i])}
-    return evidence | _oxygen_alternatives(
+    return evidence, _oxygen_alternatives(
         around, hydrogens, oxygen_pairs, symbols, missing
     )
 
@@ -172,7 +172,12 @@ def _oxygen_alternatives(around, hydrogens, oxygen_pairs, symbols, missing):
         kept = neighbors - missing
         if len(kept) < 2:
             continue
-        evidence.update(j for j in neighbors & missing if symbols[j] == "O")
+        if len(hydrogens[i]) < 2:
+            evidence.update(
+                j
+                for j in neighbors & missing
+                if symbols[j] == "O" and len(hydrogens[j]) < 2
+            )
         if hydrogens[i] & kept:
             evidence.update(hydrogens[i] & missing)
     for i, j in oxygen_pairs:
@@ -182,7 +187,7 @@ def _oxygen_alternatives(around, hydrogens, oxygen_pairs, symbols, missing):
             and {i, *first} <= missing
             and missing.isdisjoint({j, *second})
         ):
-            evidence.add(i)
+            evidence.update((i, *first))
     return evidence
 
 
@@ -219,7 +224,7 @@ def _alternatives(structure, symbols, missing):
     radii = np.array([CovalentRadius.radius[s] for s in symbols])
     lists = structure.get_neighbor_list(2 * max(radii) + 0.3)
     near = [pair for pair in zip(*lists, strict=True) if pair[0] != pair[1]]
-    evidence = _crowded(near, symbols, radii, missing)
+    evidence, alternatives = _crowded(near, symbols, radii, missing)
     for i, j, _, length in near:
         total = radii[i] + radii[j]
         if length < _closest(symbols[i], symbols[j], total):
@@ -239,6 +244,9 @@ def _alternatives(structure, symbols, missing):
     for h, neighbors in owners.items():
         if len(neighbors) > 1:
             evidence.update([h, *neighbors])
+    # A missing water explains just its own three atoms. In particular,
+    # it cannot account for a missing metal coordinated to its oxygen.
+    graph.remove_nodes_from(alternatives)
     return graph, evidence
 
 

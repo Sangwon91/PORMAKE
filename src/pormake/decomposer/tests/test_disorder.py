@@ -1089,7 +1089,8 @@ def test_split_metal_at_an_acetylide(tmp_path, offset):
     assert len(crystal.graph.whole) == 1
 
 
-def test_boron_neighbors_alone_do_not_make_a_cage(tmp_path):
+@pytest.mark.parametrize("partial_boron", [False, True])
+def test_boron_neighbors_alone_do_not_make_a_cage(tmp_path, partial_boron):
     """A carbon bound to two separate boron atoms can take only two H."""
     rows = [
         ("C1", "C", (0, 0, 0), 1),
@@ -1099,6 +1100,8 @@ def test_boron_neighbors_alone_do_not_make_a_cage(tmp_path):
     for k, angle in enumerate(np.radians([-76, 0, 76])):
         point = (0, 1.09 * np.sin(angle), -1.09 * np.cos(angle))
         rows.append((f"H{k}", "H", point, 0.667))
+    if partial_boron:
+        rows.append(("B3", "B", (0, 0.8, 1.4), 0.2))
     crystal = read_crystal(write(tmp_path / "a.cif", rows, ["occupancy"]))
     assert crystal.atoms.symbols.formula.count() == {"C": 1, "B": 2, "H": 2}
     assert len(crystal.bonds) == 4
@@ -1117,6 +1120,20 @@ def test_two_turns_of_a_carborane(tmp_path):
     crystal = read_crystal(write(tmp_path / "a.cif", rows, []))
     assert crystal.atoms.symbols.formula.count() == {"B": 8, "C": 2, "H": 8}
     assert len({label[-1] for label in crystal.labels if label[0] != "C"}) == 1
+
+
+def test_a_short_carbon_triangle_alone_does_not_establish_disorder():
+    """Two equal 1.237 Å distances still allow a fully occupied site."""
+    d = np.sqrt(1.237**2 - 0.696**2)
+    atoms = ase.Atoms(
+        "C3",
+        [(-0.696, 0, 0), (0.696, 0, 0), (0, d, 0)],
+        cell=[12] * 3,
+        pbc=True,
+    )
+    crystal = read_crystal(atoms)
+    assert len(crystal.atoms) == 3
+    assert not crystal.set_aside
 
 
 def test_overlaid_carbon_cannot_hide_a_side_on_pair():

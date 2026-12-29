@@ -37,7 +37,7 @@ from scipy.sparse import csr_array
 from ..assembly.contacts import touching_pairs
 from .common_symmetry import Place, PositionSymmetry, arrange
 from .connecting import connect, repeats
-from .elements import BORON, HYDROGEN, OXYGEN, is_metal
+from .elements import BORON, CARBON, HYDROGEN, OXYGEN, is_metal
 from .equal_parts import find_equal_atoms
 from .graph import Copy, add
 from .positions import (
@@ -748,6 +748,20 @@ class _Arrangement(Positions):
         atoms stay, because there is no telling what is wrong with the file.
         """
         crowds = self._find_crowds()
+        # A discarded boron may have supplied a face of a putative cage.
+        # Reconsider the remaining partial sites with the ordinary limit.
+        partial = {
+            j
+            for i, around in crowds.items()
+            if self.numbers[i] in (CARBON, BORON)
+            and any(self.numbers[k] == BORON for k, _ in around)
+            for j, _ in around
+            if self.is_partial(j)
+        }
+        for region in self._open(partial):
+            self._compare(region, *self._settle(region))
+        if partial:
+            crowds = self._find_crowds()
         self.overlaid = {
             j
             for around in crowds.values()
@@ -780,7 +794,7 @@ class _Arrangement(Positions):
         crowds = {}
         for i in np.flatnonzero(self.kept).tolist():
             most = MOST_NEIGHBORS.get(int(self.numbers[i]))
-            if most is None or self.numbers[i] in (HYDROGEN, BORON):
+            if most is None or self.numbers[i] == HYDROGEN:
                 continue
             around = {
                 (j, image)
@@ -789,9 +803,15 @@ class _Arrangement(Positions):
                 and ratio <= MAX_BOND
                 and not is_metal(int(self.numbers[j]))
             }
-            elements = {int(self.numbers[j]) for j, _ in around}
-            if len(around) > most and BORON not in elements:
-                crowds[i] = around
+            if len(around) <= most:
+                continue
+            if (
+                self.numbers[i] in (CARBON, BORON)
+                and len(around) <= 6
+                and self.cage_vertex(around)
+            ):
+                continue
+            crowds[i] = around
         return crowds
 
     def report_twins(self) -> None:

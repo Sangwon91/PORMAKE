@@ -951,6 +951,26 @@ def test_two_waters_cannot_share_a_dioxygen_bond(gate):
             for kept in ([6], [0, 1, 2, 4, 5, 6], [1, 2, 3, 4, 5, 6]):
                 with pytest.raises(checks.Difference, match="omission"):
                     checks._omissions(lattice, sites, {}, kept)
+            # Neither water can account for a missing coordinated metal.
+            sites[-1] = ("Ca6", "Ca", [0.36, 0, 0])
+            with pytest.raises(checks.Difference, match="omission of Ca6"):
+                checks._omissions(lattice, sites, {}, [0, 1, 2])
+            # A third water crowds the center but still needs its hydrogens.
+            sites.pop()
+            for symbol, y, z in (
+                ("O", 0, 0),
+                ("H", 0.7, 0.5),
+                ("H", -0.7, 0.5),
+            ):
+                sites.append(
+                    (
+                        f"{symbol}{len(sites)}",
+                        symbol,
+                        np.array([-gap, y, z]) / 10,
+                    )
+                )
+            with pytest.raises(checks.Difference, match="omission"):
+                checks._omissions(lattice, sites, {}, [0, 1, 2, 4, 5, 7, 8])
 
 
 def test_a_metal_beside_a_tetravalent_carbon_needs_the_shared_donor(gate):

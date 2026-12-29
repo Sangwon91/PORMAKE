@@ -14,6 +14,7 @@ from numpy.typing import ArrayLike, NDArray
 
 from ..assembly.contacts import touching_pairs
 from .elements import (
+    BORON,
     CARBON,
     HALOGEN_BOND_SCALE,
     HEAVY_HALOGENS,
@@ -231,11 +232,33 @@ class Positions:
             and not is_metal(int(self.numbers[j]))
         ]
 
+    def cage_vertex(self, neighbors: Collection[Copy]) -> bool:
+        """Look for two triangular faces sharing an edge to boron.
+
+        Only the given images can support a face. Repeat the test on
+        the retained neighbors after choosing among split positions.
+        """
+        boron = {
+            (j, image) for j, image in neighbors if self.numbers[j] == BORON
+        }
+        if len(boron) < 3:
+            return False
+        for j, image in boron:
+            adjacent = {
+                (k, add(image, step))
+                for k, step, distance, ratio in self.near[j]
+                if (k, add(image, step)) in boron
+                and self.relation(j, k, distance, ratio)[0] == "bonded"
+            }
+            if len(adjacent) >= 2:
+                return True
+        return False
+
     def _mark_overlapping_carbons(self) -> None:
         """Mark full carbon sites that cannot coexist in one triangle.
 
-        One short C–C distance can be an alkyne. Two bonds that short
-        at the same carbon would require a linear arrangement. Check
+        Two short distances alone can occur in the reported coordinates
+        of a ring. Require a side shorter than even a triple bond. Check
         that the third side closes in the same periodic image.
         """
         for i in np.flatnonzero(self.kept & (self.numbers == CARBON)).tolist():
@@ -250,7 +273,9 @@ class Positions:
             }
             if len(short) < 2:
                 continue
-            for j, image in short:
+            for j, image in self._full_neighbors(i, MIN_BOND, _MIN_TRIPLE):
+                if (j, image) not in short:
+                    continue
                 for k, step in self._full_neighbors(j, MIN_BOND):
                     if (k, add(image, step)) in short:
                         self.overlaid.update((i, j, k))

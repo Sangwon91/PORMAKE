@@ -76,7 +76,9 @@ changes that are in no commit.
   two distinct hydrogens, the two waters cannot both be present. Require
   one whole water to stay and the other to be omitted with both of its
   hydrogens. This test uses the same 0.12 Å margin as the check for
-  nonmetal bonds.
+  nonmetal bonds. Only the sites explained by these oxygen checks are
+  accounted for. Any remaining omissions, including metals coordinated
+  to the water, need independent evidence in each connected group.
   Every crystal stays in the denominator, including refusals. For each kind of MOF
   (finite blocks only, or rods or sheets), subtract the share of accurate builds
   among the unknown MOFs from that in the development sample. Average the differences
