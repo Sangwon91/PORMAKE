@@ -8,6 +8,7 @@ types from it, and the :class:`~pormake.assembly.scaler.Scaler` rewrites it with
 rescaled edge geometry after cell optimization.
 """
 
+import math
 import operator
 from collections.abc import Iterable, Iterator, Sequence
 from typing import SupportsIndex, override
@@ -16,6 +17,8 @@ import numpy as np
 from ase import Atoms
 from ase.neighborlist import natural_cutoffs, neighbor_list
 from numpy.typing import NDArray
+
+from ..platform.input_checks import check_atoms
 
 
 class Neighbor:
@@ -188,7 +191,17 @@ def covalent_neighbor_list(
     tuple of numpy.ndarray
         The ``("ijD")`` neighbor-list arrays: first-atom indices,
         second-atom indices, and the distance vectors between them.
+
+    Raises
+    ------
+    TypeError
+        If ``atoms`` is no :class:`ase.Atoms`.
+    ValueError
+        If ``scale`` is no positive number.
     """
+    check_atoms(atoms)
+    if not (scale > 0 and math.isfinite(scale)):
+        raise ValueError(f"scale must be a positive number, not {scale!r}")
     cutoffs = [scale * c for c in natural_cutoffs(atoms)]
     first: NDArray[np.int64]
     second: NDArray[np.int64]

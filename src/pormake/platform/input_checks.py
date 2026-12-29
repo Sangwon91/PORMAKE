@@ -63,6 +63,21 @@ def check_function(given: object, wanted: str) -> None:
         )
 
 
+def check_stream(given: object) -> None:
+    """Refuse a place to print to that takes no text, such as the name of a file.
+
+    Raises
+    ------
+    TypeError
+        If it is neither ``None`` nor has a method ``write``.
+    """
+    if given is not None and not hasattr(given, "write"):
+        raise TypeError(
+            "pass an open file, such as sys.stdout, not "
+            f"{type(given).__name__} {reprlib.repr(given)}"
+        )
+
+
 def check_atoms(given: object) -> None:
     """Refuse what is no ``ase.Atoms``, such as the name of a file.
 

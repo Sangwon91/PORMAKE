@@ -8,6 +8,7 @@ package.
 import copy
 import inspect
 import itertools
+from functools import partial
 from pathlib import Path
 
 import ase
@@ -197,6 +198,33 @@ def test_values_without_a_meaning_are_refused(parts, tmp_path):
     assert not [*tmp_path.iterdir()]
 
 
+def test_numbers_that_name_nothing_are_refused(parts):
+    """A slot or a type that the net lacks was passed over, and nobody was told.
+
+    The block that was to stay in its place could be drawn, and no strand for rods was
+    found. An atom without a position went on into the structure.
+    """
+    net, node, linker, built = parts
+    blocks = [node, linker, linker, linker]
+    apart = pm.utils.covalent_neighbor_list
+    for message, function in [
+        (
+            "slots 0 to 3",
+            lambda: pm.draw_linkers(net, {(0, 0): 1}, without=[4]),
+        ),
+        ("slots 0 to 3", lambda: pm.draw_nodes(net, blocks, {}, without=[-1])),
+        ("slots 0 to", lambda: pm.draw_blocks(built, {}, without=[999])),
+        ("whole numbers", lambda: pm.draw_blocks(built, {}, without=["E14"])),
+        ("nodes of the types", lambda: pm.find_strands(net, [0, 7])),
+        ("finite numbers", lambda: node.copy().set_centroid([0, 0, np.nan])),
+        ("finite numbers", lambda: node.copy().set_centroid([0, 0])),
+        ("positive number", lambda: apart(built.atoms, scale=-1)),
+        ("positive number", lambda: apart(built.atoms, scale=np.nan)),
+    ]:
+        with pytest.raises(ValueError, match=message):
+            function()
+
+
 def test_rods_with_other_atoms_do_not_coincide():
     """Their atoms cannot be compared one by one."""
     one, other = map(pm.load_periodic_block, ("Zn2-bdc2", "Al-MIL-53"))
@@ -260,6 +288,7 @@ def _calls(parts):
             by_type,
         ),
         "Topology": (pm.Topology, ("pcu.cgd",)),
+        "Topology.describe": (net.describe, ()),
         "Topology.from_net": (pm.Topology.from_net, (net.net,)),
         "cap_ends": (pm.cap_ends, (linker,)),
         "cut_blocks": (pm.cut_blocks, (built.atoms, [])),
@@ -279,7 +308,8 @@ def _calls(parts):
         "make_supercell": (pm.make_supercell, (built, 2)),
         "max_interpenetration": (pm.max_interpenetration, (built,)),
         "maximal_subgroups": (pm.maximal_subgroups, (net,)),
-        "rank_nets": (pm.rank_nets, (node, linker)),
+        # Only small nets, because 7 is a proper number of nets to build.
+        "rank_nets": (partial(pm.rank_nets, max_slots=10), (node, linker)),
         "read_cgd_nets": (pm.read_cgd_nets, ("pcu.cgd",)),
         "remove_blocks": (pm.remove_blocks, (built, [1])),
         "remove_linkers": (pm.remove_linkers, (net, blocks, [1])),
@@ -288,6 +318,10 @@ def _calls(parts):
         "stack": (pm.stack, (1,)),
         "stack_layers": (pm.stack_layers, (built, "eclipsed")),
         "to_p1": (pm.to_p1, (net,)),
+        "utils.covalent_neighbor_list": (
+            pm.utils.covalent_neighbor_list,
+            (linker.atoms,),
+        ),
         "vacancy": (pm.vacancy, (node,)),
     }
 
@@ -303,7 +337,7 @@ ODD = ("no such thing", None, [], 7, [None], {})
 def test_no_wrong_argument_ends_in_an_internal_error(
     parts, tmp_path, monkeypatch
 ):
-    """Each argument in turn is a name, nothing, an empty list, or a number.
+    """Each argument in turn, also one that has a default, is something else.
 
     The type of the error tells a refusal from an accident: nobody raises these on
     purpose. ``TypeError`` is fine, also from Python itself, because it names the type.
@@ -316,14 +350,24 @@ def test_no_wrong_argument_ends_in_an_internal_error(
     refusals = (TypeError, ValueError, LookupError, OSError, RcsrError)
     found = []
     for name, (function, arguments) in calls.items():
-        parameters = [*inspect.signature(function).parameters.values()]
-        for i, odd in itertools.product(range(len(arguments)), ODD):
-            if odd is None and parameters[i].default is None:
+        parameters = [
+            parameter
+            for parameter in inspect.signature(function).parameters.values()
+            if parameter.kind is not parameter.VAR_KEYWORD
+        ]
+        for (i, parameter), odd in itertools.product(
+            enumerate(parameters), ODD
+        ):
+            if odd is None and parameter.default is None:
                 continue
-            given = [*arguments[:i], odd, *arguments[i + 1 :]]
-            what = f"{name}({parameters[i].name}={odd!r})"
+            given, more = [*arguments], {}
+            if i < len(given):
+                given[i] = odd
+            else:
+                more[parameter.name] = odd
+            what = f"{name}({parameter.name}={odd!r})"
             try:
-                function(*given)
+                function(*given, **more)
             except accidents as error:
                 found.append(f"{what}: {error!r}")
             except refusals as error:

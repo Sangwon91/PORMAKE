@@ -111,6 +111,55 @@ def test_columns_of_different_lengths_are_refused(tmp_path):
         read_cif(path)
 
 
+@pytest.mark.parametrize(
+    ("line", "message"),
+    [
+        ("C2 0.5 0.5", "4 columns, but 7 values at .*'C2'"),
+        ("C2 0.5 0.5 0.5 1.0", "4 columns, but 5 values at .*'C2'"),
+        ("C2 0.5 abc 0.5", "gives 'abc' as a coordinate of C2"),
+        ("C2 0.5 1/3 0.5", "gives '1/3' as a coordinate of C2"),
+        ("C2 0.5 1e400 0.5", "gives inf as a coordinate of C2"),
+    ],
+)
+def test_a_damaged_line_of_the_atom_list_is_refused(tmp_path, line, message):
+    """The atom was left out, with the next one if the line was too short."""
+    path = write(tmp_path / "a.cif", ["C1 0.1 0.1 0.1", line, "C3 0.9 0.9 0.9"])
+    with pytest.raises(DecompositionError, match=message):
+        read_cif(path)
+
+
+def test_a_damaged_line_of_the_bond_list_is_refused(tmp_path):
+    """Only a list with types is used, so any other may be damaged."""
+    path = write(tmp_path / "a.cif", ["C1 0.1 0.1 0.1", "C2 0.2 0.1 0.1"])
+    atoms = path.read_text(encoding="utf-8")
+    tags = ["_geom_bond_atom_site_label_1", "_geom_bond_atom_site_label_2"]
+    rows = "C1 C2 1.0 S\nC1 C2 S\nC1 C2 1.0 S\n"
+    for more, refused in (
+        (["_geom_bond_distance", "_ccdc_geom_bond_type"], True),
+        (["_geom_bond_distance", "_geom_bond_publ_flag"], False),
+    ):
+        table = "\n".join(["loop_", *tags, *more])
+        # Four columns would be mistaken for the atom list.
+        extra = "_atom_site_occupancy"
+        text = atoms.replace("_z\n", f"_z\n{extra}\n").replace(
+            "0.1\n", "0.1 1\n"
+        )
+        path.write_text(f"{text}\n{table}\n{rows}", encoding="utf-8")
+        if refused:
+            with pytest.raises(DecompositionError, match="4 columns, but 7"):
+                read_cif(path)
+        else:
+            assert len(read_cif(path).sites) == 2
+
+
+@pytest.mark.parametrize("value", ["0.5(1)", ".5", "5e-1", "+0.50(12)", "0.5("])
+def test_numbers_as_programs_write_them(tmp_path, value):
+    """With an uncertainty, without a zero, or with an exponent."""
+    path = write(tmp_path / "a.cif", [f"C1 {value} 0.1 0.1"])
+    (site,) = read_cif(path).sites
+    assert site.position == (0.5, 0.1, 0.1)
+
+
 def test_more_operations_than_any_space_group_are_refused(tmp_path):
     lines = "".join(f"'x+{k}/1000,y,z'\n" for k in range(193))
     header = "loop_\n_symmetry_equiv_pos_as_xyz\n" + lines

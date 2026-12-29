@@ -49,7 +49,8 @@ def find_strands(
     Raises
     ------
     ValueError
-        If ``periodicity`` is neither 1 nor 2.
+        If ``periodicity`` is neither 1 nor 2, or the net lacks one of the
+        ``node_types``.
 
     Examples
     --------
@@ -63,11 +64,15 @@ def find_strands(
             "periodicity must be 1 for rods or 2 for sheets, not "
             f"{periodicity!r}"
         )
+    present = topology.unique_node_types.tolist()
+    allowed = present if node_types is None else [*node_types]
+    if absent := [t for t in allowed if t not in present]:
+        raise ValueError(
+            f"{topology.name} has nodes of the types {present}, not {absent}"
+        )
     net = SmallNet.of(topology, [None] * topology.n_slots, smallest=False)
     types = topology.node_types
-    nodes = [
-        i for i in net.nodes if node_types is None or types[i] in node_types
-    ]
+    nodes = [i for i in net.nodes if types[i] in allowed]
     held, classes = set(nodes), defaultdict(list)
     for e, (i, j, *_) in net.edges.items():
         if i in held and j in held:

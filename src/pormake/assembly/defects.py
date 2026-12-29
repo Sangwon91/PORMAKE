@@ -128,12 +128,8 @@ def remove_blocks(
 def _check_slots(framework: Framework, given: int | Iterable[int]) -> list[int]:
     """Return slot numbers without repetition, all of them with a block."""
     net: Topology = framework.info["topology"]
-    slots = read_slots(given)
+    slots = read_slots(net, given)
     for slot in slots:
-        if not 0 <= slot < net.n_slots:
-            raise ValueError(
-                f"{net.name} has slots 0 to {net.n_slots - 1}, not {slot}"
-            )
         if not blocks_of(framework.info["located_bbs"][slot]):
             raise ValueError(
                 f"Slot {slot} of {net.name} is empty: its nodes are bonded to each "

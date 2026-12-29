@@ -13,6 +13,7 @@ import numpy as np
 
 from ..platform.input_checks import check_type
 from .draws import Drawn, count_wanted, in_a_row
+from .edge_ends import read_slots
 from .framework import Framework
 from .owners import blocks_of
 from .whole_framework import Whole
@@ -95,7 +96,8 @@ def draw_among_blocks(
         chance = random.Random(seed)
         lots |= {i: chance.random() for i in indices.tolist()}
 
-    never = {*without, *np.flatnonzero(whole.is_stand_in).tolist()}
+    left = read_slots(net, without)
+    never = {*left, *np.flatnonzero(whole.is_stand_in).tolist()}
     units = [
         unit for unit in _blocks_in_one_piece(whole) if never.isdisjoint(unit)
     ]
@@ -122,7 +124,7 @@ def draw_among_blocks(
             if (
                 wanted[name] > 0
                 and removed.isdisjoint(unit)
-                and not nodes <= after | never.difference(without)
+                and not nodes <= after | never.difference(left)
             ):
                 wanted[name] -= 1
                 removed = after
