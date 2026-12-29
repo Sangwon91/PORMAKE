@@ -1,7 +1,9 @@
 """The command ``pormake``: find out which command to run, and run it."""
 
 import argparse
+import errno
 import os
+import stat
 import sys
 from collections.abc import Sequence
 from pathlib import Path
@@ -50,11 +52,26 @@ def main(argv: Sequence[str] | None = None) -> int:
         finally:
             # Help and version exit through argparse with output still buffered.
             sys.stdout.flush()
-    except BrokenPipeError:
+    except OSError as error:
+        if not _closed_pipe(error):
+            raise
         # Python flushes stdout again at shutdown, even after a failed write.
         with Path(os.devnull).open("wb") as sink:
             os.dup2(sink.fileno(), sys.stdout.fileno())
         return 1
+
+
+def _closed_pipe(error: OSError) -> bool:
+    """Recognize a closed reader, including the Windows error for a pipe."""
+    if isinstance(error, BrokenPipeError):
+        return True
+    # Windows also uses EINVAL for invalid file names.
+    return (
+        sys.platform == "win32"
+        and error.errno == errno.EINVAL
+        and error.filename is None
+        and stat.S_ISFIFO(os.fstat(sys.stdout.fileno()).st_mode)
+    )
 
 
 def _run(argv: Sequence[str]) -> int:

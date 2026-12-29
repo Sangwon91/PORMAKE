@@ -411,8 +411,9 @@ fast and starts nothing. The modules in `cli/` import the rest of the package on
 runs, so that `pormake --help` is fast as well. `subgroups.py` works on any object that has the attributes
 of a `Topology`.
 
-If a reader such as `head` stops early, the command handles a `BrokenPipeError` by returning 1
-without a traceback. It flushes even short output such as `--version` before Python shuts down.
+If a reader such as `head` stops early, the command returns 1 on a broken pipe without a
+traceback. On Windows this can appear as `EINVAL` when writing to a pipe. The command
+flushes even short output such as `--version` before Python shuts down.
 Calling `cli.main(args)` with an argument list leaves the caller in charge of its streams.
 
 `rcsr.py` is the only module that opens a network connection to another computer.

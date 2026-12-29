@@ -1,5 +1,6 @@
 """The command line, run in this process."""
 
+import errno
 import os
 import re
 import shutil
@@ -478,6 +479,25 @@ def test_a_closed_pipe_ends_quietly(args):
         )
     assert result.stderr == b""
     assert result.returncode == 1
+
+
+def test_a_bad_file_name_is_reported_even_with_a_pipe(monkeypatch):
+    """Windows uses EINVAL for both invalid file names and closed pipes."""
+
+    def bad_name(*args):
+        raise OSError(errno.EINVAL, "Invalid argument", "bad?.cif")
+
+    read, write = os.pipe()
+    with (
+        os.fdopen(read, "rb"),
+        os.fdopen(write, "w", encoding="utf-8") as pipe,
+        monkeypatch.context() as patch,
+    ):
+        patch.setattr(sys, "stdout", pipe)
+        patch.setattr(sys, "platform", "win32")
+        patch.setattr("pormake.cli.program._run", bad_name)
+        with pytest.raises(OSError, match="Invalid argument"):
+            cli.main()
 
 
 def test_ctrl_c_ends_quietly(monkeypatch, capsys):
