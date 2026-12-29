@@ -10,12 +10,13 @@ from collections.abc import Sequence
 
 import numpy as np
 
-from .elements import HYDROGEN, OXYGEN, is_metal
+from .elements import BORON, CARBON, HYDROGEN, OXYGEN, is_metal
 from .graph import Copy, add
 from .positions import (
     COUNT_METALS,
     FULL,
     MAX_BOND,
+    MIN_BOND,
     MIN_METAL_OXYGEN,
     MOST_NEIGHBORS,
     Positions,
@@ -175,7 +176,7 @@ class Puzzle:
         return gain * min(1.0, (MAX_BOND - ratio) / (MAX_BOND - _LONG_BOND))
 
     def _add_rings(self, region: Sequence[int]) -> None:
-        """Exclude rings of three atoms."""
+        """Exclude three-membered rings except faces of boron cages."""
         numbers = self.positions.numbers
         for i in region:
             bonds = [
@@ -190,25 +191,81 @@ class Puzzle:
                 for m, there in self._bonds_of(j):
                     if (m, add(image, there)) not in around or m <= j:
                         continue
+                    face = [numbers[i], numbers[j], numbers[m]]
+                    if (
+                        face.count(BORON) >= 2
+                        and set(face) <= {BORON, CARBON}
+                        and self.positions.cage_vertex(i, self._bonds_of(i))
+                    ):
+                        continue
                     ring = {self.index[x] for x in (i, j, m) if x in self.index}
                     self.problem.clashes.append(tuple(sorted(ring)))
 
+    def _carriers(self, i: int, bonds: list[int]) -> list[int]:
+        """Return heavy neighbors of which at least one must stay with i.
+
+        A nitrile or alkyne needs its own continuation into the linker.
+        A hydrogen within reach of two overlapping boron positions
+        belongs to the closer one. Equidistant positions stay open.
+        """
+        p = self.positions
+        carriers = [j for j in bonds if p.numbers[j] != HYDROGEN]
+        if p.numbers[i] == CARBON and i in p.overlaid:
+            anchors = [
+                m
+                for j in carriers
+                if j in p.overlaid
+                for m in p.continuations(i, j)
+                if m in carriers
+            ]
+            if anchors:
+                return anchors
+        if p.numbers[i] == HYDROGEN and len(carriers) == 2:
+            a, b = carriers
+            if p.numbers[a] == p.numbers[b] == BORON and any(
+                j == b and ratio < MIN_BOND for j, _, _, ratio in p.near[a]
+            ):
+                lengths = [
+                    (round(ratio, 4), j)
+                    for j, _, _, ratio in p.near[i]
+                    if j in carriers
+                ]
+                best = min(lengths)[0]
+                return [j for length, j in lengths if length == best]
+        return carriers
+
+    def _coordination(self, i: int, bonds: list[int]) -> tuple[list[int], int]:
+        """Return the neighbors to count and their upper limit.
+
+        A cage vertex can have five cage neighbors and one external
+        bond. A terminal acetylide can coordinate several metal ions.
+        """
+        numbers = self.positions.numbers
+        element = int(numbers[i])
+        most = MOST_NEIGHBORS.get(element, 6)
+        if element in (CARBON, BORON) and self.positions.cage_vertex(
+            i, self._bonds_of(i)
+        ):
+            most = 6
+        nonmetals = [j for j in bonds if not is_metal(numbers[j])]
+        if (
+            element == CARBON
+            and len(nonmetals) == 1
+            and self.positions.continuations(nonmetals[0], i)
+        ):
+            return nonmetals, most
+        return (bonds if element in COUNT_METALS else nonmetals), most
+
     def _add_limits(self, region: Sequence[int]) -> None:
-        """Limit the neighbors of every atom, and leave none alone."""
+        """Limit coordination and require a carrier for each open site."""
         numbers = self.positions.numbers
         around = {j for i in region for j, _ in self._bonds_of(i)}
         for i in sorted(around | set(region)):
             if is_metal(numbers[i]):
                 continue
-            element = int(numbers[i])
             bonds = [j for j, _ in self._bonds_of(i)]
-            counted = [
-                j
-                for j in bonds
-                if element in COUNT_METALS or not is_metal(numbers[j])
-            ]
+            counted, most = self._coordination(i, bonds)
             open_ones = [self.index[j] for j in counted if j in self.index]
-            most = MOST_NEIGHBORS.get(element, 6)
             left = most - (len(counted) - len(open_ones))
             if len(open_ones) > left:
                 here = self.index.get(i)
@@ -229,7 +286,7 @@ class Puzzle:
                     if len(atoms) > 1:
                         self._expect(atoms, _COST_AROUND)
             else:
-                carriers = [j for j in bonds if numbers[j] != HYDROGEN]
+                carriers = self._carriers(i, bonds)
                 if carriers and all(j in self.index for j in carriers):
                     self.problem.needs.append(
                         (self.index[i], [self.index[j] for j in carriers])

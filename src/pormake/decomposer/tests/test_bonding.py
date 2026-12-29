@@ -293,3 +293,68 @@ def test_long_bonds_to_donors(metal, distance, is_bond):
     pairs, found = bonded([metal, "O"], [(0, 0, 0), (distance, 0, 0)])
     assert bool(pairs) == is_bond
     assert bool(found.contacts) != is_bond
+
+
+def test_bromides_on_one_zinc_are_not_bonded_to_each_other():
+    """Both 2.35 Å Zn–Br bonds survive a narrow Br–Zn–Br angle."""
+    height = np.sqrt(2.35**2 - 1.4**2)
+    pairs, _ = bonded("ZnBr2", [(0, height, 0), (-1.4, 0, 0), (1.4, 0, 0)])
+    assert pairs == {("Zn0", "Br1"), ("Zn0", "Br2")}
+
+
+def test_contact_between_iodine_molecules_is_not_a_covalent_bond():
+    """Two I2 molecules touch across a cell face. A triiodide stays intact."""
+    pairs, found = bonded(
+        "I4", [(1.6, 0, 0), (4.3, 0, 0), (10.7, 0, 0), (13.4, 0, 0)]
+    )
+    assert pairs == {("I0", "I1"), ("I2", "I3")}
+    assert len(found.contacts) == 1
+    i, j, image, distance = found.contacts[0]
+    assert (i, j, image) == (0, 3, (-1, 0, 0))
+    assert distance == pytest.approx(3.2)
+
+    pairs, _ = bonded("I3", [(-2.9, 0, 0), (0, 0, 0), (2.9, 0, 0)])
+    assert pairs == {("I0", "I1"), ("I1", "I2")}
+
+
+def test_projection_alone_does_not_establish_a_long_metal_bond():
+    """Only the nearer oxygen lies in ordinary bonding range of Mo."""
+    # The projection lies on O–O but the farther oxygen is 2.72 Å away.
+    pairs, _ = bonded("MoO2", [(0.17, 2.45, 0), (0, 0, 0), (1.36, 0, 0)])
+    assert pairs == {("Mo0", "O1"), ("O1", "O2")}
+    # Two equally long contacts still get the usual allowance for donors.
+    pairs, _ = bonded("MoO2", [(0.68, 2.61, 0), (0, 0, 0), (1.36, 0, 0)])
+    assert pairs == {("Mo0", "O1"), ("Mo0", "O2"), ("O1", "O2")}
+
+
+@pytest.mark.parametrize(
+    "metal,donor,separation,height",
+    [("V", "O", 1.4, 1.7), ("Zn", "I", 2.7, 1.9)],
+)
+def test_unequal_bonds_to_a_side_on_donor_pair(
+    metal, donor, separation, height
+):
+    """Both donors face the metal even if it is nearer one end.
+
+    Translate the second donor by a cell and exchange the ends. The projection
+    lies inside the segment for positive offsets and beyond it for negative ones.
+    """
+    for offset in (0.25, -0.15):
+        positions = [
+            (offset, height, 0),
+            (0, 0, 0),
+            (separation - CELL[0, 0], 0, 0),
+        ]
+        for order in ([0, 1, 2], [2, 0, 1]):
+            atoms = ase.Atoms(metal + donor + "2", positions)[order]
+            found = find_bonds(atoms.numbers, atoms.positions, CELL)
+            bonds = set()
+            for (i, j), image in zip(found.ends, found.images, strict=True):
+                if order[i] == 0:
+                    bonds.add((order[j], *image))
+                elif order[j] == 0:
+                    bonds.add((order[i], *-image))
+            expected = {(1, 0, 0, 0)}
+            if offset > 0:
+                expected.add((2, 1, 0, 0))
+            assert bonds == expected

@@ -163,6 +163,7 @@ angle. All weights below are relative to the first term.
 | `SAME_BLOCK` | 0.1 | `src/pormake/assembly/contacts.py` | When the contacts of a packed framework are measured, an image of a rod or sheet is the same block if it lies this close (ångström) to its axis or plane |
 | `CLASH_FRACTION` | 0.75 | `src/pormake/assembly/contacts.py` | Atoms overlap when they are closer than this fraction of the sum of their van der Waals radii. Hydrogens of two rings in one plane, which do occur in crystals, stay just above it |
 | `SAME_FRACTION` | 1e-4 | `src/pormake/assembly/contacts.py` | Of pairs of atoms that are as close as each other within this, the one with the lowest numbers is named |
+| `_H2_LENGTH` | 0.74 | `src/pormake/assembly/doubts.py` | If the fit between blocks reports no overlap, check hydrogen atoms attached to heavier atoms even within a single block. Two closer than the H₂ bond length (Å) merit a warning. This leaves the fit and `min_contact` unchanged |
 | `_MIN_HYDROGEN_BOND` | 1.5 | `src/pormake/assembly/doubts.py` | A hydrogen atom on N, O or F at least this far (ångström) from another such atom can be a hydrogen bond, and the warning says so. Strong ones measure 1.5 to 1.7 |
 | `DEFAULT_RADIUS` | 2.0 | `src/pormake/assembly/contacts.py` | Radius of metals that have no tabulated value |
 | `MIN_CELL_HEIGHT` | 2.0 | `src/pormake/assembly/contacts.py` | No sound structure has lattice planes closer than this. Contacts are not searched for in such a cell, because every atom has a nearly unlimited number of neighbors there |
@@ -825,6 +826,24 @@ angle alone would give the metal a bond across the ring. Conversely, the
 distances alone would give a large metal beyond the end of an acetylide
 a bond to the farther carbon.
 
+For two bonded donors of the same element, such as the oxygens of a
+peroxide, apply the same projection test without the carbon distance ratio.
+For instance, with V–O distances of 1.68 and 1.88 Å and O–O of 1.37 Å, the
+projection of V lies 0.43 Å from the nearer end of the O–O bond. Discarding
+the farther oxygen on distance ratio alone would lose a side-on contact.
+Beyond the ordinary bond limit, keep the distance comparison. For example,
+in HUBQEC the projection falls on the O–O segment even for Mo–O distances
+of 2.45 and 2.71 Å. The second lies in the extended donor range and lacks
+a similarly long partner. Geometry cannot settle whether both positions occur in a
+disordered crystal.
+
+A single short C–C bond can be a triple bond. Two sides of a carbon
+triangle can also be short in the reported coordinates, as in LIRNOR
+with two sides of 1.237 Å. In OBENAL the two sides measure 1.130
+and 1.162 Å. Require both to be within `_MIN_TRIPLE` before treating
+the triangle as overlapping positions at full occupancy. Check the closing edge in the
+same cell images. In AHUFIU the two short sides are 0.975 and 1.125 Å.
+
 Two full oxygen sites are tested for mutual exclusion when either is open
 for selection. Check again after choosing the surrounding sites, opening
 both oxygens of every remaining suspect pair. This lets a split metal site
@@ -846,14 +865,16 @@ belong to the metal, as in a terminal Zr–H bond of 1.85 Å.
 | Constant | Value | Place in `src/pormake/decomposer/` | Meaning and reason |
 | --- | --- | --- | --- |
 | `BOND_SCALE` | 1.2 | `bonding.py` | Atoms closer than this multiple of the sum of their covalent radii are bonded |
+| `HALOGEN_BOND_SCALE` | 1.1 | `elements.py` | Upper limit for Cl–Cl, Br–Br and I–I in both site selection and bond inference. It allows 2.90 Å in a triiodide but stops at 3.06 Å for iodine and 2.64 Å for bromine. The wider search joins I₂ molecules to iodides at 3.15 to 3.29 Å and bromides around one Zn at 2.68 to 2.85 Å |
 | `METAL_BOND_SCALE`, `MAX_METAL_BOND` | 1.1, 3.4 | `bonding.py` | Upper limits for two metal atoms, shared with manual cuts through `src/pormake/blocks/metals.py`. For a shared small donor the decomposer also applies the next limits |
 | `BRIDGED_BOND_SCALE`, `MAX_BRIDGED_BOND` | 0.9, 3.0 | `bonding.py` | The same between two metal atoms that share an N, O or F atom. In 1,000 development crystals, the bonds of Mo(V) dimers go up to 0.854 times the radii (2.63 Å). Above them come ions that the shared atom holds together: Zr–Zr from 0.877 and 3.07 Å, V–V from 0.915, W–W from 1.0, and pairs with Na or Mg |
 | `DONOR_BOND_SCALE`, `MAX_LONG_BOND` | 1.28, 2.8 | `bonding.py` | The same between a metal atom and a donor such as N or O. These distances in the bundled blocks have a gap from 1.28 to 1.36 |
-| `_BEHIND` | 1.05 | `bonding.py` | For pairs other than C–C, the farther atom lies behind the nearer one above this ratio of distances in units of the respective sums of radii. For carbon behind a donor the ratio is 1. Peroxide and nitrate donors differed by up to a factor of 1.02 in 335 crystals |
+| `_BEHIND` | 1.05 | `bonding.py` | Except for C–C and pairs of like donors within `BOND_SCALE`, the farther atom lies behind the nearer one above this ratio of distances in units of the respective sums of radii. For carbon behind a donor the ratio is 1. Peroxide and nitrate donors differed by up to a factor of 1.02 in 335 crystals |
 | `_SIDE_ON` | 1.10 | `bonding.py` | Largest ratio of the farther to the nearer metal–carbon distance for a side-on pair. All 418 triangles in 23 development crystals lay below it. The largest ratios were 1.063 in a ferrocene ring and 1.053 and 1.058 in copper and silver alkynes. In the test geometries the diagonal gives 1.155 in titanacyclobutane and 1.180 in platinacyclobutane. A beta-agostic titanium ethyl gives 1.169 |
 | `_LENGTH_ERROR` | 0.1 | `listed_bonds.py` | A list of bonds is not used if one of its lengths differs by more (angstrom) from the distance of the two atoms. PORMAKE writes three decimals. A larger error means that the list and the atoms do not belong together, or that the image of an atom is wrong |
 | `CONTACT_SCALE` | 1.35 | `bonding.py` | Contacts up to this are reported as doubtful, not bonded. For two carbon atoms it is 2.05 Å, closer than atoms of different molecules ever are |
-| `MIN_BOND`, `MIN_BOND_DISORDERED` | 0.6, 0.82 | `positions.py` | Lower limits in units of the sum of the radii. The second applies between disordered nonmetals and when choosing between O sites even at full occupancy. It gives 1.08 Å for O–O, below the 1.21 Å of dioxygen. The 1,284 crystals had 306 O–O pairs between the two limits, including split sites at 0.90 Å on Zr and 1.02 Å on Sm |
+| `MIN_BOND`, `MIN_BOND_DISORDERED` | 0.6, 0.82 | `positions.py` | Lower limits in units of the sum of the radii. The second applies between disordered nonmetals and when choosing between sites of the same element (O, Cl, Br or I) even at full occupancy. The latter three form single bonds, so Br sites 1.56 Å apart and I sites 1.76 Å apart are alternatives. It gives 1.08 Å for O–O, below the 1.21 Å of dioxygen. The 1,284 crystals had 306 O–O pairs between the two limits, including split sites at 0.90 Å on Zr and 1.02 Å on Sm |
+| `_MIN_TRIPLE`, `_LINEAR` | `0.75, np.cos(radians(160))` | `positions.py` | A full C–C or C–N pair opened by nearby disorder can be a triple bond below 0.82 times the radii. Require a C neighbor in line with the pair. DALVEU has C–C≡N at 171° with C–N of 1.17 Å, MIYWIB has C–C≡C at 177° with C–C of 1.20 Å. The angle allows bending at a split site while excluding a trigonal carbon |
 | `_SHORT_OXYGEN` | 1.2 | `disorder.py` | Warn about retained O–O distances below this length in ångström. After choosing the positions, 72 pairs in nine crystals were still at 1.097 to 1.192 Å. They are shorter than dioxygen, but distance alone does not establish which position to leave out |
 | `MIN_METAL_OXYGEN` | 0.63 | `positions.py` | Lower limit for a metal–oxygen bond. Of 52,509 contacts from 0.6 upwards, six Mn–O and two U–O contacts at split sites were below it, at most 0.621. This leaves 0.009 above the overlaps and 0.011 below a short uranyl bond of 1.68 Å (0.641). For U–O the limit is 1.651 Å |
 | `_SHARED_OXYGEN` | 0.72 | `puzzle.py` | If another fixed atom also binds the oxygen within `_LONG_BOND`, the weight of a metal–oxygen bond rises linearly from zero at `MIN_METAL_OXYGEN` to full weight here. This discounts a 1.307 Å Zn–O contact (0.695) in VOSWIL. The V–O bond of 1.592 Å (0.727) at a V–O–Zn bridge in SUVZUG gets full weight. So do short terminal oxo bonds, including uranyl at 1.76 Å (0.672) |
@@ -871,7 +892,7 @@ belong to the metal, as in a terminal Zr–H bond of 1.85 Å.
 | `_MAX_COMBINATIONS` | 4096 | `common_symmetry.py` | Equally symmetric combinations that are all compared. Beyond it, one place after the other is improved |
 | `_FAR` | 12 | `disorder.py` | Of equally symmetric arrangements, the one is taken whose disordered atoms are least close to each other, up to this distance (angstrom). The 6 Å between two chlorine atoms of PCN-223 have to count |
 | `_MAX_BRANCHES` | 1000 | `valence.py` | The same for the double bonds of one ligand. Beyond it, the charge is unknown |
-| `MOST_NEIGHBORS` | H 1, B 4, C 4, N 4, O 3, F 1, Cl 4, Br 4, I 4 | `positions.py` | Atoms with more neighbors sit next to several positions of a disordered part. Metal atoms do not count, and atoms next to boron may have more |
+| `MOST_NEIGHBORS` | H 1, B 4, C 4, N 4, O 3, F 1, Cl 4, Br 4, I 4 | `positions.py` | Atoms with more neighbors sit next to several positions of a disordered part. When choosing positions, metal atoms count for N and C except at a terminal acetylide. A B or C can have six neighbors in a cage. Require at least three B neighbors and two triangular faces that share an edge to B, with the images matching. A B–B edge can have carbon at either opposite corner, as in the B₁₀C₂ cages of OCILEU. Check again after selection, counting metal contacts at the cage carbon. A discarded B cannot support a face. The usual limits apply outside a cage, including to other atoms bonded to B. Triangular B–B–B and B–B–C faces are allowed. A hydrogen between two overlapping B positions follows the closer one |
 | `_ROUNDS` | 8 | `equal_parts.py` | Two parts are the same if their atoms have the same elements around them up to this many bonds away. Rings and small ligands are not larger |
 | `_SAME_COPY`, `_SAME_FULL_COPY` | 0.1, 0.5 | `crystal.py` | Copies of an atom this close are one atom on a symmetry element. The second value holds for atoms with full occupancy |
 | `_MAX_OPERATIONS` | 192 | `cif_file.py` | No space group has more operations in its usual cell. A file with more is damaged and would only fill the memory |

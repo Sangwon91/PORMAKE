@@ -52,12 +52,35 @@ changes that are in no commit.
 
 - **Crystals (1 and 2).** The names of two samples, `third` and `fourth`, are in
   [`tests/data/samples`](../../tests/data/samples/README.md) since before the first run. Composition, bonds and connections are compared by code that uses pymatgen,
-  spglib and networkx, and nothing of PORMAKE but its answers. A crystal counts as
+  spglib and networkx, and nothing of PORMAKE but its answers.
+  A short metal–carbon distance can be a diagonal through a donor. Require
+  an obtuse metal–donor–carbon angle and four nonmetal neighbors of carbon,
+  or a closed metal–O–C–C–O ring with that angle at both oxygens and a
+  second carbon neighbor on each carbon. Every bond in these paths must
+  be short by the independent distance check and present in the correct
+  cell image. Only then can the diagonal itself be absent. The separate
+  test for two shared donors still applies.
+  A crystal counts as
   accurate if one of the three builds in [the comparison](verification.md#how-many-crystals-come-out-right)
   puts every atom except hydrogen within 0.5 Å in all its frameworks. The cells are
   compared over the same number of formula units, allowing up to 12 % stretch or
   compression in any direction. If the file leaves the choice of atoms open, a second
   attempt accepts the most likely arrangement.
+  Each connected group of omitted sites needs evidence in the input. For
+  oxygen, four nonmetal neighbors within 0.30 Å beyond the sum of the
+  covalent radii indicate competing sites. Metal ions do not count.
+  The oxygen and at least two of its neighbors must remain. This can
+  explain a neighboring oxygen when neither site has two short O–H
+  bonds. To account for a missing hydrogen, require a retained H and
+  competing nonmetal neighbors other than H and O, one retained and
+  one omitted. Crowding at oxygen cannot explain a missing carbon.
+  A short O–O contact alone can be a real bond. If each oxygen also has
+  two distinct hydrogens, the two waters cannot both be present. Require
+  one whole water to stay and the other to be omitted with both of its
+  hydrogens. This test uses the same 0.12 Å margin as the check for
+  nonmetal bonds. Only the sites explained by these oxygen checks are
+  accounted for. Any remaining omissions, including metals coordinated
+  to the water, need independent evidence in each connected group.
   Every crystal stays in the denominator, including refusals. For each kind of MOF
   (finite blocks only, or rods or sheets), subtract the share of accurate builds
   among the unknown MOFs from that in the development sample. Average the differences

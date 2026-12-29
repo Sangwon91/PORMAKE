@@ -13,8 +13,16 @@ from ase.data import covalent_radii
 from numpy.typing import ArrayLike, NDArray
 
 from ..assembly.contacts import touching_pairs
-from .elements import CARBON, HYDROGEN, OXYGEN, is_metal
-from .graph import Cell
+from .elements import (
+    BORON,
+    CARBON,
+    HALOGEN_BOND_SCALE,
+    HEAVY_HALOGENS,
+    HYDROGEN,
+    OXYGEN,
+    is_metal,
+)
+from .graph import Cell, Copy, add
 
 # An atom with at least this occupancy is always there.
 FULL = 0.99
@@ -25,6 +33,9 @@ FULL = 0.99
 # close as that.
 MIN_BOND = 0.6
 MIN_BOND_DISORDERED = 0.82
+# C≡N and C≡C can be this short, with a nearly straight third bond.
+_MIN_TRIPLE = 0.75
+_LINEAR = np.cos(np.deg2rad(160))
 MAX_BOND = 1.2
 # Even the short axial bonds in uranyl are longer than this.
 MIN_METAL_OXYGEN = 0.63
@@ -94,7 +105,9 @@ class Positions:
     overlaid : set of int
         Atoms that are always there according to the file, which cannot be.
     near : dict
-        For every position the ones around it.
+        For every position the ones close enough to affect the choice.
+        Long contacts between like heavy halogens cannot give a bond or
+        exclude either position.
     """
 
     def __init__(
@@ -138,6 +151,12 @@ class Positions:
             strict=True,
         ):
             ratio = distance / (radii[i] + radii[j])
+            if (
+                ratio > HALOGEN_BOND_SCALE
+                and self.numbers[i] == self.numbers[j]
+                and self.numbers[i] in HEAVY_HALOGENS
+            ):
+                continue
             self.near[i].append(Near(j, (a, b, c), distance, ratio))
 
     def drop(self, i: int, reason: str) -> None:
@@ -184,9 +203,121 @@ class Positions:
 
     def too_short(self, i: int, j: int, ratio: float) -> bool:
         """Return whether two sites overlap even for a multiple bond."""
+        # Two halogens of the same element cannot form a multiple bond.
+        # Even sites listed at full occupancy can be alternatives.
+        if (
+            self.numbers[i] == self.numbers[j]
+            and self.numbers[i] in HEAVY_HALOGENS
+        ):
+            return ratio < MIN_BOND_DISORDERED
         return ratio < MIN_BOND or (
             ratio < MIN_METAL_OXYGEN and self.metal_oxygen(i, j)
         )
+
+    def _full_neighbors(
+        self, i: int, low: float, high: float = MAX_BOND
+    ) -> list[Copy]:
+        """Return the atoms at some distance that are always there.
+
+        Metal atoms and hydrogen are left out. The distances are multiples of the sum of
+        the covalent radii.
+        """
+        return [
+            (j, image)
+            for j, image, _, ratio in self.near[i]
+            if self.kept[j]
+            and not self.is_partial(j)
+            and low <= ratio <= high
+            and self.numbers[j] != HYDROGEN
+            and not is_metal(int(self.numbers[j]))
+        ]
+
+    def cage_vertex(self, i: int, neighbors: Collection[Copy]) -> bool:
+        """Find two triangular faces sharing an edge to boron.
+
+        Each face needs at least two borons. A B–B edge can have carbon
+        at either opposite corner, a C–B edge needs two boron corners.
+        Only the given images may support the faces.
+        """
+        boron = {
+            (j, image) for j, image in neighbors if self.numbers[j] == BORON
+        }
+        if len(boron) < 3:
+            return False
+        corners = boron.copy()
+        if self.numbers[i] == BORON:
+            corners.update(
+                (j, image)
+                for j, image in neighbors
+                if self.numbers[j] == CARBON
+            )
+        for j, image in boron:
+            adjacent = {
+                (k, add(image, step))
+                for k, step, distance, ratio in self.near[j]
+                if (k, add(image, step)) in corners
+                and self.relation(j, k, distance, ratio)[0] == "bonded"
+            }
+            if len(adjacent) >= 2:
+                return True
+        return False
+
+    def _find_crowds(self) -> dict[int, set[Copy]]:
+        """Find crowded sites, testing cage faces on the retained atoms.
+
+        At a possible cage carbon, count metal neighbors just as during
+        selection. A discarded boron cannot justify a fifth bond there.
+        """
+        crowds = {}
+        for i in np.flatnonzero(self.kept).tolist():
+            element = int(self.numbers[i])
+            most = MOST_NEIGHBORS.get(element)
+            if most is None or element == HYDROGEN:
+                continue
+            neighbors = {
+                (j, image)
+                for j, image, _, ratio in self.near[i]
+                if self.kept[j] and ratio <= MAX_BOND
+            }
+            if len(neighbors) <= most:
+                continue
+            has_boron = any(self.numbers[j] == BORON for j, _ in neighbors)
+            if element != CARBON or not has_boron:
+                neighbors = {
+                    (j, image)
+                    for j, image in neighbors
+                    if not is_metal(int(self.numbers[j]))
+                }
+            if len(neighbors) > most and not (
+                element in (BORON, CARBON)
+                and has_boron
+                and len(neighbors) <= 6
+                and self.cage_vertex(i, neighbors)
+            ):
+                crowds[i] = neighbors
+        return crowds
+
+    def _mark_overlapping_carbons(self) -> None:
+        """Mark full carbon sites that cannot coexist in one triangle.
+
+        Two short distances alone can occur in the reported coordinates
+        of a ring. Require both below the triple bond range. Check
+        that the third side closes in the same periodic image.
+        """
+        for i in np.flatnonzero(self.kept & (self.numbers == CARBON)).tolist():
+            if self.is_partial(i):
+                continue
+            short = {
+                (j, image)
+                for j, image in self._full_neighbors(i, MIN_BOND, _MIN_TRIPLE)
+                if self.numbers[j] == CARBON
+            }
+            if len(short) < 2:
+                continue
+            for j, image in short:
+                for k, step in self._full_neighbors(j, MIN_BOND):
+                    if (k, add(image, step)) in short:
+                        self.overlaid.update((i, j, k))
 
     def oxygen_pairs(self) -> Iterator[tuple[int, int, float, float]]:
         """Yield retained O–O pairs within bonding distance in both directions."""
@@ -252,10 +383,38 @@ class Positions:
             for j, _ in self._nonmetal_carriers(hydrogen)
         )
 
+    def continuations(self, i: int, j: int) -> list[int]:
+        """Return possible anchors of a nearly linear C–C≡C or C–C≡N end.
+
+        The short bond runs from i to j. Use both neighbors' images
+        relative to i, including when the chain crosses a cell face.
+        """
+        if self.numbers[i] != CARBON or self.numbers[j] not in (CARBON, 7):
+            return []
+        anchors = []
+        origin = self.fractional[i]
+        for k, image, length, ratio in self.near[i]:
+            if k != j or not _MIN_TRIPLE <= ratio < MIN_BOND_DISORDERED:
+                continue
+            u = (self.fractional[j] + image - origin) @ self.cell
+            for m, step, distance, other in self.near[i]:
+                if (
+                    self.numbers[m] == CARBON
+                    and self.kept[m]
+                    and MIN_BOND_DISORDERED <= other <= MAX_BOND
+                ):
+                    v = (self.fractional[m] + step - origin) @ self.cell
+                    if u @ v < _LINEAR * length * distance:
+                        anchors.append(m)
+        return anchors
+
     def relation(
         self, i: int, j: int, distance: float, ratio: float
     ) -> Relation:
         """Return how two positions get along.
+
+        A full site near a split one can have a short triple bond.
+        Only allow it below the disorder cutoff with a carbon in line.
 
         Returns
         -------
@@ -270,7 +429,13 @@ class Positions:
             return _if_closer(distance, _APART_HH)
         partial = all(self.is_partial(k) or k in self.overlaid for k in (i, j))
         shortest = MIN_BOND
-        if partial and metals != 1:
+        triple = (
+            _MIN_TRIPLE <= ratio < MIN_BOND_DISORDERED
+            and i in self.overlaid
+            and j in self.overlaid
+            and bool(self.continuations(i, j) or self.continuations(j, i))
+        )
+        if partial and metals != 1 and not triple:
             shortest = _METALS_APART if metals else MIN_BOND_DISORDERED
         if ratio < shortest or self.too_short(i, j, ratio):
             return "excluded", 1.0

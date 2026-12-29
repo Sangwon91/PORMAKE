@@ -545,6 +545,15 @@ the older decomposer. Please check these points:
 
 ### Fixed
 
+- Building a net with nearly repeating nodes could raise an `IndexError`.
+  The symmetry search now keeps only shifts and turns that still map the
+  slots onto one another when combined.
+- `decompose` keeps nitriles with their rings and acetylides intact near
+  split metal sites. It also keeps the triangular faces of disordered
+  boron cages and their attached hydrogens. Excess neighbors outside
+  a cage are reported even when one of the atoms is boron.
+- The independent crystal check now recognizes competing sites around
+  oxygen and overlapping water molecules when checking omitted atoms.
 - The stability check for deliberate errors now waits for a complete test name.
   Reading a name while the worker was writing it could stop the measurement.
 - `pormake nets` and the web search now label the count of symmetry edge classes.
@@ -553,6 +562,17 @@ the older decomposer. Please check these points:
   prints a Python traceback.
 - The examples now explain that `min_contact` excludes bonded pairs and the two ends
   of a bond angle. The calculation is unchanged.
+- `find_doubts` now names overlapping hydrogen atoms inside a rigid block
+  when their separation is shorter than the bond in H₂. The fit between
+  blocks and `min_contact` are unchanged.
+- `decompose` distinguishes split sites of chlorine, bromine and iodine
+  from bonded pairs. It no longer joins neighboring bromides around zinc
+  or adds bonds across long iodine contacts in disordered crystals.
+- `decompose` keeps both bonds when a metal lies over a pair of bonded donors
+  of the same element within ordinary bonding range. It also checks for overlapping
+  carbon sites when two sides of a triangle are shorter than a triple bond.
+- The crystal stability check distinguishes short metal–carbon contacts across
+  a donor from missing bonds at a saturated carbon or in an O–C–C–O chelate.
 - `decompose` no longer infers a direct metal–phosphorus bond across the
   oxygen of a phosphate or phosphonate. This removes four extra Ba–P bonds
   from the rebuilt structure of CEBDOD.

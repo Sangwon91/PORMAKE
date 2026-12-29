@@ -240,7 +240,8 @@ class NetSlots:
 
         In a cell that is nearly, but not quite, more symmetric than it is, some
         operations can be within the tolerance and their products beyond it.
-        Those with the largest errors are left out until the others are a group.
+        Drop the least accurate translations until all sums are present, then
+        the least accurate rotations until all products are present.
         """
         types, counts = np.unique(self.node_types, return_counts=True)
         rarest = types[np.argmin(counts)]
@@ -248,17 +249,28 @@ class NetSlots:
         anchor = targets[0]
 
         identity = np.eye(3, dtype=int)
-        shifts, permutations = [], []
+        shifts, target_images, shift_errors = [], [], []
+        target_slots = self.nodes[targets]
         for offset in self.candidate_offsets(identity, anchor, targets):
             permutation = self.permutation(identity, offset)
             if permutation is not None:
-                shift, _ = self.refine_offset(identity, offset)
+                shift, error = self.refine_offset(identity, offset)
+                if error > self.tolerance:
+                    continue
+                shift_errors.append(error)
                 shifts.append(wrap_into_cell(shift))
-                permutations.append(permutation)
+                target_images.append(permutation[target_slots])
         translations = np.array(shifts)
+        images = np.array(target_images)
+        mismatch = np.array(shift_errors)
+        while not _translations_are_closed(translations, len(self.nodes)):
+            keep = _more_accurate(mismatch)
+            translations = translations[keep]
+            images = images[keep]
+            mismatch = mismatch[keep]
 
         # Offsets that differ by a translation of the net are redundant.
-        orbit = np.array(permutations)[:, self.nodes[targets]].min(axis=0)
+        orbit = images.min(axis=0)
         targets = targets[np.unique(orbit, return_index=True)[1]]
 
         rotations, offsets, errors = [identity], [np.zeros(3)], [0.0]
@@ -268,6 +280,13 @@ class NetSlots:
             for offset in self.candidate_offsets(rotation, anchor, targets):
                 if self.permutation(rotation, offset) is not None:
                     offset, error = self.refine_offset(rotation, offset)
+                    # The average can move one node too far. A large error
+                    # can also come from the cell alone, so check the nodes.
+                    if (
+                        error > self.tolerance
+                        and self.permutation(rotation, offset) is None
+                    ):
+                        continue
                     rotations.append(rotation)
                     offsets.append(offset)
                     errors.append(error)
@@ -275,21 +294,45 @@ class NetSlots:
         return _best_group(
             Operations(np.array(rotations), np.array(offsets), translations),
             np.array(errors),
+            len(self.nodes),
         )
 
 
+def _more_accurate(errors: NDArray[np.float64]) -> NDArray[np.bool_]:
+    """Drop all tied worst fits together, always keeping the identity first."""
+    keep = errors < errors.max() - _SAME_ERROR
+    keep[0] = True
+    return keep
+
+
+def _translations_are_closed(shifts: NDArray[np.float64], nodes: int) -> bool:
+    """Check that the sum of any two shifts (rows of length three) is present.
+
+    A refined shift averages the displacements of a permutation of the
+    nodes. Their positions cancel, leaving whole cells divided by the
+    number of nodes. The number of shifts need not divide it yet.
+    """
+    if len(shifts) == 1:
+        return True
+    steps = np.rint(shifts * nodes).astype(np.int64) % nodes
+    known = {tuple(row) for row in steps.tolist()}
+    return len(known) == len(steps) and all(
+        tuple(row) in known
+        for shift in steps[1:]
+        for row in ((steps + shift) % nodes).tolist()
+    )
+
+
 def _best_group(
-    operations: Operations, errors: NDArray[np.float64]
+    operations: Operations, errors: NDArray[np.float64], nodes: int
 ) -> Operations:
     """Leave out the operations with the largest errors until a group is left.
 
     The first operation has to be the identity, without an error. It is a group
     with the translations alone.
     """
-    while not _is_group(operations):
-        # Which of two equally good ones is left must not depend on rounding.
-        is_better = errors < errors.max() - _SAME_ERROR
-        is_better[0] = True
+    while not _is_group(operations, nodes):
+        is_better = _more_accurate(errors)
         errors = errors[is_better]
         operations = Operations(
             operations.rotations[is_better],
@@ -299,14 +342,20 @@ def _best_group(
     return operations
 
 
-def _is_group(operations: Operations) -> bool:
+def _is_group(operations: Operations, nodes: int) -> bool:
     """Return whether every product of two operations is among them."""
     group = NetGroup(operations, None, ((), ()))
     try:
-        _ = group.product, group.excess, group.rotated
+        _ = group.rotated
+        # An offset left by two rotations is also a sum of whole cells
+        # divided by the node count. Rounding straight to the translation
+        # lattice could hide a missing half or third of a cell.
+        steps = np.rint(group.product_shifts * nodes).astype(np.int64)
+        return np.array_equal(
+            steps % nodes, group.t[group.excess] * (nodes // group.modulus)
+        )
     except KeyError:
         return False
-    return True
 
 
 def lattice_rotations(
@@ -426,6 +475,14 @@ class NetGroup:
         return np.array([[index[r.tobytes()] for r in row] for row in products])
 
     @cached_property
+    def product_shifts(self) -> NDArray[np.float64]:
+        """Return the residual cell shifts of rotation pairs, shape (n_p, n_p, 3)."""
+        rotations, offsets = self.operations.rotations, self.operations.offsets
+        combined = np.einsum("pij,qj->pqi", rotations, offsets)
+        combined += offsets[:, None] - offsets[self.product]
+        return combined
+
+    @cached_property
     def excess(self) -> NDArray[np.int64]:
         """Return the translation left over in each product.
 
@@ -433,11 +490,8 @@ class NetGroup:
         rotation ``product[p, q]`` with its offset followed by translation
         ``excess[p, q]``.
         """
-        rotations, offsets = self.operations.rotations, self.operations.offsets
-        combined = np.einsum("pij,qj->pqi", rotations, offsets)
-        combined += offsets[:, None] - offsets[self.product]
         return self.translation_index(
-            np.rint(combined * self.modulus).astype(int)
+            np.rint(self.product_shifts * self.modulus).astype(int)
         )
 
     @cached_property

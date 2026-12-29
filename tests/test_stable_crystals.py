@@ -870,3 +870,174 @@ def test_one_of_two_positions_can_be_left_out(gate, symbols, gap, is_known):
     else:
         with pytest.raises(checks.Difference, match=f"omission of {symbol}2"):
             checks._omissions(checks.Lattice.cubic(10), sites, {}, [0, 1])
+
+
+@pytest.mark.parametrize("neighbor", ["O", "P"])
+def test_four_nonmetals_compete_for_one_oxygen(gate, neighbor):
+    """A fourth nonmetal is evidence of alternatives, a metal is not."""
+    import crystal_checks as checks
+
+    lattice = checks.Lattice.cubic(10)
+    symbols = ["O", "C", "C", neighbor]
+    points = [[0, 0, 0], *(1.45 * TETRAHEDRON / np.sqrt(3))]
+    for extra in ("Zn", "O"):
+        sites = [
+            (f"{s}{i}", s, np.array(p) / 10)
+            for i, (s, p) in enumerate(
+                zip([*symbols, extra], points, strict=True)
+            )
+        ]
+        if extra == "Zn":
+            sites[-1] = ("Zn4", "Zn", sites[-1][2] * 1.25)
+            with pytest.raises(checks.Difference, match="omission"):
+                checks._omissions(lattice, sites, {}, [0, 1, 2, 4])
+        else:
+            checks._omissions(lattice, sites, {}, [0, 1, 2, 3])
+            if neighbor == "P":
+                with pytest.raises(checks.Difference, match="omission of P3"):
+                    checks._omissions(lattice, sites, {}, [0, 1, 2, 4])
+            # The short O–O contact cannot explain a missing carbon.
+            with pytest.raises(checks.Difference, match="omission of C1"):
+                checks._omissions(lattice, sites, {}, [0, 2, 3])
+            sites.append(("Na5", "Na", np.full(3, 0.5)))
+            with pytest.raises(checks.Difference, match="omission"):
+                checks._omissions(lattice, sites, {}, [5])
+
+
+def test_removing_both_hydrogens_has_no_support(gate):
+    """Two alternative P–O–H groups require a hydrogen on the retained O."""
+    import crystal_checks as checks
+
+    sites = [
+        ("O0", "O", [0, 0, 0]),
+        ("H1", "H", [0.082, 0, 0]),
+        ("H2", "H", [-0.082, 0, 0]),
+        ("P3", "P", [0, 0.146, 0.042]),
+        ("P4", "P", [0, 0.146, -0.042]),
+    ]
+    lattice = checks.Lattice.cubic(10)
+    checks._omissions(lattice, sites, {}, [0, 1, 3])
+    with pytest.raises(checks.Difference, match="omission of H"):
+        checks._omissions(lattice, sites, {}, [0, 3])
+
+
+def test_two_waters_cannot_share_a_dioxygen_bond(gate):
+    """O–O length alone permits a bond, two intact waters exclude it."""
+    import crystal_checks as checks
+
+    for gap, count in ((2.7, 3), (1.23, 2), (1.23, 3)):
+        sites = []
+        for x in (0, gap):
+            for symbol, y, z in (
+                ("O", 0, 0),
+                ("H", 0.7, 0.5),
+                ("H", -0.7, 0.5),
+            )[:count]:
+                sites.append(
+                    (f"{symbol}{len(sites)}", symbol, np.array([x, y, z]) / 10)
+                )
+        if gap > 2 or count == 2:
+            with pytest.raises(checks.Difference, match="omission"):
+                checks._omissions(
+                    checks.Lattice.cubic(10), sites, {}, range(count)
+                )
+        else:
+            lattice = checks.Lattice.cubic(10)
+            sites.append(("Na6", "Na", np.full(3, 0.5)))
+            for kept in ([0, 1, 2, 6], [3, 4, 5, 6]):
+                checks._omissions(lattice, sites, {}, kept)
+            # Neither dropping both waters nor leaving orphan hydrogens
+            # is explained by an overlap of two complete water molecules.
+            for kept in ([6], [0, 1, 2, 4, 5, 6], [1, 2, 3, 4, 5, 6]):
+                with pytest.raises(checks.Difference, match="omission"):
+                    checks._omissions(lattice, sites, {}, kept)
+            # Neither water can account for a missing coordinated metal.
+            sites[-1] = ("Ca6", "Ca", [0.36, 0, 0])
+            with pytest.raises(checks.Difference, match="omission of Ca6"):
+                checks._omissions(lattice, sites, {}, [0, 1, 2])
+            # A third water crowds the center but still needs its hydrogens.
+            sites.pop()
+            for symbol, y, z in (
+                ("O", 0, 0),
+                ("H", 0.7, 0.5),
+                ("H", -0.7, 0.5),
+            ):
+                sites.append(
+                    (
+                        f"{symbol}{len(sites)}",
+                        symbol,
+                        np.array([-gap, y, z]) / 10,
+                    )
+                )
+            with pytest.raises(checks.Difference, match="omission"):
+                checks._omissions(lattice, sites, {}, [0, 1, 2, 4, 5, 7, 8])
+            with pytest.raises(checks.Difference, match="omission of H1"):
+                checks._omissions(lattice, sites, {}, [0, 2, 3, 4, 5, 6, 7, 8])
+
+
+def test_a_metal_beside_a_tetravalent_carbon_needs_the_shared_donor(gate):
+    """A short metal–carbon distance through F does not imply a fifth bond."""
+    import crystal_checks as checks
+
+    built = example(
+        "FeCF3S",
+        [
+            [2.1, 0, 0],
+            [0, 0, 0],
+            [0.8, 1, 0],
+            [0.25, -1.3, 0],
+            [-0.7, 0, 1.1],
+            [-1.2, 0, -1.3],
+        ],
+        [[0, 2], [1, 2], [1, 3], [1, 4], [1, 5]],
+    )
+    atoms = built.atoms
+    structure = checks.Structure(
+        atoms.cell.array, list(atoms.symbols), atoms.get_scaled_positions()
+    )
+    checks.distances(structure, built)
+    # Moving F just to the side of the Fe–C line makes Fe–F–C acute.
+    structure.translate_sites([2], [0, 0.1, 0], frac_coords=False)
+    with pytest.raises(
+        checks.Difference, match=r"missing bond (Fe0-C1|C1-Fe0)"
+    ):
+        checks.distances(structure, built)
+    structure.translate_sites([2], [0, -0.1, 0], frac_coords=False)
+    # Without a fourth substituent the same short Fe–C must still be checked.
+    structure.remove_sites([5])
+    built.bonds = built.bonds[:-1]
+    with pytest.raises(
+        checks.Difference, match=r"missing bond (Fe0-C1|C1-Fe0)"
+    ):
+        checks.distances(structure, built)
+
+
+def test_a_five_membered_chelate_needs_both_metal_oxygen_bonds(gate):
+    """The two short metal–carbon distances are diagonals of M–O–C–C–O."""
+    import crystal_checks as checks
+
+    built = example(
+        "VOOCCCC",
+        [
+            [0, 0, 0],
+            [-1.2, 1, 0],
+            [1.2, 1, 0],
+            [-0.7, 2.1, 0],
+            [0.7, 2.1, 0],
+            [-1.6, 3.3, 0],
+            [1.6, 3.3, 0],
+        ],
+        [[0, 1], [0, 2], [1, 3], [2, 4], [3, 4], [3, 5], [4, 6]],
+    )
+    atoms = built.atoms
+    structure = checks.Structure(
+        atoms.cell.array, list(atoms.symbols), atoms.get_scaled_positions()
+    )
+    checks.distances(structure, built)
+    # Turn one oxygen away. The C–O bond stays short but the chelate opens.
+    structure.translate_sites([1], [-0.65, 0.7, 0], frac_coords=False)
+    built.bonds = built.bonds[1:]
+    with pytest.raises(
+        checks.Difference, match=r"missing bond (V0-C|C[34]-V0)"
+    ):
+        checks.distances(structure, built)

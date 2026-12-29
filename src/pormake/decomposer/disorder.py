@@ -37,14 +37,13 @@ from scipy.sparse import csr_array
 from ..assembly.contacts import touching_pairs
 from .common_symmetry import Place, PositionSymmetry, arrange
 from .connecting import connect, repeats
-from .elements import BORON, HYDROGEN, OXYGEN, is_metal
+from .elements import BORON, CARBON, HYDROGEN, OXYGEN, is_metal
 from .equal_parts import find_equal_atoms
-from .graph import Copy, add
+from .graph import add
 from .positions import (
     MAX_BOND,
     MIN_BOND,
     MIN_BOND_DISORDERED,
-    MOST_NEIGHBORS,
     Positions,
 )
 from .positions import count_impossible as count_impossible
@@ -440,7 +439,7 @@ class _Arrangement(Positions):
         )
 
     def _find_open(self) -> set[int]:
-        """Return the atoms that are partly there or too close to others."""
+        """Open partial and clashing sites, marking overlapping carbons."""
         open_atoms = {
             i for i in np.flatnonzero(self.kept).tolist() if self.is_partial(i)
         }
@@ -466,7 +465,8 @@ class _Arrangement(Positions):
             for j, _, _, ratio in self.near[i]:
                 if self.kept[j] and self.too_short(i, j, ratio):
                     open_atoms |= {i, j}
-        return open_atoms
+        self._mark_overlapping_carbons()
+        return open_atoms | self.overlaid
 
     def _find_overlaid(self, open_atoms: Collection[int]) -> set[int]:
         """Return full atoms next to open ones that are in doubt with them.
@@ -494,24 +494,6 @@ class _Arrangement(Positions):
                     around += new
         self.overlaid |= found
         return found
-
-    def _full_neighbors(
-        self, i: int, low: float, high: float = MAX_BOND
-    ) -> list[Copy]:
-        """Return the atoms at some distance that are always there.
-
-        Metal atoms and hydrogen are left out. The distances are multiples of the sum of
-        the covalent radii.
-        """
-        return [
-            (j, image)
-            for j, image, _, ratio in self.near[i]
-            if self.kept[j]
-            and not self.is_partial(j)
-            and low <= ratio <= high
-            and self.numbers[j] != HYDROGEN
-            and not is_metal(int(self.numbers[j]))
-        ]
 
     def _compare(
         self, region: list[int], chosen: Collection[int], is_best: bool
@@ -765,6 +747,20 @@ class _Arrangement(Positions):
         atoms stay, because there is no telling what is wrong with the file.
         """
         crowds = self._find_crowds()
+        # A discarded boron may have supplied a face of a putative cage.
+        # Reconsider the remaining partial sites with the ordinary limit.
+        partial = {
+            j
+            for i, around in crowds.items()
+            if self.numbers[i] in (CARBON, BORON)
+            and any(self.numbers[k] == BORON for k, _ in around)
+            for j, _ in around
+            if self.is_partial(j)
+        }
+        for region in self._open(partial):
+            self._compare(region, *self._settle(region))
+        if partial:
+            crowds = self._find_crowds()
         self.overlaid = {
             j
             for around in crowds.values()
@@ -786,30 +782,6 @@ class _Arrangement(Positions):
         self.crowded = {
             i: len(around) for i, around in self._find_crowds().items()
         }
-
-    def _find_crowds(self) -> dict[int, set[Copy]]:
-        """Return the neighbors of all atoms that have too many.
-
-        Neighbors are given as ``(atom, image)``. Metal atoms do not count.
-        Boron has more neighbors in the cages of boranes, and so has carbon
-        next to it.
-        """
-        crowds = {}
-        for i in np.flatnonzero(self.kept).tolist():
-            most = MOST_NEIGHBORS.get(int(self.numbers[i]))
-            if most is None or self.numbers[i] in (HYDROGEN, BORON):
-                continue
-            around = {
-                (j, image)
-                for j, image, _, ratio in self.near[i]
-                if self.kept[j]
-                and ratio <= MAX_BOND
-                and not is_metal(int(self.numbers[j]))
-            }
-            elements = {int(self.numbers[j]) for j, _ in around}
-            if len(around) > most and BORON not in elements:
-                crowds[i] = around
-        return crowds
 
     def report_twins(self) -> None:
         """Say which atoms are listed twice."""

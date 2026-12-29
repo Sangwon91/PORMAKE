@@ -118,8 +118,8 @@ def _is_metal(symbol):
     return Element(symbol).is_metal or symbol in ("Sb", "Te")
 
 
-def _crowded(near, symbols, radii):
-    """Return the neighbors of every C, N or F that has too many of them.
+def _crowded(near, symbols, radii, missing):
+    """Find overcoordinated sites and pairs of overlapping water molecules.
 
     The hydrogens of two alternative groups can share one carbon. It then
     has a fifth neighbor: S at 1.98 Å in 19170N2, Cl at 2.01 Å in 20441N3.
@@ -127,17 +127,71 @@ def _crowded(near, symbols, radii):
     GIWCOF. So allow 0.3 Å more than the radii, except for metals. In
     OPAHIY two positions of dimethylformamide share O and N, which then has
     six carbon atoms, and none of these is too close to another.
+
+    Oxygen can bind several metal ions, but four nonmetal neighbors
+    require alternatives. Even three are too many when two intact
+    waters would have to share an O–O bond. Require a complete water
+    in place of the missing one. Elsewhere, crowding at oxygen can
+    explain a competing oxygen or hydrogen, never a missing backbone.
     """
     most = {"C": 4, "N": 4, "F": 1}
+    hydrogens = defaultdict(set)
+    oxygen_pairs = []
     around = defaultdict(set)
     for i, j, _, length in near:
-        margin = 0 if _is_metal(symbols[j]) else 0.3
-        if symbols[i] in most and length < radii[i] + radii[j] + margin:
+        metal = _is_metal(symbols[j])
+        if symbols[i] == "O":
+            if metal:
+                continue
+            if symbols[j] == "H" and length < radii[i] + radii[j] + 0.12:
+                hydrogens[i].add(j)
+            if symbols[j] == "O" and length < radii[i] + radii[j] + 0.12:
+                oxygen_pairs.append((i, j))
+        margin = 0 if metal else 0.3
+        if (symbols[i] in most or symbols[i] == "O") and (
+            length < radii[i] + radii[j] + margin
+        ):
             around[i].add(j)
     crowded = [
-        i for i, found in around.items() if len(found) > most[symbols[i]]
+        i
+        for i, found in around.items()
+        if symbols[i] in most and len(found) > most[symbols[i]]
     ]
-    return {j for i in crowded for j in (i, *around[i])}
+    evidence = {j for i in crowded for j in (i, *around[i])}
+    return evidence, _oxygen_alternatives(
+        around, hydrogens, oxygen_pairs, symbols, missing
+    )
+
+
+def _oxygen_alternatives(around, hydrogens, oxygen_pairs, symbols, missing):
+    """Identify omitted O and H sites supported by the retained arrangement."""
+    evidence = set()
+    for i, neighbors in around.items():
+        if symbols[i] != "O" or i in missing or len(neighbors) < 4:
+            continue
+        kept = neighbors - missing
+        if len(kept) < 2:
+            continue
+        if len(hydrogens[i]) < 2:
+            evidence.update(
+                j
+                for j in neighbors & missing
+                if symbols[j] == "O" and len(hydrogens[j]) < 2
+            )
+        # A split hydroxyl needs competing heavy sites as well. Adjacent
+        # waters do not justify stripping a hydrogen from a retained water.
+        heavy = {j for j in neighbors if symbols[j] not in ("H", "O")}
+        if hydrogens[i] & kept and heavy & kept and heavy & missing:
+            evidence.update(hydrogens[i] & missing)
+    for i, j in oxygen_pairs:
+        first, second = hydrogens[i], hydrogens[j]
+        if (
+            len(first) == len(second) == 2
+            and {i, *first} <= missing
+            and missing.isdisjoint({j, *second})
+        ):
+            evidence.update((i, *first))
+    return evidence
 
 
 def _closest(one, other, total):
@@ -173,7 +227,7 @@ def _alternatives(structure, symbols, missing):
     radii = np.array([CovalentRadius.radius[s] for s in symbols])
     lists = structure.get_neighbor_list(2 * max(radii) + 0.3)
     near = [pair for pair in zip(*lists, strict=True) if pair[0] != pair[1]]
-    evidence = _crowded(near, symbols, radii)
+    evidence, alternatives = _crowded(near, symbols, radii, missing)
     for i, j, _, length in near:
         total = radii[i] + radii[j]
         if length < _closest(symbols[i], symbols[j], total):
@@ -193,6 +247,9 @@ def _alternatives(structure, symbols, missing):
     for h, neighbors in owners.items():
         if len(neighbors) > 1:
             evidence.update([h, *neighbors])
+    # A missing water explains just its own three atoms. In particular,
+    # it cannot account for a missing metal coordinated to its oxygen.
+    graph.remove_nodes_from(alternatives)
     return graph, evidence
 
 
@@ -299,13 +356,16 @@ def pairs(answer):
     return zip(answer.bonds.tolist(), answer.bond_images.tolist(), strict=True)
 
 
+_DONORS = {"N", "O", "F", "S", "Cl", "Br", "I", "Se"}
+
+
 def _donors(actual, symbols):
     """Index bonded donors by their atom and exact lattice image."""
     adjacent = defaultdict(set)
     for i, j, *image in actual:
-        if symbols[j] in ("N", "O", "F", "S", "Cl", "Br", "I", "Se"):
+        if symbols[j] in _DONORS:
             adjacent[i].add((j, *image))
-        if symbols[i] in ("N", "O", "F", "S", "Cl", "Br", "I", "Se"):
+        if symbols[i] in _DONORS:
             adjacent[j].add((i, *np.negative(image)))
     return adjacent
 
@@ -314,6 +374,43 @@ def _chelated(adjacent, i, j, step):
     """Two common donors screen, for example, P from Pr in GAJZAU."""
     other = {(k, *(image + step)) for k, *image in adjacent[j]}
     return len(adjacent[i] & other) >= 2
+
+
+def _carbon_diagonal(near, symbols, metal, carbon, step):
+    """Recognize a donor between a metal and an already substituted carbon.
+
+    Every edge must be short and reported. Require an obtuse M–donor–C
+    angle, so a donor beside the M–C segment cannot excuse a missing bond.
+    With only three substituents require a complete O–C–C–O chelate.
+    """
+
+    def between(c, offset):
+        """Identify shared donors by atom and image in the metal's cell."""
+        shared = set()
+        for (j, *image), vector in near[c].items():
+            site = (j, *(offset + image))
+            if (
+                symbols[j] in _DONORS
+                and site in near[metal]
+                and near[metal][site] @ vector < 0
+            ):
+                shared.add(site)
+        return shared
+
+    def oxygens(c, offset):
+        """Find the intervening oxygen on a carbon with two carbon neighbors."""
+        if sorted(symbols[i] for i, *_ in near[c]) != ["C", "C", "O"]:
+            return set()
+        return {site for site in between(c, offset) if symbols[site[0]] == "O"}
+
+    if len(near[carbon]) == 4:
+        return bool(between(carbon, step))
+    first = oxygens(carbon, step)
+    return bool(first) and any(
+        oxygens(c, step + image) - first
+        for c, *image in near[carbon]
+        if symbols[c] == "C"
+    )
 
 
 def distances(structure, crystal):
@@ -326,7 +423,7 @@ def distances(structure, crystal):
     and +0.85 respectively before calling a bond impossible. Require a
     bond below +0.12 for nonmetals and +0.08 for metal donors. Distances
     alone cannot distinguish metal-metal bonds, carbon behind a chelating
-    group (Gd-C at +0.13 in ADEGIA), hydrides or H-H contacts. Hydrogen
+    group or a donor on a saturated carbon, hydrides or H-H contacts. Hydrogen
     in a disordered group can be close to two carbons (BEGDEY). Require
     a bond to one of the close partners in such a case.
     """
@@ -349,6 +446,15 @@ def distances(structure, crystal):
     close = lengths < radii[first] + radii[second] + np.where(
         metals[first] | metals[second], 0.08, 0.12
     )
+    near = defaultdict(dict)
+    xyz = structure.cart_coords
+    for k in np.flatnonzero(close & ~metals[second]):
+        i, j = int(first[k]), int(second[k])
+        step = images[k].astype(int)
+        if bond(i, j, step) in actual:
+            near[i][j, *step] = (
+                xyz[j] + step @ structure.lattice.matrix - xyz[i]
+            )
     hydrogen = defaultdict(set)
     for k in np.flatnonzero(close):
         i, j = int(first[k]), int(second[k])
@@ -360,6 +466,10 @@ def distances(structure, crystal):
         ):
             continue
         key = bond(i, j, images[k].astype(int))
+        if key not in actual and "C" in elements and (metals[i] or metals[j]):
+            m, c, step = (i, j, images[k]) if metals[i] else (j, i, -images[k])
+            if _carbon_diagonal(near, symbols, m, c, step):
+                continue
         if "H" in elements:
             if symbols[i] == "H" and symbols[j] != "H":
                 hydrogen[i].add(key)

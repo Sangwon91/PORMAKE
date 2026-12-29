@@ -1009,3 +1009,187 @@ def test_a_shortened_site_list_counts_only_distinct_names(n):
     if n > 6:
         expected += f" and {n - 6} more"
     assert sites.names_of([0, 0, *range(n), 1]) == expected
+
+
+@pytest.mark.parametrize(
+    "element, split, molecule",
+    [("Cl", 1.45, 1.99), ("Br", 1.60, 2.28), ("I", 1.90, 2.67)],
+)
+def test_split_halogen_sites_are_not_dihalogen_molecules(
+    tmp_path, element, split, molecule
+):
+    """Two full sites far shorter than a single bond describe only one atom."""
+    sites = [(0, 0, 0), (split, 0, 0), (0, 5, 0), (molecule, 5, 0)]
+    for order in (range(4), reversed(range(4))):
+        rows = [(f"{element}{i}", element, sites[i]) for i in order]
+        crystal = read_crystal(write(tmp_path / "halogen.cif", rows, []))
+        assert len(crystal.atoms) == 3
+        assert sum(entry.count for entry in crystal.set_aside) == 1
+        assert np.linalg.norm(crystal.bond_vectors, axis=1) == pytest.approx(
+            [molecule], abs=0.001
+        )
+
+
+def test_long_iodine_contact_cannot_displace_the_major_site(tmp_path):
+    """A 3.24 Å contact would close a fictitious I–C–I triangle."""
+    sites = [
+        ("C1", "C", (0, 0, 0), 1),
+        ("I1", "I", (2.1, 0, 0), 1),
+        ("I2", "I", (-0.4, 2.06, 0), 0.8),
+        ("I3", "I", (-1.8, 1.08, 0), 0.2),
+    ]
+    path = write(tmp_path / "sites.cif", sites, ["occupancy"])
+    crystal = read_crystal(path)
+    assert set(crystal.labels) == {"C1", "I1", "I2"}
+    assert len(crystal.bonds) == 2
+
+
+def test_nitrile_stays_with_its_ring(tmp_path):
+    """The nitrile on a tilted ring must keep its 1.17 Å C–N bond."""
+    rows = [
+        ("C5", "C", (-1.35, 0, 1.2)),
+        ("C6", "C", (-2.05, 0, 0)),
+        ("C7", "C", (-1.35, 0, -1.2)),
+    ]
+    for tag, side in (("A", 1), ("B", -1)):
+        rows += [
+            ("C1" + tag, "C", (0, side * 0.42, 1.2)),
+            ("C2" + tag, "C", (0, side * 0.42, -1.2)),
+            ("C3" + tag, "C", (0.7, side * 0.55, 0)),
+            ("C4" + tag, "C", (2.11, side * 0.83, 0)),
+            ("N" + tag, "N", (3.22, side * 1.22, 0)),
+        ]
+    crystal = read_crystal(write(tmp_path / "a.cif", rows, []))
+    assert crystal.atoms.symbols.formula.count() == {"C": 7, "N": 1}
+    assert len(crystal.graph.whole) == 1
+    assert (
+        len({label[-1] for label in crystal.labels if label[-1] in "AB"}) == 1
+    )
+
+
+@pytest.mark.parametrize("offset", [0, -4])
+def test_split_metal_at_an_acetylide(tmp_path, offset):
+    """Three nearby silver atoms and a split fourth must not sever C≡C."""
+    rows = [
+        ("C1", "C", (0, 0, 0)),
+        ("C2", "C", (-1.2, 0, 0)),
+        ("C3", "C", (-2.65, 0, 0)),
+        ("Ag1", "Ag", (0, 2.2, 0)),
+        ("Ag2", "Ag", (0, -2.2, 0)),
+        ("Ag3", "Ag", (0, 0, 2.2)),
+        ("Ag4", "Ag", (0.7, 0, -2.1)),
+        ("Ag5", "Ag", (1.5, 0, -1.7)),
+    ]
+    rows = [
+        (label, s, np.mod(np.array(x) + (offset, 0, 0) + 4.8, 12) - 4.8)
+        for label, s, x in rows
+    ]
+    crystal = read_crystal(write(tmp_path / "a.cif", rows, []))
+    assert crystal.atoms.symbols.formula.count() == {"C": 3, "Ag": 4}
+    assert len(crystal.graph.whole) == 1
+
+
+@pytest.mark.parametrize("partial_boron", [False, True])
+@pytest.mark.parametrize("zinc", [False, True])
+def test_boron_neighbors_alone_do_not_make_a_cage(
+    tmp_path, partial_boron, zinc
+):
+    """A carbon bound to two separate boron atoms has two bonds left."""
+    rows = [
+        ("C1", "C", (0, 0, 0), 1),
+        ("B1", "B", (1.28, 0, 0.9), 1),
+        ("B2", "B", (-1.28, 0, 0.9), 1),
+    ]
+    for k, angle in enumerate(np.radians([-76, 0, 76])):
+        point = (0, 1.09 * np.sin(angle), -1.09 * np.cos(angle))
+        rows.append((f"H{k}", "H", point, 0.667))
+    if zinc:
+        rows[3] = ("Zn1", "Zn", (0, -2, -0.5), 1)
+    if partial_boron:
+        rows.append(("B3", "B", (0, 0.8, 1.4), 0.2))
+    crystal = read_crystal(write(tmp_path / "a.cif", rows, ["occupancy"]))
+    expected = {"C": 1, "B": 2, "H": 2}
+    if zinc:
+        expected.update(H=1, Zn=1)
+    assert crystal.atoms.symbols.formula.count() == expected
+    assert np.count_nonzero(crystal.bonds == crystal.labels.index("C1")) == 4
+
+
+@pytest.mark.parametrize("symbols", ["BC2H", "OBC"])
+def test_boron_alone_does_not_explain_overcoordination(symbols):
+    """A square grid is not a boron cage, including across cell faces."""
+    points = [(0, 0, 0), (1.5, 0, 0), (0, 1.5, 0), (0, 0, 1.16)]
+    atoms = ase.Atoms(
+        symbols, points[: len(symbols)], cell=[3, 3, 12], pbc=True
+    )
+    with pytest.raises(DecompositionError, match="neighbors, more than"):
+        pm.decompose(atoms)
+
+
+def test_boron_can_share_faces_with_two_separated_carbons():
+    """In an icosahedron two carbons can be two edges apart on a pentagon."""
+    phi = (1 + np.sqrt(5)) / 2
+    points = np.array(
+        [
+            np.roll((0, a, b), shift)
+            for shift in range(3)
+            for a in (-1, 1)
+            for b in (-phi, phi)
+        ]
+    )
+    # The first two vertices share two neighbors but no edge.
+    atoms = ase.Atoms("C2B10", 0.86 * points, cell=[12] * 3, pbc=True)
+    crystal = read_crystal(atoms)
+    assert len(crystal.bonds) == 30
+    assert not crystal.warnings
+    assert not crystal.conflicts
+
+
+def test_two_turns_of_a_carborane(tmp_path):
+    """Both carbon caps and one complete belt of BH groups must survive."""
+    rows = [("C1", "C", (0, 0, 1.8)), ("C2", "C", (0, 0, -1.8))]
+    for tag, turn in (("A", 0), ("B", 31)):
+        for k in range(8):
+            angle = np.radians(45 * k + turn)
+            b = np.array(
+                [1.28 * np.cos(angle), 1.28 * np.sin(angle), 0.78 * (-1) ** k]
+            )
+            rows += [(f"B{k}{tag}", "B", b), (f"H{k}{tag}", "H", 1.7 * b)]
+    crystal = read_crystal(write(tmp_path / "a.cif", rows, []))
+    assert crystal.atoms.symbols.formula.count() == {"B": 8, "C": 2, "H": 8}
+    assert len({label[-1] for label in crystal.labels if label[0] != "C"}) == 1
+
+
+@pytest.mark.parametrize(
+    "left,right,base", [(1.237, 1.237, 1.392), (1.130, 1.162, 1.332)]
+)
+def test_a_short_carbon_triangle_alone_does_not_establish_disorder(
+    left, right, base
+):
+    """A single unusually short side is insufficient to discard a site."""
+    x = (left**2 + base**2 - right**2) / (2 * base)
+    d = np.sqrt(left**2 - x**2)
+    atoms = ase.Atoms(
+        "C3",
+        [(0, 0, 0), (base, 0, 0), (x, d, 0)],
+        cell=[12] * 3,
+        pbc=True,
+    )
+    crystal = read_crystal(atoms)
+    assert len(crystal.atoms) == 3
+    assert not crystal.set_aside
+
+
+def test_overlaid_carbon_cannot_hide_a_side_on_pair():
+    """Two simultaneous C–C lengths of 1.10 Å cannot close a triangle."""
+    atoms = ase.Atoms(
+        "MoC3",
+        [(0, 1.5, 1.6), (-0.7, 0, 0), (0.7, 0, 0), (0, 0.85, 0)],
+        cell=[12] * 3,
+        pbc=True,
+    )
+    crystal = read_crystal(atoms)
+    assert crystal.labels == ["Mo0", "C1", "C2"]
+    assert crystal.bonds.tolist() == [[0, 1], [0, 2], [1, 2]]
+    assert [site.label for site in crystal.set_aside] == ["C3"]
+    assert any("C3" in warning for warning in crystal.warnings)

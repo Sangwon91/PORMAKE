@@ -1,8 +1,9 @@
 """Find the bonds of a crystal from the distances between its atoms.
 
-Two atoms are bonded if they are closer than 1.2 times the sum of their covalent
-radii, as everywhere in the package. The bonds of metal atoms to donors such as
-oxygen are softer and may be a little longer. For large metal atoms this limit is so wide
+The usual bond limit is 1.2 times the sum of the covalent radii. For Cl–Cl,
+Br–Br and I–I it is narrower to separate molecules and neighboring halides.
+Bonds from metals to donors such as oxygen are softer and may be a little
+longer. For large metal atoms this limit is so wide
 that it includes the atoms behind the ones they are bonded to, and hydrogen atoms
 may come close to more than one atom. Metal ions that share an oxygen atom can be as
 close as bonded ones. Such pairs are taken out again.
@@ -18,7 +19,15 @@ from numpy.typing import NDArray
 
 from ..assembly.contacts import touching_pairs
 from ..blocks.metals import MAX_METAL_BOND, METAL_BOND_SCALE
-from .elements import CARBON, HYDROGEN, OXYGEN, PHOSPHORUS, is_metal
+from .elements import (
+    CARBON,
+    HALOGEN_BOND_SCALE,
+    HEAVY_HALOGENS,
+    HYDROGEN,
+    OXYGEN,
+    PHOSPHORUS,
+    is_metal,
+)
 from .graph import Cell, Copy, add, subtract
 
 # Atoms closer than this multiple of the sum of their radii are bonded.
@@ -41,8 +50,8 @@ MAX_LONG_BOND = 2.8
 # angstrom).
 CONTACT_SCALE = 1.35
 
-# In a triangle of a metal atom and two bonded atoms, the farther one is only
-# behind the nearer one if its relative distance is larger by this factor.
+# For unlike donors or an extended contact the farther one is behind the
+# nearer one when their relative distances differ by more than this factor.
 _BEHIND = 1.05
 # Adjacent carbons held side by side have similar metal–carbon distances.
 _SIDE_ON = 1.10
@@ -101,7 +110,8 @@ def find_bonds(
     Returns
     -------
     Bonds
-        Every bond once, in the order of the atoms.
+        Every bond once, in the order of the atoms. Longer contacts between
+        heavy halogens are recorded separately like other close contacts.
     """
     numbers = np.asarray(numbers)
     radii = covalent_radii[numbers]
@@ -127,6 +137,8 @@ def find_bonds(
         )
         if both:
             is_bond = ratio <= METAL_BOND_SCALE and distance <= MAX_METAL_BOND
+        elif numbers[i] == numbers[j] and numbers[i] in HEAVY_HALOGENS:
+            is_bond = ratio <= HALOGEN_BOND_SCALE
         else:
             is_bond = ratio <= BOND_SCALE or (
                 to_donor
@@ -222,7 +234,12 @@ def _part_bridged_phosphorus(
 def _drop_atoms_behind_others(
     numbers: NDArray[np.integer], near: _Near, metal: Sequence[bool]
 ) -> None:
-    """Take out bonds from metal atoms to atoms behind the bonded ones."""
+    """Remove screened neighbors in both directions after testing each metal.
+
+    For two like donors in ordinary bonding range, a metal above their bond
+    can bind both even when it lies nearer one end. Carbon also needs similar
+    distances to rule out the diagonal of a metallacycle.
+    """
     for i in [i for i in near if metal[i]]:
         behind: list[Copy] = []
         for (b, cell_b), far in near[i].items():
@@ -234,16 +251,16 @@ def _drop_atoms_behind_others(
                 close = near[i].get((a, add(cell_b, step)))
                 if close is None:
                     continue
-                if numbers[a] == numbers[b] == CARBON:
-                    # On the face of a ring or beside an alkyne the metal
-                    # projects onto the C-C bond. A beta carbon can also
-                    # meet that test, but is much farther from the metal.
-                    carbon = covalent_radii[CARBON]
-                    scale = covalent_radii[numbers[i]] + carbon
-                    hidden = far > close * _SIDE_ON or (
-                        (far**2 - close**2) * scale**2
-                        > (2 * carbon * between) ** 2
-                    )
+                if numbers[a] == numbers[b] and (
+                    numbers[a] == CARBON
+                    or (numbers[a] in _DONORS and far <= BOND_SCALE)
+                ):
+                    # An obtuse angle at a puts the projection beyond a.
+                    radius = covalent_radii[numbers[a]]
+                    scale = covalent_radii[numbers[i]] + radius
+                    hidden = (far**2 - close**2) * scale**2 > (
+                        2 * radius * between
+                    ) ** 2 or (numbers[a] == CARBON and far > close * _SIDE_ON)
                 else:
                     # A carbon atom holds no metal atom beside its own donor.
                     has_donor = numbers[b] == CARBON and numbers[a] in _DONORS
