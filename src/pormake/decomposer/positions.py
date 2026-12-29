@@ -282,10 +282,6 @@ class Positions:
             if len(neighbors) <= most:
                 continue
             has_boron = any(self.numbers[j] == BORON for j, _ in neighbors)
-            if has_boron and element not in (BORON, CARBON):
-                continue
-            if element == BORON and not has_boron:
-                continue
             if element != CARBON or not has_boron:
                 neighbors = {
                     (j, image)
@@ -293,7 +289,8 @@ class Positions:
                     if not is_metal(int(self.numbers[j]))
                 }
             if len(neighbors) > most and not (
-                has_boron
+                element in (BORON, CARBON)
+                and has_boron
                 and len(neighbors) <= 6
                 and self.cage_vertex(i, neighbors)
             ):

@@ -550,7 +550,8 @@ the older decomposer. Please check these points:
   slots onto one another when combined.
 - `decompose` keeps nitriles with their rings and acetylides intact near
   split metal sites. It also keeps the triangular faces of disordered
-  boron cages and their attached hydrogens.
+  boron cages and their attached hydrogens. Excess neighbors outside
+  a cage are reported even when one of the atoms is boron.
 - The independent crystal check now recognizes competing sites around
   oxygen and overlapping water molecules when checking omitted atoms.
 - The stability check for deliberate errors now waits for a complete test name.

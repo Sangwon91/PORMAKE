@@ -1115,6 +1115,17 @@ def test_boron_neighbors_alone_do_not_make_a_cage(
     assert np.count_nonzero(crystal.bonds == crystal.labels.index("C1")) == 4
 
 
+@pytest.mark.parametrize("symbols", ["BC2H", "OBC"])
+def test_boron_alone_does_not_explain_overcoordination(symbols):
+    """A square grid is not a boron cage, including across cell faces."""
+    points = [(0, 0, 0), (1.5, 0, 0), (0, 1.5, 0), (0, 0, 1.16)]
+    atoms = ase.Atoms(
+        symbols, points[: len(symbols)], cell=[3, 3, 12], pbc=True
+    )
+    with pytest.raises(DecompositionError, match="neighbors, more than"):
+        pm.decompose(atoms)
+
+
 def test_boron_can_share_faces_with_two_separated_carbons():
     """In an icosahedron two carbons can be two edges apart on a pentagon."""
     phi = (1 + np.sqrt(5)) / 2
