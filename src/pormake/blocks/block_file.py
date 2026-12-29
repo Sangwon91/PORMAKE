@@ -126,14 +126,23 @@ def _read_atom(line: str, where: str) -> tuple[str, list[float], float]:
     symbol, *numbers = line.split() or [""]
     try:
         position = [float(v) for v in numbers[:3]]
-        charge = float(numbers[3]) if len(numbers) == 4 else 0.0
     except ValueError:
-        position, charge = [], 0.0
+        position = []
     if len(position) != 3 or symbol not in atomic_numbers:
         raise ValueError(
             f"{where} must be the symbol of an element, or X, and three "
             f"coordinates, such as 'C 0.0 1.2 0.5', not {line.strip()!r}"
         )
+    charge = 0.0
+    if len(numbers) == 4:
+        try:
+            charge = float(numbers[3])
+        except ValueError:
+            charge = np.nan
+        if not np.isfinite(charge):
+            raise ValueError(
+                f"{where} needs a finite partial charge, not {numbers[3]!r}"
+            )
     return symbol, position, charge
 
 
@@ -231,9 +240,9 @@ def write_building_block_xyz(
     Raises
     ------
     ValueError
-        If the file could not be read again: an atom lacks a position, a bond
-        names a missing atom, joins an atom to itself or has two types, a type
-        is no single word, or the comment has several lines.
+        If a position or partial charge is not finite, a bond names a
+        missing atom, joins an atom to itself or has two types, a type is
+        no single word, or the comment has several lines.
     """
     name = Path(filename).stem
     check_atoms(atoms)
@@ -243,6 +252,11 @@ def write_building_block_xyz(
     if len(comment.splitlines()) > 1:
         raise ValueError(f"{name}: the comment must be one line: {comment!r}")
     charges = atoms.get_initial_charges()
+    bad = np.flatnonzero(~np.isfinite(charges))
+    if len(bad):
+        raise ValueError(
+            f"{name}: the partial charge of atom {bad[0]} must be finite"
+        )
     suffixes = [f" {q:9.6f}" if charges.any() else "" for q in charges]
     header = with_partners(
         atoms, comment, pairs, JOINT_BONDS in comment.split()

@@ -18,7 +18,7 @@ from numpy.typing import NDArray
 
 from ..assembly.contacts import touching_pairs
 from ..blocks.metals import MAX_METAL_BOND, METAL_BOND_SCALE
-from .elements import CARBON, HYDROGEN, is_metal
+from .elements import CARBON, HYDROGEN, OXYGEN, PHOSPHORUS, is_metal
 from .graph import Cell, Copy, add, subtract
 
 # Atoms closer than this multiple of the sum of their radii are bonded.
@@ -50,7 +50,7 @@ _SIDE_ON = 1.10
 # The donors that bring two metal ions close to each other: N, O and F.
 _SMALL_DONORS = frozenset({7, 8, 9})
 # Elements that donate electrons to metal atoms.
-_DONORS = frozenset({7, 8, 9, 15, 16, 17, 34, 35, 53})
+_DONORS = frozenset({7, 8, 9, PHOSPHORUS, 16, 17, 34, 35, 53})
 
 
 # A pair of atoms that are a little too far apart for a bond: both, the image of the
@@ -143,6 +143,7 @@ def find_bonds(
             contacts.append((i, j, image, distance))
 
     _keep_one_bond_per_hydrogen(numbers, near, metal)
+    _part_bridged_phosphorus(numbers, near, metal)
     _drop_atoms_behind_others(numbers, near, metal)
     _part_bridged_metals(numbers, near, metal)
     bonds = sorted(
@@ -193,6 +194,29 @@ def _keep_one_bond_per_hydrogen(
         for j, image in list(near[i]):
             if (j, image) not in kept:
                 _remove(near, i, j, image)
+
+
+def _part_bridged_phosphorus(
+    numbers: NDArray[np.integer], near: _Near, metal: Sequence[bool]
+) -> None:
+    """A metal binds a phosphate or phosphonate through the oxygen it shares.
+
+    For large ions, even phosphorus can be within reach. Remove that diagonal
+    before comparing distances so it cannot displace a real metal–oxygen bond.
+    """
+    for p in np.flatnonzero(numbers == PHOSPHORUS).tolist():
+        neighbors = sorted(numbers[j] for j, _ in near[p] if not metal[j])
+        if neighbors not in ([CARBON, OXYGEN, OXYGEN, OXYGEN], [OXYGEN] * 4):
+            continue
+        bridged = {
+            (i, add(cell, step))
+            for o, cell in near[p]
+            if numbers[o] == OXYGEN
+            for i, step in near[o]
+            if metal[i]
+        }
+        for i, image in bridged.intersection(near[p]):
+            _remove(near, p, i, image)
 
 
 def _drop_atoms_behind_others(

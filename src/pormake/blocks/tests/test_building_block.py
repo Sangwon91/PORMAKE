@@ -347,6 +347,16 @@ def test_a_block_without_directions_is_refused(symbols, positions, bonds, said):
         refuse_defects([None, block])
 
 
+def test_a_lost_charge_cannot_overwrite_a_block(make_block, tmp_path):
+    block = make_block("odd", "2\n\nC 0 0 0\nX 1 0 0\n")
+    block.atoms.set_initial_charges([np.nan, 0])
+    path = tmp_path / "previous.xyz"
+    path.write_text("previous")
+    with pytest.raises(ValueError, match=r"charge.*atom 0"):
+        block.write(path)
+    assert path.read_text() == "previous"
+
+
 def test_a_position_that_was_lost_afterwards_is_refused(make_block):
     """Scripts move the atoms of blocks, and can divide by zero."""
     block = make_block("odd", "2\n\nC 0 0 0\nX 1 0 0\n")

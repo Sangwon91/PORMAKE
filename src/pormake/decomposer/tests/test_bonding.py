@@ -27,6 +27,52 @@ def test_carbon_behind_a_chelating_carboxylate():
     assert pairs == {("La0", "O1"), ("La0", "O2"), ("O1", "C3"), ("O2", "C3")}
 
 
+@pytest.mark.parametrize("fourth", ["C", "O"])
+def test_phosphonate_or_phosphate_binds_through_oxygen(fourth):
+    """Ba1 around P7 in CEBDOD, and the corresponding phosphate."""
+    # The two Ba-O distances are 2.969 and 2.884 angstrom. Their common
+    # phosphorus lies at 3.463 angstrom, just inside the distance limit.
+    positions = np.array(
+        [
+            (-0.437842, 0.627445, 3.377770),
+            (0, 0, 0),
+            (0.925166, -1.123596, -0.428412),
+            (-1.238413, -0.484197, 0.743369),
+            (0.748056, 1.075560, 0.786925),
+            (-0.594081, 0.814902, -1.515307),
+        ]
+    )
+    if fourth == "O":
+        positions[5] *= 1.52 / 1.82
+    # The oxygen and the metal can lie across different cell faces.
+    positions[3] += CELL[0]
+    positions[0] -= CELL[1]
+    pairs, found = bonded("BaPO3" + fourth, positions)
+    assert pairs == {
+        ("Ba0", "O3"),
+        ("Ba0", "O4"),
+        ("P1", "O2"),
+        ("P1", "O3"),
+        ("P1", "O4"),
+        ("P1", fourth + "5"),
+    }
+    assert not found.contacts
+
+
+def test_a_phosphine_still_binds_through_phosphorus():
+    pairs, _ = bonded(
+        "NiPH3",
+        [
+            (0, 0, 2.2),
+            (0, 0, 0),
+            (1.3, 0, -0.6),
+            (-0.65, 1.13, -0.6),
+            (-0.65, -1.13, -0.6),
+        ],
+    )
+    assert pairs == {("Ni0", "P1"), ("P1", "H2"), ("P1", "H3"), ("P1", "H4")}
+
+
 def test_ring_bonded_with_its_face_keeps_all_bonds():
     angles = 2 * np.pi * np.arange(5) / 5
     ring = [(1.2 * np.cos(a), 1.2 * np.sin(a), 1.66) for a in angles]

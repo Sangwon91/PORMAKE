@@ -804,6 +804,15 @@ are one vertex. The cycles must span the remaining directions.
 Values that are not listed either limit the time of a search or decide details of one
 module. They are at the top of the modules, each with its reason.
 
+A metal can be within the distance limit of the phosphorus in a phosphate
+or phosphonate. If the phosphorus has four oxygen neighbors or three oxygens
+and one carbon among the nonmetals, look for an oxygen bonded to the same
+image of the metal. Keep both bonds through that oxygen and drop the direct
+metal–phosphorus pair before comparing distances. In the
+[barium bisphosphonate](https://doi.org/10.1021/ic050935m) CEBDOD, Ba1 lies
+3.463 Å from P7 and 2.969 and 2.884 Å from their two shared oxygen atoms.
+The usual distance comparison alone keeps all three pairs.
+
 When a metal binds the face of a ring or the side of an alkyne, it projects
 onto the segment between two bonded carbons. The angle at the nearer carbon
 cannot be obtuse. The square of the longer metal–carbon distance is then at
