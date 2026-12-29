@@ -32,7 +32,7 @@ the function for a task, look at [what PORMAKE can do, and why](features.md).
 | --- | --- |
 | `max_rmsd` | Largest deviation of a node from the ideal shape of its slot in the net (Å) |
 | `max_joint_length` | Longest bond between two blocks (Å). Far more than about 1.6 for a C–C bond means that the blocks do not suit the net. Rods and sheets have it, too, and a warning names unusual bonds. A good filter when you build many structures |
-| `min_contact` | Closest contact between atoms of different blocks or caps, as a fraction of their van der Waals distance. Below about 0.75 they overlap |
+| `min_contact` | Smallest distance between atoms of different blocks or caps divided by the sum of their van der Waals radii, up to 1. Pairs one or two bonds apart do not count. Below about 0.75 the atoms overlap |
 | `max_twist` | How far, at most, the angle between two neighboring flat groups is from the angle they prefer (degrees) |
 | `strain` | Average distortion of bonds between blocks (`strain_before` is the value before settling). A bend of 15 degrees or a gap of 0.1 Å counts as 1. Above 4, the blocks do not suit the net |
 | `settled` | Whether the blocks moved off the slots of the net to fit better. See [example 13](#13-bent-linkers-zif-8) |

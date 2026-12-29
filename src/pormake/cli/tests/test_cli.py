@@ -463,6 +463,23 @@ def test_version_is_the_installed_one(capsys):
     assert capsys.readouterr().out == f"pormake {pormake.__version__}\n"
 
 
+@pytest.mark.parametrize(
+    "args", [["--version"], ["topology", "etc", "--fits", "1"]]
+)
+def test_a_closed_pipe_ends_quietly(args):
+    """The reader has left before a buffered or an explicit flush."""
+    read, write = os.pipe()
+    os.close(read)
+    with os.fdopen(write, "wb") as pipe:
+        result = subprocess.run(
+            [sys.executable, "-m", "pormake", *args],
+            stdout=pipe,
+            stderr=subprocess.PIPE,
+        )
+    assert result.stderr == b""
+    assert result.returncode == 1
+
+
 def test_ctrl_c_ends_quietly(monkeypatch, capsys):
     """An interrupted command shows no traceback."""
 

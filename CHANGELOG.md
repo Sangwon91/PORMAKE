@@ -545,6 +545,10 @@ the older decomposer. Please check these points:
 
 ### Fixed
 
+- Piping `pormake` into a command that stops reading early, such as `head`, no longer
+  prints a Python traceback.
+- The examples now explain that `min_contact` excludes bonded pairs and the two ends
+  of a bond angle. The calculation is unchanged.
 - `decompose` no longer infers a direct metal–phosphorus bond across the
   oxygen of a phosphate or phosphonate. This removes four extra Ba–P bonds
   from the rebuilt structure of CEBDOD.

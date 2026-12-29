@@ -1,8 +1,10 @@
 """The command ``pormake``: find out which command to run, and run it."""
 
 import argparse
+import os
 import sys
 from collections.abc import Sequence
+from pathlib import Path
 from typing import override
 
 from ..platform.version import package_version
@@ -40,6 +42,23 @@ def main(argv: Sequence[str] | None = None) -> int:
         0 on success, 1 if the command failed. Arguments that cannot be
         parsed end the program with 2, as usual for :mod:`argparse`.
     """
+    if argv is not None:
+        return _run(argv)
+    try:
+        try:
+            return _run(sys.argv[1:])
+        finally:
+            # Help and version exit through argparse with output still buffered.
+            sys.stdout.flush()
+    except BrokenPipeError:
+        # Python flushes stdout again at shutdown, even after a failed write.
+        with Path(os.devnull).open("wb") as sink:
+            os.dup2(sink.fileno(), sys.stdout.fileno())
+        return 1
+
+
+def _run(argv: Sequence[str]) -> int:
+    """Parse the arguments and run the command in the caller's process."""
     args = _make_parser().parse_args(argv)
     try:
         args.run(args)
