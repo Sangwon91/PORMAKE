@@ -2,17 +2,21 @@
 
 import re
 import sys
+from collections import defaultdict
 from pathlib import Path
 
 import numpy as np
 import pytest
+from ase.data import covalent_radii
 
 import pormake as pm
-from pormake.blocks.periodic_block import PeriodicBlock
+from pormake.blocks.metals import is_metal
+from pormake.blocks.periodic_block import PeriodicBlock, _nearest_images
 from pormake.blocks.periodic_index import (
     load_periodic_block,
     periodic_block_index,
 )
+from pormake.decomposer.bonding import BRIDGED_BOND_SCALE, MAX_BRIDGED_BOND
 
 SCRIPTS = Path(__file__).parents[1] / ".github" / "scripts"
 
@@ -64,6 +68,40 @@ def test_no_bundled_block_has_atoms_that_cannot_be(blocks):
         if judge.faults or judge.lacks:
             wrong[name] = judge.faults, judge.lacks
     assert wrong == {}
+
+
+def test_no_bundled_block_bonds_ions_that_share_a_donor(blocks):
+    """The list of a file has only bonds that ``decompose`` would find as well."""
+    database = pm.Database(download=False)
+    finite = {name: database.get_bb(name) for name in database.bb_list}
+    wrong = []
+    for name, block in (finite | blocks).items():
+        numbers, bonds = block.atoms.numbers, block.bonds
+        vectors = bond_vectors(block)
+        ends = [(i, j, v) for (i, j), v in zip(bonds, vectors, strict=True)]
+        ends += [(j, i, -v) for i, j, v in ends]
+        donors = defaultdict(list)
+        for i, j, vector in ends:
+            if is_metal(numbers[i]) and numbers[j] in (7, 8, 9):
+                donors[i].append((j, vector))
+        for i, j, vector in ends[: len(bonds)]:
+            distance = np.linalg.norm(vector)
+            limit = BRIDGED_BOND_SCALE * covalent_radii[numbers[[i, j]]].sum()
+            if distance > min(limit, MAX_BRIDGED_BOND) and any(
+                a == b and np.allclose(to_a, vector + to_b, atol=0.01)
+                for a, to_a in donors[i]
+                for b, to_b in donors[j]
+            ):
+                wrong.append((name, i, j))
+    assert not wrong
+
+
+def bond_vectors(block):
+    """Return the vector of every bond that a block lists."""
+    if isinstance(block, PeriodicBlock):
+        return _nearest_images(block.atoms, block.bonds)
+    first, second = np.reshape(block.bonds, (-1, 2)).astype(int).T
+    return block.atoms.positions[second] - block.atoms.positions[first]
 
 
 def test_the_index_knows_which_blocks_differ_by_hydrogen(blocks):

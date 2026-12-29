@@ -336,11 +336,11 @@ def _read_defects(args: argparse.Namespace) -> "Defects":
 
 def _read_packing(args: argparse.Namespace) -> "Packing":
     """Read how the structure is to be packed."""
-    from ..web.packings import SLIP, Packing
+    from ..web.packings import Packing
 
     return Packing(
         stacking=args.stacking or "",
-        slip=SLIP if args.slip is None else args.slip,
+        slip=args.slip,
         direction=args.direction,
         spacing=args.spacing,
         nets=args.interpenetrate,

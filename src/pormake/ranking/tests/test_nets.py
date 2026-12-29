@@ -196,6 +196,7 @@ def test_missing_nets_are_reported(database, only, caplog):
     [
         ([], None, "no building block"),
         (["E14"], None, "E14 is a linker"),
+        (["C_water"], None, "C_water is not a node"),
         (["N16", "N10"], "N10", "N10 is not a linker: it has 3"),
     ],
 )

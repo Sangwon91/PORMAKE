@@ -282,6 +282,12 @@ def check_blocks(
                 f"{block.name} is a linker, with two connection points. It "
                 "goes on the edges of a net, not on the nodes"
             )
+        if block.n_connection_points < 2:
+            raise ValueError(
+                f"{block.name} is not a node: its number of connection points "
+                f"is {block.n_connection_points}, and every node of a net has "
+                "more neighbors"
+            )
     if linker is not None and not linker.is_edge:
         raise ValueError(
             f"{linker.name} is not a linker: it has "

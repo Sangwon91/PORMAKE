@@ -435,7 +435,7 @@
 "remove_nodes": ["topology", "bbs", "slots", "cap='H'", "metal_cap=None"],
 "single_atom": ["symbol", "geometry", "arm=None"],
 "stack": ["n_sheets=1"],
-"stack_layers": ["framework", "stacking", "*", "direction=None", "slip=1.7", "spacing=None"],
+"stack_layers": ["framework", "stacking", "*", "direction=None", "slip=None", "spacing=None"],
 "to_p1": ["topology"],
 "utils.METAL_LIKE": ["attribute"],
 "utils.bound_values": ["x", "eps=0.0001"],

@@ -25,8 +25,6 @@ from .messages import Facts, SelectionError, allow_more
 MAX_NETS = 20
 #: Stackings in which a layer moves by a length that one can choose.
 SLIPPED = tuple(name for name in STACKINGS if has_slip(name))
-#: What the functions take if nothing is said.
-SLIP = 1.7
 
 
 @dataclass(frozen=True)
@@ -52,7 +50,7 @@ class Packing:
     """
 
     stacking: Stacking | Literal[""] = ""
-    slip: float = SLIP
+    slip: float | None = None
     direction: float | None = None
     spacing: float | None = None
     nets: int = 1
@@ -61,8 +59,8 @@ class Packing:
     def __post_init__(self) -> None:
         """Refuse what the functions would ignore."""
         parse_stacking(self.stacking)
-        if self.stacking not in SLIPPED and (
-            self.slip != SLIP or self.direction is not None
+        if self.stacking not in SLIPPED and not (
+            self.slip is None and self.direction is None
         ):
             raise SelectionError(
                 "A slip and its direction are only for layers that are "
@@ -110,11 +108,12 @@ class Packing:
 
     def _options(self) -> dict[str, float]:
         """Return the arguments for layers that somebody has chosen."""
-        options = {} if self.slip == SLIP else {"slip": self.slip}
-        for name in ("direction", "spacing"):
-            if (value := getattr(self, name)) is not None:
-                options[name] = value
-        return options
+        given = {
+            "slip": self.slip,
+            "direction": self.direction,
+            "spacing": self.spacing,
+        }
+        return {k: value for k, value in given.items() if value is not None}
 
     def apply(self, framework: Framework, max_atoms: int) -> Framework:
         """Return the packed framework.

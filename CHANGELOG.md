@@ -546,6 +546,9 @@ the older decomposer. Please check these points:
   filled the memory during a build. A bond that is much too long, and a bond type that CIF files do not have, give a
   warning. The web page shows such warnings when you add a file.
 - `utils.bound_values` moved whole numbers on the upper boundary to 0, the opposite side.
+- `decompose` no longer bonds two metal ions that only share an oxygen, nitrogen or fluorine atom,
+  such as Na–Na at 3.4 Å or Mg–Mg at 3.1 Å. The chain of Mg-MOF-74 gets the net `hcb` by this,
+  where a layer without a name was found before. Short bonds, as in Mo(V) dimers, stay.
 - `decompose` keeps both metal–carbon bonds when a metal binds the face of a ring or the
   side of an alkyne. It distinguishes split oxygen sites from dioxygen and water, rules out
   impossible metal–oxygen contacts while preserving short terminal oxo bonds, and
@@ -679,6 +682,7 @@ are below the table.
 | 81 | Repeated bonds removed from the list; no atom moved |
 | `N514` | Position of the connection points, recovered from the symmetry of the molecule |
 | `N484`, `N565`, `N684` | Wrong bonds removed between atoms that are only close to each other |
+| `N21`, `N77`, `N138`, `N248`, `N261`, `N289`, `N309`, `N323`, `N428`, `N442`, `N476`, `N510`, `N518`, `N550`, `N619`, `N634`, `N648`, `N659` | The same between metal ions that only share an oxygen, nitrogen or fluorine atom |
 | `E97`, `N367`, `N468`, `N471`, `N498`, `N662` | Geometry of disordered molecules relaxed |
 | `E115`, `E116`, `E170`, `E213`, `E229`, `N403` | Missing hydrogen atoms added, so the composition changes |
 | `E76`, `E111`, `E119`, `E225`, `N99`, `N190` | A hydrogen atom added to every CH₂ or CH₃ group that lacked one, and those that were there put in their right place. Wrong bond types corrected |

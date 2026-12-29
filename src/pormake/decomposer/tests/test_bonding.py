@@ -129,6 +129,38 @@ def test_metal_atoms_of_an_oxide_cluster_are_not_bonded():
     assert pairs == {("Cu0", "Cu1")}
 
 
+@pytest.mark.parametrize(
+    "metals, donor, distance, is_bond",
+    [
+        # Ions with a shared donor: sodium, magnesium, and tungsten of an oxide cluster.
+        ("NaNa", "O", 3.395, False),
+        ("MgMg", "O", 3.06, False),
+        ("WW", "O", 3.30, False),
+        ("CoNa", "O", 3.10, False),
+        ("AlAl", "F", 2.70, False),
+        # The bond of a molybdenum(V) oxide dimer, and copper with nothing or a larger
+        # atom between.
+        ("MoMo", "O", 2.60, True),
+        ("CuCu", "", 2.63, True),
+        ("CuCu", "I", 2.63, True),
+    ],
+)
+def test_metals_that_share_a_donor(metals, donor, distance, is_bond):
+    """What ions share holds them together, unless they are much closer."""
+    # The second metal atom lies in the next cell, so that images count as well.
+    positions = [(14.0, 5, 5), (distance - 1.0, 5, 5)]
+    if donor:
+        positions.append((14.0 + distance / 2, 6.4, 5))
+    pairs, found = bonded(metals + donor, positions)
+    first, second = (
+        f"{symbol}{k}" for k, symbol in enumerate(ase.Atoms(metals).symbols)
+    )
+
+    assert ((first, second) in pairs) == is_bond
+    assert len(pairs) == is_bond + 2 * bool(donor)
+    assert not found.contacts
+
+
 def test_long_contact_is_reported_but_not_that_of_a_chelate():
     _, found = bonded("CuO", [(0, 0, 0), (2.6, 0, 0)])
     assert [(i, j) for i, j, *_ in found.contacts] == [(0, 1)]

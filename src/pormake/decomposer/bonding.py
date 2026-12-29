@@ -4,7 +4,8 @@ Two atoms are bonded if they are closer than 1.2 times the sum of their covalent
 radii, as everywhere in the package. The bonds of metal atoms to donors such as
 oxygen are softer and may be a little longer. For large metal atoms this limit is so wide
 that it includes the atoms behind the ones they are bonded to, and hydrogen atoms
-may come close to more than one atom. Such pairs are taken out again.
+may come close to more than one atom. Metal ions that share an oxygen atom can be as
+close as bonded ones. Such pairs are taken out again.
 """
 
 from collections import defaultdict
@@ -26,6 +27,10 @@ BOND_SCALE = 1.2
 # atoms of an oxide cluster across the oxygen atoms between them.
 METAL_BOND_SCALE = 1.1
 MAX_METAL_BOND = 3.4
+# Metal ions that share an N, O or F atom are often as close without a bond, such as
+# two sodium ions between the same oxygen atoms. Real bonds are much shorter there.
+BRIDGED_BOND_SCALE = 0.9
+MAX_BRIDGED_BOND = 3.0
 
 # The distances between metal atoms and N or O in the bundled building blocks have
 # a gap from 1.28 to 1.36 times the radii. The second oxygen atom of a carboxylate
@@ -45,6 +50,8 @@ _BEHIND = 1.05
 # Adjacent carbons held side by side have similar metal–carbon distances.
 _SIDE_ON = 1.10
 
+# The donors that bring two metal ions close to each other: N, O and F.
+_SMALL_DONORS = frozenset({7, 8, 9})
 # Elements that donate electrons to metal atoms.
 _DONORS = frozenset({7, 8, 9, 15, 16, 17, 34, 35, 53})
 
@@ -140,6 +147,7 @@ def find_bonds(
 
     _keep_one_bond_per_hydrogen(numbers, near, metal)
     _drop_atoms_behind_others(numbers, near, metal)
+    _part_bridged_metals(numbers, near, metal)
     bonds = sorted(
         (i, j, image)
         for i, around in near.items()
@@ -224,6 +232,30 @@ def _drop_atoms_behind_others(
                     break
         for b, cell_b in behind:
             _remove(near, i, b, cell_b)
+
+
+def _part_bridged_metals(
+    numbers: NDArray[np.integer], near: _Near, metal: Sequence[bool]
+) -> None:
+    """Take out bonds between metal atoms that only a small donor holds together."""
+    for i in [i for i in near if metal[i]]:
+        if not any(metal[j] for j, _ in near[i]):
+            continue
+        donors = [key for key in near[i] if numbers[key[0]] in _SMALL_DONORS]
+        bridged = {
+            (j, add(cell, step))
+            for (b, cell) in donors
+            for (j, step) in near[b]
+            if metal[j]
+        }
+        for (j, image), ratio in list(near[i].items()):
+            if not metal[j] or (j, image) not in bridged:
+                continue
+            distance = ratio * (
+                covalent_radii[numbers[i]] + covalent_radii[numbers[j]]
+            )
+            if ratio > BRIDGED_BOND_SCALE or distance > MAX_BRIDGED_BOND:
+                _remove(near, i, j, image)
 
 
 def _shares_neighbor(near: _Near, i: int, j: int, image: Cell) -> bool:

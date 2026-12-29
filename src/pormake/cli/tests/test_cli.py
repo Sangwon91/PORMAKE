@@ -147,6 +147,16 @@ def test_build_checks_the_output_before_anything_else(tmp_path, capsys):
     )
 
 
+def test_a_slip_that_nothing_uses_is_refused(tmp_path, capsys):
+    """This is so for the usual length as well, and the old file stays."""
+    path = tmp_path / "layers.cif"
+    path.write_text("before")
+    args = ["build", "sql", "-n", "0=N12", "--stacking", "eclipsed"]
+    message = fail(capsys, *args, "--slip", "1.7", "-o", str(path))
+    assert "only for layers that are inclined or serrated" in message
+    assert path.read_text() == "before"
+
+
 def test_build_suggests_a_net_with_a_similar_name(tmp_path, capsys):
     """A typo is answered with the likely names, even without network."""
     message = fail(capsys, "build", "tboo", "-o", str(tmp_path / "x.cif"))
