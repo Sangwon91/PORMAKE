@@ -215,7 +215,7 @@ def _number_parts(
     numbers = number_parts(blocks)
     ends = np.cumsum([0, *(block.n_atoms for block in blocks)])
     lattices = {}
-    for period, first in _find_periods(blocks, cell).items():
+    for period, first in find_periods(blocks, cell).items():
         block = blocks[period]
         assert isinstance(block, PeriodicBlock)
         numbers[ends[period] : ends[period + 1]] = numbers[ends[first]]
@@ -224,7 +224,7 @@ def _number_parts(
     return numbers[real], lattices
 
 
-def _find_periods(
+def find_periods(
     blocks: Sequence[Block], cell: NDArray[np.float64]
 ) -> dict[int, int]:
     """Tell which blocks are periods of the same rod or sheet.

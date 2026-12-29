@@ -427,6 +427,8 @@ def test_a_metal_atom_between_two_chelating_groups_can_be_left_out(
     assert len(whole.bonds) - len(found.bonds) == 4
     with pytest.raises(ValueError, match="Use cap=None to leave them open"):
         pm.remove_blocks(whole, net.edge_indices[0])
+    with pytest.raises(ValueError, match="several bonds"):
+        pm.remove_blocks(found, net.edge_indices[0])
 
 
 def test_a_missing_block_is_no_warning_by_itself(crystal, tmp_path, messages):
@@ -488,3 +490,69 @@ def test_a_framework_that_nobody_knows_is_refused(crystal):
     edited.bond_types = [*itertools.compress(edited.bond_types, kept)]
     with pytest.raises(ValueError, match="slot"):
         pm.remove_blocks(edited, 0)
+
+
+def test_open_copper_gets_water_on_both_sides(database, builder):
+    """Both ends of the missing linker lead to the same atom in different cells."""
+    whole = builder.build_by_type(
+        pm.stack(),
+        {0: pm.single_atom("Cu", "linear", 1.2)},
+        {(0, 0): database.get_bb("E_dipyridylethylene")},
+    )
+    opened = pm.remove_blocks(whole, 1, cap=None)
+    water = database.get_bb("C_water")
+    hydrated = pm.remove_blocks(opened, 1, metal_cap=water)
+    assert opened.atoms.get_chemical_formula() == "Cu"
+    assert hydrated.atoms.get_chemical_formula() == "H4CuO2"
+    assert joints_of(hydrated, slice(None)) == {"Cu-O": 2, "H-O": 4}
+    vectors = bond_vectors(hydrated)
+    copper = hydrated.atoms.numbers[hydrated.bonds] == 29
+    arms = np.vstack([vectors[copper[:, 0]], -vectors[copper[:, 1]]])
+    lengths = np.linalg.norm(arms, axis=1)
+    assert np.all((lengths > 1.8) & (lengths < 2.4))
+    # The two ends of the linker are nearly opposite.
+    assert arms[0] @ arms[1] < -0.99 * np.prod(lengths)
+
+
+def test_open_sites_survive_other_removals(crystal):
+    """Changing the atom numbers must not move the ends to a different zinc."""
+    whole = crystal("ZIF-8")
+    slots = [
+        i for i, unit in enumerate(whole.info["units"]) if unit == "linker1"
+    ]
+    late, early = slots[-1], slots[0]
+    opened = pm.remove_blocks(whole, late, None)
+    changed = pm.remove_blocks(opened, early, "F")
+    found = pm.remove_blocks(changed, late, "F")
+    expected = pm.remove_blocks(whole, [early, late], "F")
+    assert np.count_nonzero(found.atoms.numbers == 9) == 4
+    np.testing.assert_array_equal(
+        places_in(found, expected), np.arange(len(expected.atoms))
+    )
+    assert bonds_of(found) == bonds_of(expected)
+
+
+def test_a_copy_with_no_record_of_the_cut_refuses_caps(crystal):
+    whole = crystal("ZIF-8")
+    slot = whole.info["units"].index("linker1")
+    opened = pm.remove_blocks(whole, slot, None)
+    larger = pm.make_supercell(opened, (2, 1, 1))
+    with pytest.raises(ValueError, match="former bonds are unknown"):
+        pm.remove_blocks(larger, slot, "F")
+
+
+@pytest.mark.parametrize(
+    ("name", "repeats", "count"),
+    [("CPO-27-Mg", (1, 1, 2), 12), ("Co-BDP", 1, 4)],
+)
+def test_all_periods_of_a_missing_rod_get_new_caps(
+    crystal, name, repeats, count
+):
+    whole = crystal(name, repeats)
+    slot = whole.info["units"].index("node1")
+    previous = pm.remove_blocks(whole, slot, "F")
+    opened = pm.remove_blocks(previous, slot, None)
+    assert "F" not in opened.atoms.symbols
+    capped = pm.remove_blocks(opened, slot)
+    assert len(capped.atoms) - len(opened.atoms) == count
+    assert len(capped.bonds) - len(opened.bonds) == count

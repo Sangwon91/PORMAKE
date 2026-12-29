@@ -63,7 +63,10 @@ def remove_blocks(
         :func:`draw_blocks <pormake.assembly.framework_draws.draw_blocks>`
         returns them. Removing a node also removes the linkers attached to it. A
         rod or sheet is removed as a whole, whichever period is named. If a
-        block is already missing, its caps are replaced.
+        block is already missing, its caps are replaced. A site left open by
+        ``cap=None`` can be capped later on the returned framework. If the
+        framework is copied into a larger cell, cap the site before copying
+        or remove the block from the larger cell instead.
     cap : str, BuildingBlock or None, optional
         Cap placed on neighboring atoms in place of the removed block; see
         :func:`~pormake.assembly.capping.cap_ends`. ``None`` leaves their ends
@@ -92,7 +95,8 @@ def remove_blocks(
     ValueError
         If it is not known which atoms belong to which slot, if a slot does not
         exist or has no block, if no node would remain, if a cap would have to
-        close several bonds, or if there is no room for the caps.
+        close several bonds, if an open site's former bonds are unknown,
+        or if there is no room for the caps.
     """
     if cap is None and metal_cap is not None:
         raise ValueError(
@@ -282,13 +286,30 @@ def _without(
         if slot in taken
     }
     capped = {number for number, own in caps_of.items() if own is not None}
-    cuts = _spare_donors(whole, whole.find_cuts(gone, capped), gone)
+    for number in capped:
+        slot, block = whole.blocks[number]
+        if (
+            block.caps is not None
+            and not block.caps.on_metal
+            and number not in whole.open_ends
+        ):
+            raise ValueError(
+                f"Cannot cap open slot {slot}: its former bonds are unknown or "
+                "a connection point represents several bonds. Remove the block "
+                "with the requested caps from the intact framework"
+            )
+    cuts = whole.find_cuts(gone, capped, caps_of.keys() - capped)
+    cuts = _spare_donors(whole, cuts, gone)
     closed = {
         number: _close(
             whole, whole.blocks[number][1], cuts.get(number, []), own
         )
         for number, own in caps_of.items()
     }
+    # A slot with no surviving neighbors has a known, empty set of ends.
+    for number in capped:
+        if not closed[number].joints:
+            whole.open_ends[number] = []
     warn_of_hydrides(_find_hydrides(framework, cuts, closed))
 
     # First the atoms that stay and then all caps, sorted by block at the end.
@@ -359,6 +380,10 @@ def _describe(
         bonded to.
     """
     info = dict(whole.framework.info)
+    if whole.open_ends:
+        info["_open_ends"] = whole.open_ends
+    else:
+        info.pop("_open_ends", None)
     located = list(info["located_bbs"])
     there: dict[int, list[Block]] = {}
     for number, one in closed.items():
