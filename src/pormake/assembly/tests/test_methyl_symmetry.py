@@ -146,6 +146,27 @@ def test_groups_overlap_less_even_if_that_costs_symmetry(linker):
     assert symmetry(found, cell)[1] >= 2
 
 
+def test_a_rounded_threefold_turn_does_not_define_a_mirror_plane():
+    """A methyl group on z has a mirror at x = y, even after a rounded turn."""
+    groups = methyl_symmetry._Groups(
+        np.zeros((1, 3)),
+        np.array([[0.0, 0.0, 1.0]]),
+        np.zeros((1, 3)),
+        np.array([0.36]),
+        np.array([1.03]),
+    )
+    # Rounding sin(120°) down puts the determinant just below one.
+    sine = 0.866025403784
+    turn = np.array([[-0.5, sine, 0], [-sine, -0.5, 0], [0, 0, 1]])
+    mirror = np.eye(3)[[1, 0, 2]]
+    operations = np.array([np.eye(3), turn, mirror])
+    images = np.zeros((3, 1), dtype=int)
+    (start,) = methyl_symmetry._complete(groups, images, operations)
+    np.testing.assert_allclose(start @ mirror, start, atol=1e-12)
+    assert start[2] == pytest.approx(0)
+    assert np.linalg.norm(start) == pytest.approx(1)
+
+
 def test_a_group_on_a_line_of_atoms(monkeypatch):
     """Nothing in propyne says where 0 degrees is, but a mirror plane does."""
     angles = np.radians([13, 133, 253])

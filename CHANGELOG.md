@@ -146,6 +146,10 @@ the older decomposer. Please check these points:
 
 ### Added
 
+- Tests check that the two sides of a joint meet after a linker rotates across
+  a cell boundary and that rounding a threefold rotation cannot make it act as
+  a mirror when placing methyl hydrogens.
+
 - Every net of [RCSR](http://rcsr.net) by name, including 2D nets such as `hcb` and `sql`. The
   data files are downloaded on first use and kept in a cache directory, which you can change with
   `PORMAKE_CACHE_DIR`. `Database.rcsr_topology_list` lists the names and
