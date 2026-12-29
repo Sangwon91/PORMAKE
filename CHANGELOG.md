@@ -569,7 +569,7 @@ the older decomposer. Please check these points:
   or adds bonds across long iodine contacts in disordered crystals.
 - `decompose` keeps both bonds when a metal lies over a pair of bonded donors
   of the same element within ordinary bonding range. It also checks for overlapping
-  carbon sites when two sides of a triangle are short and one is shorter than a triple bond.
+  carbon sites when two sides of a triangle are shorter than a triple bond.
 - The crystal stability check distinguishes short metal–carbon contacts across
   a donor from missing bonds at a saturated carbon or in an O–C–C–O chelate.
 - `decompose` no longer infers a direct metal–phosphorus bond across the

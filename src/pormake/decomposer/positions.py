@@ -232,33 +232,79 @@ class Positions:
             and not is_metal(int(self.numbers[j]))
         ]
 
-    def cage_vertex(self, neighbors: Collection[Copy]) -> bool:
-        """Look for two triangular faces sharing an edge to boron.
+    def cage_vertex(self, i: int, neighbors: Collection[Copy]) -> bool:
+        """Find two triangular faces sharing an edge to boron.
 
-        Only the given images can support a face. Repeat the test on
-        the retained neighbors after choosing among split positions.
+        Each face needs at least two borons. A B–B edge can have carbon
+        at either opposite corner, a C–B edge needs two boron corners.
+        Only the given images may support the faces.
         """
         boron = {
             (j, image) for j, image in neighbors if self.numbers[j] == BORON
         }
         if len(boron) < 3:
             return False
+        corners = boron.copy()
+        if self.numbers[i] == BORON:
+            corners.update(
+                (j, image)
+                for j, image in neighbors
+                if self.numbers[j] == CARBON
+            )
         for j, image in boron:
             adjacent = {
                 (k, add(image, step))
                 for k, step, distance, ratio in self.near[j]
-                if (k, add(image, step)) in boron
+                if (k, add(image, step)) in corners
                 and self.relation(j, k, distance, ratio)[0] == "bonded"
             }
             if len(adjacent) >= 2:
                 return True
         return False
 
+    def _find_crowds(self) -> dict[int, set[Copy]]:
+        """Find crowded sites, testing cage faces on the retained atoms.
+
+        At a possible cage carbon, count metal neighbors just as during
+        selection. A discarded boron cannot justify a fifth bond there.
+        """
+        crowds = {}
+        for i in np.flatnonzero(self.kept).tolist():
+            element = int(self.numbers[i])
+            most = MOST_NEIGHBORS.get(element)
+            if most is None or element == HYDROGEN:
+                continue
+            neighbors = {
+                (j, image)
+                for j, image, _, ratio in self.near[i]
+                if self.kept[j] and ratio <= MAX_BOND
+            }
+            if len(neighbors) <= most:
+                continue
+            has_boron = any(self.numbers[j] == BORON for j, _ in neighbors)
+            if has_boron and element not in (BORON, CARBON):
+                continue
+            if element == BORON and not has_boron:
+                continue
+            if element != CARBON or not has_boron:
+                neighbors = {
+                    (j, image)
+                    for j, image in neighbors
+                    if not is_metal(int(self.numbers[j]))
+                }
+            if len(neighbors) > most and not (
+                has_boron
+                and len(neighbors) <= 6
+                and self.cage_vertex(i, neighbors)
+            ):
+                crowds[i] = neighbors
+        return crowds
+
     def _mark_overlapping_carbons(self) -> None:
         """Mark full carbon sites that cannot coexist in one triangle.
 
         Two short distances alone can occur in the reported coordinates
-        of a ring. Require a side shorter than even a triple bond. Check
+        of a ring. Require both below the triple bond range. Check
         that the third side closes in the same periodic image.
         """
         for i in np.flatnonzero(self.kept & (self.numbers == CARBON)).tolist():
@@ -266,16 +312,12 @@ class Positions:
                 continue
             short = {
                 (j, image)
-                for j, image in self._full_neighbors(
-                    i, MIN_BOND, MIN_BOND_DISORDERED
-                )
+                for j, image in self._full_neighbors(i, MIN_BOND, _MIN_TRIPLE)
                 if self.numbers[j] == CARBON
             }
             if len(short) < 2:
                 continue
-            for j, image in self._full_neighbors(i, MIN_BOND, _MIN_TRIPLE):
-                if (j, image) not in short:
-                    continue
+            for j, image in short:
                 for k, step in self._full_neighbors(j, MIN_BOND):
                     if (k, add(image, step)) in short:
                         self.overlaid.update((i, j, k))

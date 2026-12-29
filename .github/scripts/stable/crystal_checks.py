@@ -178,7 +178,10 @@ def _oxygen_alternatives(around, hydrogens, oxygen_pairs, symbols, missing):
                 for j in neighbors & missing
                 if symbols[j] == "O" and len(hydrogens[j]) < 2
             )
-        if hydrogens[i] & kept:
+        # A split hydroxyl needs competing heavy sites as well. Adjacent
+        # waters do not justify stripping a hydrogen from a retained water.
+        heavy = {j for j in neighbors if symbols[j] not in ("H", "O")}
+        if hydrogens[i] & kept and heavy & kept and heavy & missing:
             evidence.update(hydrogens[i] & missing)
     for i, j in oxygen_pairs:
         first, second = hydrogens[i], hydrogens[j]

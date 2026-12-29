@@ -839,9 +839,9 @@ disordered crystal.
 
 A single short C–C bond can be a triple bond. Two sides of a carbon
 triangle can also be short in the reported coordinates, as in LIRNOR
-with two sides of 1.237 Å. Require both to be within `MIN_BOND_DISORDERED`
-and at least one within `_MIN_TRIPLE` before treating the triangle as
-overlapping positions at full occupancy. Check the closing edge in the
+with two sides of 1.237 Å. In OBENAL the two sides measure 1.130
+and 1.162 Å. Require both to be within `_MIN_TRIPLE` before treating
+the triangle as overlapping positions at full occupancy. Check the closing edge in the
 same cell images. In AHUFIU the two short sides are 0.975 and 1.125 Å.
 
 Two full oxygen sites are tested for mutual exclusion when either is open
@@ -892,7 +892,7 @@ belong to the metal, as in a terminal Zr–H bond of 1.85 Å.
 | `_MAX_COMBINATIONS` | 4096 | `common_symmetry.py` | Equally symmetric combinations that are all compared. Beyond it, one place after the other is improved |
 | `_FAR` | 12 | `disorder.py` | Of equally symmetric arrangements, the one is taken whose disordered atoms are least close to each other, up to this distance (angstrom). The 6 Å between two chlorine atoms of PCN-223 have to count |
 | `_MAX_BRANCHES` | 1000 | `valence.py` | The same for the double bonds of one ligand. Beyond it, the charge is unknown |
-| `MOST_NEIGHBORS` | H 1, B 4, C 4, N 4, O 3, F 1, Cl 4, Br 4, I 4 | `positions.py` | Atoms with more neighbors sit next to several positions of a disordered part. When choosing positions, metal atoms count for N and C except at a terminal acetylide. A B or C can have six neighbors in a cage. Require two triangular faces that share an edge to B and have B at both other corners, with the images matching. Check again after selection, since a discarded B cannot support a face. Triangular B–B–B and B–B–C faces are allowed. A hydrogen between two overlapping B positions follows the closer one |
+| `MOST_NEIGHBORS` | H 1, B 4, C 4, N 4, O 3, F 1, Cl 4, Br 4, I 4 | `positions.py` | Atoms with more neighbors sit next to several positions of a disordered part. When choosing positions, metal atoms count for N and C except at a terminal acetylide. A B or C can have six neighbors in a cage. Require at least three B neighbors and two triangular faces that share an edge to B, with the images matching. A B–B edge can have carbon at either opposite corner, as in the B₁₀C₂ cages of OCILEU. Check again after selection, counting metal contacts at the cage carbon. A discarded B cannot support a face. Triangular B–B–B and B–B–C faces are allowed. A hydrogen between two overlapping B positions follows the closer one |
 | `_ROUNDS` | 8 | `equal_parts.py` | Two parts are the same if their atoms have the same elements around them up to this many bonds away. Rings and small ligands are not larger |
 | `_SAME_COPY`, `_SAME_FULL_COPY` | 0.1, 0.5 | `crystal.py` | Copies of an atom this close are one atom on a symmetry element. The second value holds for atoms with full occupancy |
 | `_MAX_OPERATIONS` | 192 | `cif_file.py` | No space group has more operations in its usual cell. A file with more is damaged and would only fill the memory |

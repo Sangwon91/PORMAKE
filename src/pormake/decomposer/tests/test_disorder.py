@@ -1090,8 +1090,11 @@ def test_split_metal_at_an_acetylide(tmp_path, offset):
 
 
 @pytest.mark.parametrize("partial_boron", [False, True])
-def test_boron_neighbors_alone_do_not_make_a_cage(tmp_path, partial_boron):
-    """A carbon bound to two separate boron atoms can take only two H."""
+@pytest.mark.parametrize("zinc", [False, True])
+def test_boron_neighbors_alone_do_not_make_a_cage(
+    tmp_path, partial_boron, zinc
+):
+    """A carbon bound to two separate boron atoms has two bonds left."""
     rows = [
         ("C1", "C", (0, 0, 0), 1),
         ("B1", "B", (1.28, 0, 0.9), 1),
@@ -1100,11 +1103,35 @@ def test_boron_neighbors_alone_do_not_make_a_cage(tmp_path, partial_boron):
     for k, angle in enumerate(np.radians([-76, 0, 76])):
         point = (0, 1.09 * np.sin(angle), -1.09 * np.cos(angle))
         rows.append((f"H{k}", "H", point, 0.667))
+    if zinc:
+        rows[3] = ("Zn1", "Zn", (0, -2, -0.5), 1)
     if partial_boron:
         rows.append(("B3", "B", (0, 0.8, 1.4), 0.2))
     crystal = read_crystal(write(tmp_path / "a.cif", rows, ["occupancy"]))
-    assert crystal.atoms.symbols.formula.count() == {"C": 1, "B": 2, "H": 2}
-    assert len(crystal.bonds) == 4
+    expected = {"C": 1, "B": 2, "H": 2}
+    if zinc:
+        expected.update(H=1, Zn=1)
+    assert crystal.atoms.symbols.formula.count() == expected
+    assert np.count_nonzero(crystal.bonds == crystal.labels.index("C1")) == 4
+
+
+def test_boron_can_share_faces_with_two_separated_carbons():
+    """In an icosahedron two carbons can be two edges apart on a pentagon."""
+    phi = (1 + np.sqrt(5)) / 2
+    points = np.array(
+        [
+            np.roll((0, a, b), shift)
+            for shift in range(3)
+            for a in (-1, 1)
+            for b in (-phi, phi)
+        ]
+    )
+    # The first two vertices share two neighbors but no edge.
+    atoms = ase.Atoms("C2B10", 0.86 * points, cell=[12] * 3, pbc=True)
+    crystal = read_crystal(atoms)
+    assert len(crystal.bonds) == 30
+    assert not crystal.warnings
+    assert not crystal.conflicts
 
 
 def test_two_turns_of_a_carborane(tmp_path):
@@ -1122,12 +1149,18 @@ def test_two_turns_of_a_carborane(tmp_path):
     assert len({label[-1] for label in crystal.labels if label[0] != "C"}) == 1
 
 
-def test_a_short_carbon_triangle_alone_does_not_establish_disorder():
-    """Two equal 1.237 Å distances still allow a fully occupied site."""
-    d = np.sqrt(1.237**2 - 0.696**2)
+@pytest.mark.parametrize(
+    "left,right,base", [(1.237, 1.237, 1.392), (1.130, 1.162, 1.332)]
+)
+def test_a_short_carbon_triangle_alone_does_not_establish_disorder(
+    left, right, base
+):
+    """A single unusually short side is insufficient to discard a site."""
+    x = (left**2 + base**2 - right**2) / (2 * base)
+    d = np.sqrt(left**2 - x**2)
     atoms = ase.Atoms(
         "C3",
-        [(-0.696, 0, 0), (0.696, 0, 0), (0, d, 0)],
+        [(0, 0, 0), (base, 0, 0), (x, d, 0)],
         cell=[12] * 3,
         pbc=True,
     )

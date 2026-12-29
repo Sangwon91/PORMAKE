@@ -195,7 +195,7 @@ class Puzzle:
                     if (
                         face.count(BORON) >= 2
                         and set(face) <= {BORON, CARBON}
-                        and self.positions.cage_vertex(self._bonds_of(i))
+                        and self.positions.cage_vertex(i, self._bonds_of(i))
                     ):
                         continue
                     ring = {self.index[x] for x in (i, j, m) if x in self.index}
@@ -244,7 +244,7 @@ class Puzzle:
         element = int(numbers[i])
         most = MOST_NEIGHBORS.get(element, 6)
         if element in (CARBON, BORON) and self.positions.cage_vertex(
-            self._bonds_of(i)
+            i, self._bonds_of(i)
         ):
             most = 6
         nonmetals = [j for j in bonds if not is_metal(numbers[j])]

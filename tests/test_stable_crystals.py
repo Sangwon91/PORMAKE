@@ -971,6 +971,8 @@ def test_two_waters_cannot_share_a_dioxygen_bond(gate):
                 )
             with pytest.raises(checks.Difference, match="omission"):
                 checks._omissions(lattice, sites, {}, [0, 1, 2, 4, 5, 7, 8])
+            with pytest.raises(checks.Difference, match="omission of H1"):
+                checks._omissions(lattice, sites, {}, [0, 2, 3, 4, 5, 6, 7, 8])
 
 
 def test_a_metal_beside_a_tetravalent_carbon_needs_the_shared_donor(gate):

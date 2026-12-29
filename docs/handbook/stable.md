@@ -70,8 +70,10 @@ changes that are in no commit.
   oxygen, four nonmetal neighbors within 0.30 Å beyond the sum of the
   covalent radii indicate competing sites. Metal ions do not count.
   The oxygen and at least two of its neighbors must remain. This can
-  explain a missing oxygen nearby or a missing hydrogen if another
-  hydrogen stays on that oxygen. It cannot explain a missing carbon.
+  explain a neighboring oxygen when neither site has two short O–H
+  bonds. To account for a missing hydrogen, require a retained H and
+  competing nonmetal neighbors other than H and O, one retained and
+  one omitted. Crowding at oxygen cannot explain a missing carbon.
   A short O–O contact alone can be a real bond. If each oxygen also has
   two distinct hydrogens, the two waters cannot both be present. Require
   one whole water to stay and the other to be omitted with both of its

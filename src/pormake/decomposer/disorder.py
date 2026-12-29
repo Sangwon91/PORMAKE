@@ -39,12 +39,11 @@ from .common_symmetry import Place, PositionSymmetry, arrange
 from .connecting import connect, repeats
 from .elements import BORON, CARBON, HYDROGEN, OXYGEN, is_metal
 from .equal_parts import find_equal_atoms
-from .graph import Copy, add
+from .graph import add
 from .positions import (
     MAX_BOND,
     MIN_BOND,
     MIN_BOND_DISORDERED,
-    MOST_NEIGHBORS,
     Positions,
 )
 from .positions import count_impossible as count_impossible
@@ -783,36 +782,6 @@ class _Arrangement(Positions):
         self.crowded = {
             i: len(around) for i, around in self._find_crowds().items()
         }
-
-    def _find_crowds(self) -> dict[int, set[Copy]]:
-        """Return the neighbors of all atoms that have too many.
-
-        Neighbors are given as ``(atom, image)``. Metal atoms do not count.
-        Boron has more neighbors in the cages of boranes, and so has carbon
-        next to it.
-        """
-        crowds = {}
-        for i in np.flatnonzero(self.kept).tolist():
-            most = MOST_NEIGHBORS.get(int(self.numbers[i]))
-            if most is None or self.numbers[i] == HYDROGEN:
-                continue
-            around = {
-                (j, image)
-                for j, image, _, ratio in self.near[i]
-                if self.kept[j]
-                and ratio <= MAX_BOND
-                and not is_metal(int(self.numbers[j]))
-            }
-            if len(around) <= most:
-                continue
-            if (
-                self.numbers[i] in (CARBON, BORON)
-                and len(around) <= 6
-                and self.cage_vertex(around)
-            ):
-                continue
-            crowds[i] = around
-        return crowds
 
     def report_twins(self) -> None:
         """Say which atoms are listed twice."""
