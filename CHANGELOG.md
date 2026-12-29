@@ -548,6 +548,11 @@ the older decomposer. Please check these points:
 - Building a net with nearly repeating nodes could raise an `IndexError`.
   The symmetry search now keeps only shifts and turns that still map the
   slots onto one another when combined.
+- `decompose` keeps nitriles with their rings and acetylides intact near
+  split metal sites. It also keeps the triangular faces of disordered
+  boron cages and their attached hydrogens.
+- The independent crystal check now recognizes competing sites around
+  oxygen and overlapping water molecules when checking omitted atoms.
 - The stability check for deliberate errors now waits for a complete test name.
   Reading a name while the worker was writing it could stop the measurement.
 - `pormake nets` and the web search now label the count of symmetry edge classes.

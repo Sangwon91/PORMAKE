@@ -32,6 +32,9 @@ FULL = 0.99
 # close as that.
 MIN_BOND = 0.6
 MIN_BOND_DISORDERED = 0.82
+# C≡N and C≡C can be this short, with a nearly straight third bond.
+_MIN_TRIPLE = 0.75
+_LINEAR = np.cos(np.deg2rad(160))
 MAX_BOND = 1.2
 # Even the short axial bonds in uranyl are longer than this.
 MIN_METAL_OXYGEN = 0.63
@@ -274,10 +277,38 @@ class Positions:
             for j, _ in self._nonmetal_carriers(hydrogen)
         )
 
+    def continuations(self, i: int, j: int) -> list[int]:
+        """Return possible anchors of a nearly linear C–C≡C or C–C≡N end.
+
+        The short bond runs from i to j. Use both neighbors' images
+        relative to i, including when the chain crosses a cell face.
+        """
+        if self.numbers[i] != CARBON or self.numbers[j] not in (CARBON, 7):
+            return []
+        anchors = []
+        origin = self.fractional[i]
+        for k, image, length, ratio in self.near[i]:
+            if k != j or not _MIN_TRIPLE <= ratio < MIN_BOND_DISORDERED:
+                continue
+            u = (self.fractional[j] + image - origin) @ self.cell
+            for m, step, distance, other in self.near[i]:
+                if (
+                    self.numbers[m] == CARBON
+                    and self.kept[m]
+                    and MIN_BOND_DISORDERED <= other <= MAX_BOND
+                ):
+                    v = (self.fractional[m] + step - origin) @ self.cell
+                    if u @ v < _LINEAR * length * distance:
+                        anchors.append(m)
+        return anchors
+
     def relation(
         self, i: int, j: int, distance: float, ratio: float
     ) -> Relation:
         """Return how two positions get along.
+
+        A full site near a split one can have a short triple bond.
+        Only allow it below the disorder cutoff with a carbon in line.
 
         Returns
         -------
@@ -292,7 +323,13 @@ class Positions:
             return _if_closer(distance, _APART_HH)
         partial = all(self.is_partial(k) or k in self.overlaid for k in (i, j))
         shortest = MIN_BOND
-        if partial and metals != 1:
+        triple = (
+            _MIN_TRIPLE <= ratio < MIN_BOND_DISORDERED
+            and i in self.overlaid
+            and j in self.overlaid
+            and bool(self.continuations(i, j) or self.continuations(j, i))
+        )
+        if partial and metals != 1 and not triple:
             shortest = _METALS_APART if metals else MIN_BOND_DISORDERED
         if ratio < shortest or self.too_short(i, j, ratio):
             return "excluded", 1.0

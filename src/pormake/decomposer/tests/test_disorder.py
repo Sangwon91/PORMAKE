@@ -1042,3 +1042,63 @@ def test_long_iodine_contact_cannot_displace_the_major_site(tmp_path):
     crystal = read_crystal(path)
     assert set(crystal.labels) == {"C1", "I1", "I2"}
     assert len(crystal.bonds) == 2
+
+
+def test_nitrile_stays_with_its_ring(tmp_path):
+    """The nitrile on a tilted ring must keep its 1.17 Å C–N bond."""
+    rows = [
+        ("C5", "C", (-1.35, 0, 1.2)),
+        ("C6", "C", (-2.05, 0, 0)),
+        ("C7", "C", (-1.35, 0, -1.2)),
+    ]
+    for tag, side in (("A", 1), ("B", -1)):
+        rows += [
+            ("C1" + tag, "C", (0, side * 0.42, 1.2)),
+            ("C2" + tag, "C", (0, side * 0.42, -1.2)),
+            ("C3" + tag, "C", (0.7, side * 0.55, 0)),
+            ("C4" + tag, "C", (2.11, side * 0.83, 0)),
+            ("N" + tag, "N", (3.22, side * 1.22, 0)),
+        ]
+    crystal = read_crystal(write(tmp_path / "a.cif", rows, []))
+    assert crystal.atoms.symbols.formula.count() == {"C": 7, "N": 1}
+    assert len(crystal.graph.whole) == 1
+    assert (
+        len({label[-1] for label in crystal.labels if label[-1] in "AB"}) == 1
+    )
+
+
+@pytest.mark.parametrize("offset", [0, -4])
+def test_split_metal_at_an_acetylide(tmp_path, offset):
+    """Three nearby silver atoms and a split fourth must not sever C≡C."""
+    rows = [
+        ("C1", "C", (0, 0, 0)),
+        ("C2", "C", (-1.2, 0, 0)),
+        ("C3", "C", (-2.65, 0, 0)),
+        ("Ag1", "Ag", (0, 2.2, 0)),
+        ("Ag2", "Ag", (0, -2.2, 0)),
+        ("Ag3", "Ag", (0, 0, 2.2)),
+        ("Ag4", "Ag", (0.7, 0, -2.1)),
+        ("Ag5", "Ag", (1.5, 0, -1.7)),
+    ]
+    rows = [
+        (label, s, np.mod(np.array(x) + (offset, 0, 0) + 4.8, 12) - 4.8)
+        for label, s, x in rows
+    ]
+    crystal = read_crystal(write(tmp_path / "a.cif", rows, []))
+    assert crystal.atoms.symbols.formula.count() == {"C": 3, "Ag": 4}
+    assert len(crystal.graph.whole) == 1
+
+
+def test_two_turns_of_a_carborane(tmp_path):
+    """Both carbon caps and one complete belt of BH groups must survive."""
+    rows = [("C1", "C", (0, 0, 1.8)), ("C2", "C", (0, 0, -1.8))]
+    for tag, turn in (("A", 0), ("B", 31)):
+        for k in range(8):
+            angle = np.radians(45 * k + turn)
+            b = np.array(
+                [1.28 * np.cos(angle), 1.28 * np.sin(angle), 0.78 * (-1) ** k]
+            )
+            rows += [(f"B{k}{tag}", "B", b), (f"H{k}{tag}", "H", 1.7 * b)]
+    crystal = read_crystal(write(tmp_path / "a.cif", rows, []))
+    assert crystal.atoms.symbols.formula.count() == {"B": 8, "C": 2, "H": 8}
+    assert len({label[-1] for label in crystal.labels if label[0] != "C"}) == 1

@@ -119,7 +119,7 @@ def _is_metal(symbol):
 
 
 def _crowded(near, symbols, radii):
-    """Return the neighbors of every C, N or F that has too many of them.
+    """Find overcoordinated sites and pairs of overlapping water molecules.
 
     The hydrogens of two alternative groups can share one carbon. It then
     has a fifth neighbor: S at 1.98 Å in 19170N2, Cl at 2.01 Å in 20441N3.
@@ -127,17 +127,37 @@ def _crowded(near, symbols, radii):
     GIWCOF. So allow 0.3 Å more than the radii, except for metals. In
     OPAHIY two positions of dimethylformamide share O and N, which then has
     six carbon atoms, and none of these is too close to another.
+
+    Oxygen can bind several metal ions, but four nonmetal neighbors
+    require alternatives. Even three are too many when two intact
+    waters would have to share an O–O bond. Require two short O–H
+    bonds on each end so that peroxide and dioxygen still pass.
     """
-    most = {"C": 4, "N": 4, "F": 1}
+    most = {"C": 4, "N": 4, "O": 3, "F": 1}
+    hydrogens = defaultdict(set)
+    oxygen_pairs = []
     around = defaultdict(set)
     for i, j, _, length in near:
-        margin = 0 if _is_metal(symbols[j]) else 0.3
+        metal = _is_metal(symbols[j])
+        if symbols[i] == "O":
+            if metal:
+                continue
+            if symbols[j] == "H" and length < radii[i] + radii[j] + 0.12:
+                hydrogens[i].add(j)
+            if symbols[j] == "O" and length < radii[i] + radii[j] + 0.12:
+                oxygen_pairs.append((i, j))
+        margin = 0 if metal else 0.3
         if symbols[i] in most and length < radii[i] + radii[j] + margin:
             around[i].add(j)
     crowded = [
         i for i, found in around.items() if len(found) > most[symbols[i]]
     ]
-    return {j for i in crowded for j in (i, *around[i])}
+    evidence = {j for i in crowded for j in (i, *around[i])}
+    for i, j in oxygen_pairs:
+        first, second = hydrogens[i], hydrogens[j]
+        if len(first) == len(second) == 2 and first.isdisjoint(second):
+            evidence.update((i, j))
+    return evidence
 
 
 def _closest(one, other, total):

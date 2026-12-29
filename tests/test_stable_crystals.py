@@ -870,3 +870,51 @@ def test_one_of_two_positions_can_be_left_out(gate, symbols, gap, is_known):
     else:
         with pytest.raises(checks.Difference, match=f"omission of {symbol}2"):
             checks._omissions(checks.Lattice.cubic(10), sites, {}, [0, 1])
+
+
+@pytest.mark.parametrize("neighbor", ["O", "P"])
+def test_four_nonmetals_compete_for_one_oxygen(gate, neighbor):
+    """A fourth nonmetal is evidence of alternatives, a metal is not."""
+    import crystal_checks as checks
+
+    symbols = ["O", "C", "C", neighbor]
+    points = [[0, 0, 0], *(1.45 * TETRAHEDRON / np.sqrt(3))]
+    for extra in ("Zn", "O"):
+        sites = [
+            (f"{s}{i}", s, np.array(p) / 10)
+            for i, (s, p) in enumerate(
+                zip([*symbols, extra], points, strict=True)
+            )
+        ]
+        if extra == "Zn":
+            sites[-1] = ("Zn4", "Zn", sites[-1][2] * 1.25)
+            with pytest.raises(checks.Difference, match="omission"):
+                checks._omissions(
+                    checks.Lattice.cubic(10), sites, {}, [0, 1, 2, 4]
+                )
+        else:
+            checks._omissions(checks.Lattice.cubic(10), sites, {}, [0, 1, 2, 4])
+
+
+def test_two_waters_cannot_share_a_dioxygen_bond(gate):
+    """O–O length alone permits a bond, two intact waters exclude it."""
+    import crystal_checks as checks
+
+    for gap, count in ((2.7, 3), (1.23, 2), (1.23, 3)):
+        sites = []
+        for x in (0, gap):
+            for symbol, y, z in (
+                ("O", 0, 0),
+                ("H", 0.7, 0.5),
+                ("H", -0.7, 0.5),
+            )[:count]:
+                sites.append(
+                    (f"{symbol}{len(sites)}", symbol, np.array([x, y, z]) / 10)
+                )
+        if gap > 2 or count == 2:
+            with pytest.raises(checks.Difference, match="omission"):
+                checks._omissions(
+                    checks.Lattice.cubic(10), sites, {}, range(count)
+                )
+        else:
+            checks._omissions(checks.Lattice.cubic(10), sites, {}, [0, 1, 2])

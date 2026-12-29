@@ -58,6 +58,12 @@ changes that are in no commit.
   compared over the same number of formula units, allowing up to 12 % stretch or
   compression in any direction. If the file leaves the choice of atoms open, a second
   attempt accepts the most likely arrangement.
+  Each connected group of omitted sites needs evidence in the input. For
+  oxygen, four nonmetal neighbors within 0.30 Å beyond the sum of the
+  covalent radii indicate competing sites. Metal ions do not count.
+  A short O–O contact alone can be a real bond. If each oxygen also has
+  two distinct hydrogens, the two waters cannot both be present. This
+  test uses the same 0.12 Å margin as the check for nonmetal bonds.
   Every crystal stays in the denominator, including refusals. For each kind of MOF
   (finite blocks only, or rods or sheets), subtract the share of accurate builds
   among the unknown MOFs from that in the development sample. Average the differences
