@@ -1189,3 +1189,78 @@ def test_the_ordinary_length_limit_is_inclusive(gate, origin, excess):
     else:
         checks.distances(structure, built)
         checks._lengths(atoms, edges, [])
+
+
+@pytest.mark.parametrize("translated", [False, True])
+def test_a_carboxylate_diagonal_requires_the_whole_bridge(gate, translated):
+    """Both C–O and both O–metal bonds must reach the indicated images."""
+    import crystal_checks as checks
+
+    # COD 4121459 (MOF-801) local O4–C1(–C2)–O6 bridge. Only the first
+    # Zr is moved to create a short diagonal, with Zr–O–C at 92 degrees.
+    xyz = np.array(
+        [
+            [-0.1930, 1.1004, -2.2348],
+            [-0.3282, 1.2253, -0.1427],
+            [0, 0, 0],
+            [1.1468, -0.5243, 0.1302],
+            [3.1874, 0.3986, 0.1985],
+            [-1.1789, -0.9506, -0.0018],
+        ]
+    )
+    bonds = np.array([(0, 1), (1, 2), (2, 3), (3, 4), (2, 5)])
+    offset = np.zeros_like(xyz, dtype=int)
+    if translated:
+        offset[[1, 2, 4]] = np.eye(3, dtype=int)
+        bonds = bonds[:, ::-1]
+    built = SimpleNamespace(
+        bonds=bonds, bond_images=offset[bonds[:, 0]] - offset[bonds[:, 1]]
+    )
+    s = checks.Structure(
+        np.eye(3) * 16, ["Zr", "O", "C", "O", "Zr", "C"], xyz / 16 + offset
+    )
+    checks.distances(s, built)
+    for k in range(len(bonds)):
+        broken = SimpleNamespace(
+            bonds=np.delete(built.bonds, k, axis=0),
+            bond_images=np.delete(built.bond_images, k, axis=0),
+        )
+        with pytest.raises(checks.Difference, match="missing bond"):
+            checks.distances(s, broken)
+        built.bond_images[k, 1] += 1
+        with pytest.raises(checks.Difference, match="surplus bond"):
+            checks.distances(s, built)
+        built.bond_images[k, 1] -= 1
+    collapsed = s.copy()
+    collapsed.translate_sites(
+        [5], -0.5 * xyz[5], frac_coords=False, to_unit_cell=False
+    )
+    with pytest.raises(
+        checks.Difference, match=r"missing bond (Zr0-C2|C2-Zr0)"
+    ):
+        checks.distances(collapsed, built)
+    s.translate_sites([5], [0, 0, 0.35], frac_coords=False, to_unit_cell=False)
+    with pytest.raises(
+        checks.Difference, match=r"missing bond (Zr0-C2|C2-Zr0)"
+    ):
+        checks.distances(s, built)
+
+
+def test_a_cyanide_still_needs_the_metal_carbon_bond(gate):
+    """COD 4124709 has Cd1–C1–N1–Cd2 along the body diagonal."""
+    import crystal_checks as checks
+
+    a = 6.301
+    s = checks.Structure(
+        np.eye(3) * a,
+        ["Cd", "C", "N", "Cd"],
+        [[v] * 3 for v in (0, 0.1923, 0.2988, 0.5)],
+    )
+    answer = SimpleNamespace(
+        bonds=np.array([(1, 2), (2, 3)]),
+        bond_images=np.zeros((2, 3), dtype=int),
+    )
+    with pytest.raises(
+        checks.Difference, match=r"missing bond (Cd0-C1|C1-Cd0)"
+    ):
+        checks.distances(s, answer)

@@ -379,12 +379,56 @@ def _chelated(adjacent, i, j, step):
     return len(adjacent[i] & other) >= 2
 
 
-def _carbon_diagonal(near, symbols, metal, carbon, step):
+def _bridging_carboxylate(near, bound, degree, symbols, metal, carbon, step):
+    """Test for a complete M–O–C(–C)–O–M bridge through two metal images.
+
+    The carbon must have three short reported bonds in a trigonal plane.
+    In the experimental bridges of HKUST-1, MIL-47-V and MOF-801 the
+    C–O distances are 1.22–1.28 Å. The carbon is within 0.02 Å of the
+    plane. Allow some distortion while excluding single C–O bonds.
+    """
+    if degree[carbon] != 3:
+        return False
+    if sorted(symbols[i] for i, *_ in near[carbon]) != ["C", "O", "O"]:
+        return False
+    vectors = list(near[carbon].values())
+    a, b, c = vectors
+    if max(a @ b, b @ c, c @ a) >= -1e-12:
+        return False
+    normal = np.cross(a - c, b - c)
+    if abs(c @ normal) > (0.08 + LENGTH_ROUNDOFF) * np.linalg.norm(normal):
+        return False
+    ends = set()
+    screened = False
+    for (i, *image), vector in near[carbon].items():
+        if symbols[i] == "C":
+            if np.linalg.norm(vector) < 1.35 - LENGTH_ROUNDOFF:
+                return False
+            continue
+        if (
+            len(near[i]) != 1
+            or not 1.15 - LENGTH_ROUNDOFF
+            <= np.linalg.norm(vector)
+            <= 1.32 + LENGTH_ROUNDOFF
+        ):
+            return False
+        if degree[i] != 2 or len(bound[i]) != 1:
+            return False
+        ((j, *shift),) = bound[i]
+        site = step + image
+        end = (j, *(site + shift))
+        ends.add(end)
+        if end == (metal, 0, 0, 0):
+            screened = near[metal][i, *site] @ vector < -1e-12
+    return screened and len(ends) == 2
+
+
+def _carbon_diagonal(near, bound, degree, symbols, metal, carbon, step):
     """Recognize a donor between a metal and an already substituted carbon.
 
     Every edge must be short and reported. Require an obtuse M–donor–C
     angle, so a donor beside the M–C segment cannot excuse a missing bond.
-    With only three substituents require a complete O–C–C–O chelate.
+    For three substituents require an O–C–C–O chelate or a carboxylate bridge.
     """
 
     def between(c, offset):
@@ -408,6 +452,8 @@ def _carbon_diagonal(near, symbols, metal, carbon, step):
 
     if len(near[carbon]) == 4:
         return bool(between(carbon, step))
+    if _bridging_carboxylate(near, bound, degree, symbols, metal, carbon, step):
+        return True
     first = oxygens(carbon, step)
     return bool(first) and any(
         oxygens(c, step + image) - first
@@ -474,6 +520,20 @@ def _axial_oxygens(symbols, xyz, cell, edges):
     return found
 
 
+def _check_reported_lengths(structure, actual, symbols, metals, radii):
+    """Reject a reported bond outside its geometric range in its own image."""
+    axial = _axial_oxygens(
+        symbols, structure.cart_coords, structure.lattice.matrix, actual
+    )
+    for i, j, *step in actual:
+        distance = structure.get_distance(i, j, jimage=step)
+        limit = radii[i] + radii[j] + (0.85 if metals[i] or metals[j] else 0.45)
+        require(
+            0 < distance <= limit + LENGTH_ROUNDOFF or (i, j, *step) in axial,
+            f"surplus bond {symbols[i]}{i}-{symbols[j]}{j}, {distance:.3f} Å",
+        )
+
+
 def distances(structure, crystal):
     """Check unequivocal bonds, leaving the middle range undecided.
 
@@ -494,16 +554,7 @@ def distances(structure, crystal):
     actual = Counter(bond(*ij, step) for ij, step in pairs(crystal))
     require(all(n == 1 for n in actual.values()), "duplicate bond")
     donors = _donors(actual, symbols)
-    axial = _axial_oxygens(
-        symbols, structure.cart_coords, structure.lattice.matrix, actual
-    )
-    for i, j, *step in actual:
-        distance = structure.get_distance(i, j, jimage=step)
-        limit = radii[i] + radii[j] + (0.85 if metals[i] or metals[j] else 0.45)
-        require(
-            0 < distance <= limit + LENGTH_ROUNDOFF or (i, j, *step) in axial,
-            f"surplus bond {symbols[i]}{i}-{symbols[j]}{j}, {distance:.3f} Å",
-        )
+    _check_reported_lengths(structure, actual, symbols, metals, radii)
     first, second, images, lengths = structure.get_neighbor_list(
         2 * radii.max() + 0.12
     )
@@ -511,11 +562,19 @@ def distances(structure, crystal):
         metals[first] | metals[second], 0.08, 0.12
     )
     near = defaultdict(dict)
+    bound = defaultdict(set)
+    degree = Counter(k for i, j, *_ in actual for k in (i, j))
     xyz = structure.cart_coords
     for k in np.flatnonzero(close & ~metals[second]):
         i, j = int(first[k]), int(second[k])
         step = images[k].astype(int)
         if bond(i, j, step) in actual:
+            if (
+                metals[i]
+                and symbols[j] == "O"
+                and lengths[k] >= 0.60 * (radii[i] + radii[j])
+            ):
+                bound[j].add((i, *-step))
             near[i][j, *step] = (
                 xyz[j] + step @ structure.lattice.matrix - xyz[i]
             )
@@ -532,7 +591,7 @@ def distances(structure, crystal):
         key = bond(i, j, images[k].astype(int))
         if key not in actual and "C" in elements and (metals[i] or metals[j]):
             m, c, step = (i, j, images[k]) if metals[i] else (j, i, -images[k])
-            if _carbon_diagonal(near, symbols, m, c, step):
+            if _carbon_diagonal(near, bound, degree, symbols, m, c, step):
                 continue
         if "H" in elements:
             if symbols[i] == "H" and symbols[j] != "H":

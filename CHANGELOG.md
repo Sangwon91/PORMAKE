@@ -549,6 +549,13 @@ the older decomposer. Please check these points:
 
 ### Fixed
 
+- Selecting a disorder group could separate a short C–N pair within it.
+  The reader now keeps the pair when both sites share the same partial
+  occupancy and symmetry operation and the whole group was selected.
+
+- The independent crystal check recognizes the diagonal through oxygen
+  in a [complete carboxylate bridge](docs/handbook/stable.md#how-they-are-measured).
+
 - A discarded or unusually close carbon could hide an oxygen donor on a
   different carbon. When inferring bonds, the reader keeps the supported
   metal–oxygen bond and warns about the competing contact. See the

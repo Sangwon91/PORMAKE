@@ -60,6 +60,14 @@ changes that are in no commit.
   be short by the independent distance check and present in the correct
   cell image. Only then can the diagonal itself be absent. The separate
   test for two shared donors still applies.
+  A third possibility is a carboxylate bridge between distinct metal
+  images. The carbon has exactly three bonds with pairwise obtuse angles.
+  It lies within 0.08 Å of the plane of its neighbors, one carbon at
+  least 1.35 Å away and two oxygens at 1.15–1.32 Å. Each oxygen binds only
+  that carbon and one metal. Both metal–O bonds must be short and at
+  least 0.60 times the radius sum. Require the obtuse metal–O–C angle
+  on the side of the missing diagonal. The [MOF-801 model](https://www.crystallography.net/cod/4121459.cif)
+  provides the bridge for a test that moves one metal closer to carbon.
   The [deposited structure of FJ-19](https://doi.org/10.1021/ja906735v.s002)
   lists a fifth Ge–O contact of 2.320(10) Å. A contact of up to 2.34 Å
   (two standard uncertainties above that distance) can close a Ge–C–C–C–O
