@@ -265,15 +265,16 @@ def _from_atoms(atoms: ase.Atoms, bonds: Bonds, name: str | None) -> Crystal:
         labels,
     )
     atoms = atoms[arrangement.kept]
+    labels = [labels[i] for i in arrangement.kept]
     found = find_bonds(atoms.numbers, atoms.positions, atoms.cell.array)
     return Crystal(
         name or atoms.info.get("name") or "crystal",
         atoms,
         found.ends,
         found.images,
-        labels=[labels[i] for i in arrangement.kept],
+        labels=labels,
         set_aside=arrangement.set_aside,
-        warnings=arrangement.warnings,
+        warnings=arrangement.warnings + found.competition_warnings(labels),
         conflicts=arrangement.conflicts,
         contacts=found.contacts,
     )

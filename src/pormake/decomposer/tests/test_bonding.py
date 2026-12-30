@@ -358,3 +358,241 @@ def test_unequal_bonds_to_a_side_on_donor_pair(
             if offset > 0:
                 expected.add((2, 1, 0, 0))
             assert bonds == expected
+
+
+@pytest.mark.parametrize("order", [[0, 1, 2, 3], [2, 3, 1, 0]])
+def test_a_short_metal_carbon_contact_cannot_hide_a_ligand_oxygen(order):
+    """The oxygen belongs to another carbon beyond the zinc shell."""
+    points = [[0, 0, 0], [1.45, 0, 0], [1.45, 1.40, 0], [1.45, 2.65, 0]]
+    atoms = ase.Atoms("ZnCOC", points, cell=CELL, pbc=True)[order]
+    atoms.positions[order.index(2)] -= CELL[1]
+    found = find_bonds(atoms.numbers, atoms.positions, CELL)
+    images = {
+        (order[i], order[j]): tuple(step)
+        for (i, j), step in zip(found.ends, found.images, strict=True)
+    }
+    if order.index(0) < order.index(2):
+        assert images[0, 2] == (0, 1, 0)
+    else:
+        assert images[2, 0] == (0, -1, 0)
+    crystal = read_crystal(atoms)
+    assert any("competing" in w and "Zn" in w for w in crystal.warnings)
+
+
+def test_a_screened_carbon_cannot_screen_an_oxygen_in_turn():
+    """The nearer carbon screens the second one but is far from oxygen."""
+    pairs, _ = bonded(
+        "MnCCOC",
+        [
+            (0, 0, 0),
+            (1.47, 0, 0),
+            (0.90, 1.55, 0),
+            (-0.55, 1.8, 0),
+            (-1.7, 2.57, 0),
+        ],
+    )
+    assert ("Mn0", "C1") in pairs
+    assert ("Mn0", "C2") not in pairs
+    assert ("Mn0", "O3") in pairs
+
+
+@pytest.mark.parametrize("carbon,anchor", [(1.65, True), (1.45, False)])
+def test_carbon_can_still_screen_a_distal_oxygen(carbon, anchor):
+    """Keep an ordinary Zn–C bond, and require independent support for O."""
+    points = [(0, 0, 0), (carbon, 0, 0), (carbon, 1.40, 0)]
+    if anchor:
+        points.append((carbon, 2.65, 0))
+    pairs, _ = bonded("ZnCOC" if anchor else "ZnCO", points)
+    assert ("Zn0", "C1") in pairs
+    assert ("Zn0", "O2") not in pairs
+
+
+def test_another_screening_atom_still_excludes_oxygen():
+    """An unusually close carbon cannot excuse a second, ordinary blocker."""
+    points = [
+        (0, 0, 0),
+        (1.45, 0, 0),
+        (1.45, 1.4, 0),
+        (1.45, 2.65, 0),
+        (0.1, 1.6, 0),
+    ]
+    for order in ([0, 1, 2, 3, 4], [0, 4, 2, 3, 1]):
+        atoms = ase.Atoms("ZnCOCN", points)[order]
+        found = find_bonds(atoms.numbers, atoms.positions, CELL)
+        assert [0, 2] not in found.ends.tolist()
+        assert not found.competing
+
+
+@pytest.mark.parametrize("mode", ["auto", "distances"])
+def test_a_cif_names_the_competing_contact(tmp_path, mode):
+    """The warning refers to the labels the reader can find in the file."""
+    path = tmp_path / "ligand.cif"
+    path.write_text(
+        """data_ligand
+_cell_length_a 15
+_cell_length_b 15
+_cell_length_c 15
+_cell_angle_alpha 90
+_cell_angle_beta 90
+_cell_angle_gamma 90
+_space_group_name_H-M_alt 'P 1'
+loop_
+_atom_site_label
+_atom_site_type_symbol
+_atom_site_fract_x
+_atom_site_fract_y
+_atom_site_fract_z
+Zn8 Zn 0 0 0
+C15 C 0.09667 0 0
+O7 O 0.09667 0.09333 0
+C28 C 0.09667 0.17667 0
+"""
+    )
+    crystal = read_crystal(path, bonds=mode)
+    assert any(
+        all(word in w for word in ("Zn8", "O7", "C15", "competing"))
+        for w in crystal.warnings
+    )
+
+
+def test_competition_names_the_retained_sites():
+    """Duplicate sites can change the indices of all following atoms."""
+    atoms = ase.Atoms(
+        "ZnZnCOC",
+        [[0, 0, 0], [0, 0, 0], [1.45, 0, 0], [1.45, 1.4, 0], [1.45, 2.65, 0]],
+        cell=CELL,
+        pbc=True,
+    )
+    crystal = read_crystal(atoms)
+    warning = next(s for s in crystal.warnings if "competing" in s)
+    assert "O3" in warning and "C2" in warning
+
+
+@pytest.mark.parametrize(
+    "x,dy,keep",
+    [
+        (1.584, 1.25, False),
+        (1.58399, 1.25, True),
+        (1.58401, 1.25, False),
+        (1.45, 1.6756, True),
+        (1.45, 1.67561, False),
+        (1.45, 1.67559, True),
+    ],
+)
+def test_oxygen_screening_is_periodic_at_a_cutoff(x, dy, keep):
+    """An image change must not flip either inclusive distance boundary."""
+    for shift in [0, 1, -1]:
+        points = np.array([[0, 0, 0], [x, 0, 0], [x, 1.4, 0], [x, 1.4 + dy, 0]])
+        points[1] += shift * CELL[0]
+        points[3] += shift * CELL[1]
+        pairs, _ = bonded("ZnCOC", points)
+        assert (("Zn0", "O2") in pairs) == keep
+
+
+@pytest.mark.parametrize("case", ["supported", "collision", "listed"])
+def test_a_listed_graph_must_also_support_the_added_donor(tmp_path, case):
+    """Check both the carbon that blocks and the one that supports oxygen."""
+    if case == "listed":
+        points = [
+            [0, 0, 0],
+            [1.47, 0, 0],
+            [0.90, 1.55, 0],
+            [-0.55, 1.8, 0],
+            [-1.7, 2.57, 0],
+        ]
+        atoms = ase.Atoms("MnCCOC", points, cell=CELL, pbc=True)
+        edges = [(0, 1), (0, 2), (1, 2), (2, 3), (3, 4)]
+    else:
+        last = [2.75, 0.75, 0] if case == "collision" else [1.45, 2.65, 0]
+        points = [[0, 0, 0], [1.45, 0, 0], [1.45, 1.4, 0], last]
+        atoms = ase.Atoms("ZnCOC", points, cell=CELL, pbc=True)
+        edges = [(0, 1), (1, 2), (1 if case == "collision" else 2, 3)]
+    atoms.positions += 4
+    path = tmp_path / "typed.cif"
+    labels = [f"{s}{i}" for i, s in enumerate(atoms.symbols)]
+    atoms.write(path, labels=[labels])
+    with path.open("a") as output:
+        print(
+            """
+loop_
+_geom_bond_atom_site_label_1
+_geom_bond_atom_site_label_2
+_geom_bond_distance
+_geom_bond_site_symmetry_2
+_ccdc_geom_bond_type""",
+            file=output,
+        )
+        for i, j in edges:
+            print(
+                labels[i],
+                labels[j],
+                atoms.get_distance(i, j),
+                ". S",
+                file=output,
+            )
+    for mode in ("file", "auto"):
+        crystal = read_crystal(path, bonds=mode)
+        want = mode == "auto" and case == "supported"
+        pairs = {
+            frozenset(crystal.atoms.symbols[[i, j]]) for i, j in crystal.bonds
+        }
+        assert (frozenset([atoms.symbols[0], "O"]) in pairs) == want
+        assert any("competing" in w for w in crystal.warnings) == want
+
+
+@pytest.mark.parametrize(
+    "y,keep", [(2.37599, False), (2.376, False), (2.37601, True)]
+)
+def test_a_carbon_at_the_shell_boundary_is_inside(y, keep):
+    """Image roundoff cannot move the anchor outside the candidate shell."""
+    for shift in [0, 1, -1, 2]:
+        points = [
+            [0, 0, 0],
+            [1.45, 0, 0],
+            [1.2, 1.4, 0],
+            [0, y + 15 * shift, 0],
+        ]
+        pairs, _ = bonded("ZnCOC", points)
+        assert (("Zn0", "O2") in pairs) == keep
+
+
+def test_rejected_oxygen_cannot_separate_metals(tmp_path):
+    """A rejected bridge leaves the two zinc atoms close enough to bind."""
+    path = tmp_path / "bridge.cif"
+    path.write_text("""data_ligand
+_cell_length_a 15
+_cell_length_b 15
+_cell_length_c 15
+_cell_angle_alpha 90
+_cell_angle_beta 90
+_cell_angle_gamma 90
+_space_group_name_H-M_alt 'P 1'
+loop_
+_atom_site_label
+_atom_site_type_symbol
+_atom_site_fract_x
+_atom_site_fract_y
+_atom_site_fract_z
+Zn8 Zn 0 0 0
+C15 C 0.0966666667 0 0
+O7 O 0.0966666667 0.0933333333 0
+C28 C 0.1833333333 0.024 0
+Zn2 Zn 0.03 0.15466666666667 0.06666666666667
+loop_
+_geom_bond_atom_site_label_1
+_geom_bond_atom_site_label_2
+_geom_bond_distance
+_geom_bond_site_symmetry_2
+_ccdc_geom_bond_type
+Zn8 C15 1.450000 . S
+C15 O7 1.400000 . S
+C15 C28 1.34892550 . S
+Zn2 O7 1.687128 . S
+""")
+    crystal = read_crystal(path)
+    pairs = {
+        frozenset((crystal.labels[i], crystal.labels[j]))
+        for i, j in crystal.bonds
+    }
+    assert frozenset(["Zn8", "O7"]) not in pairs
+    assert frozenset(["Zn8", "Zn2"]) in pairs

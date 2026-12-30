@@ -826,6 +826,28 @@ angle alone would give the metal a bond across the ring. Conversely, the
 distances alone would give a large metal beyond the end of an acetylide
 a bond to the farther carbon.
 
+A nearby carbon can also hide an oxygen that belongs to a different
+carbon outside the metal's candidate shell. Check every atom that would
+screen that oxygen before removing any bonds. Keep the metal–O bond only
+when all those atoms are carbons and each either loses its own metal bond
+or lies below the ordinary metal–carbon range. Require a metal–O distance
+of 0.8 to 1.2 times the sum of the radii and an independent C–O distance
+of 0.82 to 1.18 times the sum. These are the lower metal bound and ordinary
+nonmetal range from `bond_lengths.py` and the ordinary upper limit for
+inferring bonds. Follow both bonds across cell faces. A terminal oxygen,
+a second screening element or an ordinary retained metal–carbon bond
+still rules out this exception.
+
+For example, the [deposited CMOF-1 structure](https://www.crystallography.net/cod/4103409.cif)
+lists Mn2–O3D and Mn2–O3E at 1.892(15) and 1.896(16) Å. A site typed as
+carbon lies only 1.456(12) Å from Mn2. It can hide one oxygen directly
+and the other through a second carbon that it screens. The inferred bonds
+keep both oxygen donors. When filling gaps in a typed bond list, check
+that the independent C–O bond survived the collision test and no ordinary
+metal–carbon bond that screened the oxygen was reinstated. A warning names a competing site so the user can
+check its assignment. The rule does not settle the identity of either
+carbon or choose a different disorder model.
+
 For two bonded donors of the same element, such as the oxygens of a
 peroxide, apply the same projection test without the carbon distance ratio.
 For instance, with V–O distances of 1.68 and 1.88 Å and O–O of 1.37 Å, the
@@ -836,6 +858,15 @@ in HUBQEC the projection falls on the O–O segment even for Mo–O distances
 of 2.45 and 2.71 Å. The second lies in the extended donor range and lacks
 a similarly long partner. Geometry cannot settle whether both positions occur in a
 disordered crystal.
+
+The choice of a disorder group can establish a short C–N bond even
+when the original occupancies are partial. In the [KUSQUM model](https://www.crystallography.net/cod/4117964.cif)
+N4′ and C37′ have occupancy 0.50 in group 2 and are 1.193(19) Å apart.
+For C–N from 0.75 to below 0.82 times the sum of radii, require the
+same positive group in the same assembly, equal partial occupancies,
+both positions selected at full weight and the same single symmetry
+operation. An unnamed assembly can also contain a positive group.
+An input with those fields stripped gives no such evidence.
 
 A single short C–C bond can be a triple bond. Two sides of a carbon
 triangle can also be short in the reported coordinates, as in LIRNOR
