@@ -17,6 +17,7 @@ from pormake.decomposer.network import find_network
 from pormake.decomposer.proof import SETTLED
 from pormake.decomposer.rods import build_rods, shrink
 from pormake.nets.net import NetFormatError
+from pormake.rods_sheets.block_net import PeriodicBuildError
 
 FRAMEWORKS = {
     "mof74": ("hcb", "Zn-MOF-74", "dobdc-ring"),
@@ -300,12 +301,8 @@ def test_conflicting_bond_types_in_a_repeated_cell_are_reported(build):
     assert any("bond types" in text for text in parts.warnings)
 
 
-@pytest.mark.parametrize("length", [5, 7])
-@pytest.mark.parametrize("centers", ["CN", "NC", "CC"])
-def test_mixed_linkers_keep_their_counts_per_rod_period(
-    tmp_path, centers, length
-):
-    """A single bridge along a and a pair along b keep their middle atoms."""
+def _bridged_rods(centers="CN", length=7, bent=False):
+    """Return one rod with one bridge along a and two along b."""
     # A Zn–O rod repeats every 12 Å. The three Zn atoms have one
     # bridge on either side, along b at 0 and 4 Å and along a at 8 Å.
     span = 4 + 1.5 * (length + 1)
@@ -315,16 +312,30 @@ def test_mixed_linkers_keep_their_counts_per_rod_period(
         for k in range(length + 2):
             point = [0.0, 0.0, float(z)]
             point[axis] = 2 + 1.5 * k
+            if bent:
+                point[1 - axis] = 1 - abs(4 - k) / 5
             positions.append(point)
             elements.append(centers[axis] if 2 * k == length + 1 else "C")
-    atoms = ase.Atoms(elements, positions, cell=[span, span, 12], pbc=True)
+    return ase.Atoms(elements, positions, cell=[span, span, 12], pbc=True)
+
+
+@pytest.mark.parametrize("length", [5, 7])
+@pytest.mark.parametrize("centers", ["CN", "NC", "CC"])
+def test_mixed_linkers_keep_their_counts_per_rod_period(
+    tmp_path, centers, length
+):
+    """A single bridge along a and a pair along b keep their middle atoms."""
+    atoms = _bridged_rods(centers, length)
     parts = pm.decompose(atoms)
-    expected = Counter(elements)
+    expected = Counter(atoms.symbols)
     assert Counter(parts.build().atoms.symbols) == expected
     choice = parts.net.blocks_by_type
     path = tmp_path / "layer.cgd"
     choice.topology.write_cgd(path)
-    for net in (choice.topology, pm.Topology(path)):
+    nets = [choice.topology, pm.Topology(path)]
+    if centers != "CC":
+        nets.append(pm.Topology.from_net(choice.topology.net))
+    for net in nets:
         built = pm.PeriodicBuilder().build_by_type(
             net, choice.node_bbs, choice.edge_bbs
         )
@@ -346,3 +357,55 @@ def test_bad_linker_counts_cannot_change_a_layer(layer, tmp_path, counts):
     )
     with pytest.raises(NetFormatError, match="PORMAKE_LINKERS"):
         pm.Topology(path)
+
+
+def test_projected_counts_survive_a_known_net(tmp_path):
+    """A catalog net can have the right types but lose the bundle sizes."""
+    atoms = _bridged_rods() * (2, 1, 1)
+    atoms.symbols[len(atoms) // 2] = "Cu"
+    path = tmp_path / "example.cgd"
+    database = pm.Database(topo_dir=tmp_path, download=False)
+    choice = pm.decompose(
+        atoms, database=database, name="example"
+    ).net.blocks_on_crystal
+    choice.topology.write_cgd(path)
+    lines = path.read_text().splitlines()
+    path.write_text(
+        "\n".join(line for line in lines if "PORMAKE_LINKERS" not in line)
+        + "\n"
+    )
+    parts = pm.decompose(
+        atoms, database=pm.Database(topo_dir=tmp_path, download=False)
+    )
+    assert "example" in parts.net.names
+    choice = parts.net.blocks_by_type
+    built = pm.PeriodicBuilder().build_by_type(
+        choice.topology, choice.node_bbs, choice.edge_bbs
+    )
+    assert Counter(built.atoms.symbols) == Counter(atoms.symbols)
+
+
+@pytest.mark.parametrize("n", [1, 2])
+def test_group_search_respects_counts_per_period(tmp_path, n):
+    """Neither two nor four linkers can consume the six points of a rod."""
+    atoms = _bridged_rods(bent=True)
+    choice = pm.decompose(atoms).net.blocks_by_type
+    path = tmp_path / "bent.cgd"
+    choice.topology.write_cgd(path)
+    lines = path.read_text().splitlines()
+    path.write_text(
+        "\n".join(
+            f"  # PORMAKE_LINKERS {n} {n}"
+            if "PORMAKE_LINKERS" in line
+            else line
+            for line in lines
+        )
+        + "\n"
+    )
+    with pytest.raises(PeriodicBuildError, match="linker counts"):
+        pm.PeriodicBuilder().build_by_type(
+            pm.Topology(path),
+            choice.node_bbs,
+            choice.edge_bbs,
+            max_enlarged_atoms=0,
+        )

@@ -634,7 +634,10 @@ def _slots_of(net: NetDescription) -> tuple[ase.Atoms, NeighborList]:
         if (
             net.periodicity == 3
             or len(net.linker_counts) != n_edges
-            or any(not 1 <= n <= 2**31 - 1 for n in net.linker_counts)
+            or any(
+                type(n) is not int or not 1 <= n <= 2**31 - 1
+                for n in net.linker_counts
+            )
         ):
             raise NetFormatError(f"net {net.name}: invalid PORMAKE_LINKERS")
         atoms.new_array(

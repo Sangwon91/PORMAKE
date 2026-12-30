@@ -7,6 +7,7 @@ for every slot, then check that these locations agree around every cycle.
 """
 
 import itertools
+from collections import Counter
 from collections.abc import Callable, Iterator, Sequence
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, NamedTuple
@@ -403,7 +404,8 @@ def _search(
     refine: bool,
     count: Callable[[], None],
 ) -> list[Arrangement]:
-    """For each choice of rod frames try the most accurate groups first."""
+    """Fit groups in order of accuracy, respecting any bundle sizes per period."""
+    counts = task.net.topology.atoms.arrays.get("pormake_linkers")
     tolerance = START_DIRECTION if refine else DIRECTION
     for turns in frames:
         count()
@@ -424,6 +426,10 @@ def _search(
         else:
             for groups in _covers(choices, rods, count):
                 task.check()
+                if counts is not None:
+                    copies = Counter(group.slot for group in groups)
+                    if any(copies[e] != counts[e] for e in task.net.edges):
+                        continue
                 result = _joined(task, turns, groups, refine)
                 if result is not None:
                     return [result]

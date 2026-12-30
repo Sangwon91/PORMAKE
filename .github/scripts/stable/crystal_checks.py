@@ -441,7 +441,7 @@ def _axial_oxygens(symbols, xyz, cell, edges):
         elif (
             symbols[i] == "Ge"
             and symbols[j] == "O"
-            and radii + 0.45 < length <= 2.34
+            and radii + 0.45 < length <= 2.34 + 1e-12
         ):
             candidates.append((i, j, step, vector / length))
 
@@ -451,7 +451,8 @@ def _axial_oxygens(symbols, xyz, cell, edges):
         if degree[ge] != 5 or shell != ["C", "O", "O", "O"]:
             continue
         if not any(
-            vector @ axis <= -np.cos(np.radians(20)) * np.linalg.norm(vector)
+            vector @ axis
+            <= np.cos(np.radians(171.8)) * np.linalg.norm(vector) + 1e-12
             for a, _, vector in short[ge]
             if symbols[a] == "O"
         ):
@@ -463,7 +464,7 @@ def _axial_oxygens(symbols, xyz, cell, edges):
             for b, y, _ in short[a]
             if symbols[b] == "C"
             for c, z, _ in short[b]
-            if symbols[c] == "C" and c != a
+            if symbols[c] == "C" and (c != a or np.any(y + z))
             for d, w, _ in short[c]
         ):
             found.add(bond(ge, oxygen, offset))

@@ -64,7 +64,8 @@ changes that are in no commit.
   lists a fifth Ge–O contact of 2.320(10) Å. A contact of up to 2.34 Å
   (two standard uncertainties above that distance) can close a Ge–C–C–C–O
   ring if the four other bonds at Ge lead to one carbon and three oxygens.
-  Require one of those oxygens to be within 20° of the opposite direction.
+  Require an O–Ge–O angle of at least 171.8° with one of those oxygens,
+  two standard uncertainties below the reported 172.6(4)°.
   All four bonds and the rest of the ring must be short and present in
   the right images. Neither the input nor the output check requires this
   long contact or assigns it a bond order.
@@ -206,11 +207,12 @@ carries over. The limits, tester rounds and publication requirements remain in f
 
 1. **Freeze.** The programs are ready and were tried on crystals of the development only. From now on
    `main` takes only corrections of what fails here. Everything else waits for the next version.
-2. **Measure** limits 1 to 8 on one commit, and then 10.
-3. **If something fails,** write a test that fails, correct it, and measure all of it again on the new
-   commit. If an unknown crystal led to the correction, the fourth sample takes the place of the third.
-4. **Stop** if the fourth sample fails as well, or if testers still find a serious defect in the
-   fifth round. The version is not stable, and a new plan is needed.
+2. **Measure** limits 3 to 8 on one commit, then 1 and 2 on a fresh sample, and then 10.
+3. **If something fails,** stop the assessment. Reproduce the failure in a test before
+   correcting it. A new commit needs its own measurements.
+4. **Stop** when no independent sample remains or testers still find a serious defect in
+   the fifth round. The version is not stable. Before another assessment, review a new plan.
+   Both original samples are now [retired](#after-the-fourth-sample).
 5. **Record.** `make stable-report` writes `docs/releases/` with every value, commit and command.
    This changes no file of the package, so what was measured stays valid.
 6. **Publish** a candidate, `1.0.0rc1`, only to measure 9, and let a project that depends on

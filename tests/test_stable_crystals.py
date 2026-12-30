@@ -1060,7 +1060,7 @@ def test_an_axial_oxygen_can_close_a_germanium_chelate(gate, output, fault):
     positions = [
         [0, 0, 0],
         [0, 0, 2.4 if fault == "long" else 2.32],
-        [-1.5, 0, -1] if fault == "bent" else [0, 0, -1.8],
+        [-0.6, 0, -1.7] if fault == "bent" else [0, 0, -1.8],
         [-0.9, 1.55, 0],
         [-0.9, -1.55, 0],
         [1.9, 0, 0.3],
@@ -1102,3 +1102,60 @@ def test_an_axial_oxygen_can_close_a_germanium_chelate(gate, output, fault):
             compare()
     else:
         compare()
+
+
+@pytest.mark.parametrize("origin", [0.0, 1.73])
+@pytest.mark.parametrize("periods", [1, 2])
+def test_a_carbon_can_return_in_another_cell(gate, origin, periods):
+    """A ring at the upper length limit closes in either description."""
+    import crystal_checks as checks
+
+    first = np.array([1.87, 0, 0.5])
+    last = np.array([0, 1.3, 2.34])
+    repeat = last - first
+    middle = (first + last) / 2 + [0.31, 0.38, 0.05]
+    unit = np.array(
+        [
+            [0, 0, 0],
+            [0, 0, 2.34],
+            [0, 0, -1.8],
+            [0, 1.8, 0],
+            [-0.9, -1.55, 0],
+            first,
+            middle,
+        ]
+    )
+    positions = np.vstack([unit + k * repeat for k in range(periods)])
+    positions[:, 2] += origin
+    atoms = Atoms(
+        "GeO4C2" * periods,
+        positions,
+        cell=[[16, 0, 0], [0, 16, 0], periods * repeat],
+        pbc=True,
+    )
+    edges = []
+    for k in range(periods):
+        for a, b, step in [
+            (1, 0, 0),
+            (0, 2, 0),
+            (0, 3, 0),
+            (0, 4, 0),
+            (0, 5, 0),
+            (5, 6, 0),
+            (6, 5, 1),
+            (1, 5, 1),
+        ]:
+            image, next_cell = divmod(k + step, periods)
+            edges.append(
+                checks.bond(7 * k + a, 7 * next_cell + b, [0, 0, image])
+            )
+    built = SimpleNamespace(
+        bonds=np.array(edges)[:, :2], bond_images=np.array(edges)[:, 2:]
+    )
+    structure = checks.Structure(
+        atoms.cell.array,
+        list(atoms.symbols),
+        atoms.get_scaled_positions(wrap=False),
+    )
+    checks._lengths(atoms, edges, [])
+    checks.distances(structure, built)
