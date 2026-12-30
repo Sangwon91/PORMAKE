@@ -220,6 +220,12 @@ except for the fit of the nodes to the net. A custom scaler or locator, or
 `optimize_orientation=False`, switches this stage off, for the same reason as above.
 `settle=False` does so on request.
 
+For the crossing check, a sphere encloses both ends of a strand before and after it moves.
+`contacts.py` finds overlapping spheres in [batches](numerics.md#settling) of periodic images.
+`strands.py` follows each pair in its given image over the whole path. Two passages in opposite
+directions cancel only for that pair and image. A nonzero final count rules out the arrangement.
+Otherwise the search continues until all batches have been checked.
+
 Blocks that were cut from one crystal have halves of equal length at every bond, and fit
 together without any gap or bend. So `settling.py` first closes the joints alone, from the
 blocks and the scaled net. It keeps the result if

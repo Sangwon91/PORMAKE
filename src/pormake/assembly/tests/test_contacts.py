@@ -12,6 +12,7 @@ from pormake.assembly.contacts import (
     has_room,
     row_codes,
     total_overlap,
+    touching_batches,
     touching_pairs,
 )
 
@@ -168,6 +169,44 @@ def test_each_contact_can_be_listed_once(seed):
     back = [(j, i, -a, -b, -c) for i, j, a, b, c in once]
     assert once
     assert sorted(once + back) == sorted(pairs())
+
+
+def test_one_axis_can_exceed_the_range_of_browser_indices(monkeypatch):
+    # A cubic lattice described by an extremely skew basis. Only ask for
+    # the first batch, which includes the two coincident centers.
+    cell = 8 * np.eye(3)
+    cell[2, 0] = 8 * 2**34
+    positions = np.array([[0.0, 0, 0], [8 * 2**32, 0, 0]])
+    arange = np.arange
+
+    def bounded(*args, **kwargs):
+        assert abs(args[1] - args[0] if len(args) > 1 else args[0]) <= 8
+        return arange(*args, **kwargs)
+
+    monkeypatch.setattr(np, "arange", bounded)
+    batches = touching_batches(
+        positions, cell, np.ones(2), max_images=8, max_pairs=16
+    )
+    first, second, distances, images = next(batches)
+    rows = sorted(zip(first, second, distances, images.tolist(), strict=True))
+    assert rows == [(0, 1, 0, [-(2**32), 0, 0]), (1, 0, 0, [2**32, 0, 0])]
+
+
+@pytest.mark.parametrize(
+    "distance", [np.nextafter(2.0, 0), 2.0, np.nextafter(2.0, 3)]
+)
+def test_only_strict_overlap_counts_in_batches(distance):
+    positions = np.array([[0.0, 0, 0], [distance, 0, 0]])
+    batches = touching_batches(
+        positions, 8 * np.eye(3), np.ones(2), max_images=1, max_pairs=1
+    )
+    found = sorted(
+        (i, j, d)
+        for first, second, distances, _ in batches
+        for i, j, d in zip(first, second, distances, strict=True)
+    )
+    expected = [(0, 1, distance), (1, 0, distance)] if distance < 2 else []
+    assert found == expected
 
 
 def test_contacts_in_a_large_cell_include_neighbors_across_a_face():

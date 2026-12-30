@@ -6,15 +6,22 @@ same afterwards, but the nets would be linked in another way, which makes
 another material.
 """
 
+from collections.abc import Iterator
+
 import numpy as np
 from numpy.typing import NDArray
 
-from .contacts import row_codes, touching_pairs
+from .contacts import touching_batches
 from .moving_vectors import Arrangement
 from .rigid_blocks import RigidBlocks
 
 # In how many steps the way from one arrangement to the other is looked at.
 WAY_STEPS = 32
+
+# Independent limits on work held at once, never on the search itself.
+MAX_IMAGES = 16_384
+MAX_PAIRS = 524_288
+MAX_PASSAGES = 8_192
 
 # Strands closer to one plane than this (angstrom) are on neither side of each
 # other. Many are in one plane by symmetry.
@@ -51,22 +58,37 @@ def is_relinked(model: RigidBlocks, arrangement: Arrangement) -> bool:
     start, stop = (
         _strands(model, a) @ cell + beside for a in (model.placed, arrangement)
     )
-    first, second, images = _near_pairs(
-        np.concatenate([start, stop], axis=1), cell
-    )
+    ways = np.concatenate([start, stop], axis=1)
     owners = np.append(model.first[:, 0], model.second[:, 0])
-    pairs = np.column_stack([owners[first], owners[second], images])
-    codes, chained = _codes_of(pairs, _chained(model))
-    apart = ~np.isin(codes, chained)
-    first, second = first[apart], second[apart]
-    shifts = (images[apart] @ cell)[:, None]
+    chained = _keys(_chained(model))
+    for first, second, images in _near_pairs(ways, cell):
+        pairs = np.column_stack([owners[first], owners[second], images])
+        apart = np.flatnonzero(~np.isin(_keys(pairs), chained))
+        for lo in range(0, len(apart), MAX_PASSAGES):
+            take = apart[lo : lo + MAX_PASSAGES]
+            if _crossed(
+                start, stop, first[take], second[take], images[take] @ cell
+            ):
+                return True
+    return False
 
+
+def _crossed(
+    start: NDArray[np.float64],
+    stop: NDArray[np.float64],
+    first: NDArray[np.int64],
+    second: NDArray[np.int64],
+    translations: NDArray[np.float64],
+) -> bool:
+    """Count signed passages over the whole path of each pair and image."""
+    indices = np.stack([first, second])
+    before, after = start[indices], stop[indices]
     passages = np.zeros(len(first), dtype=int)
     heights = np.zeros(len(first))
     last = np.zeros((2, len(first), 2, 3))
     for t in np.linspace(0, 1, WAY_STEPS + 1):
-        strands = (1 - t) * start + t * stop
-        now = np.array([strands[first], strands[second] + shifts])
+        now = (1 - t) * before + t * after
+        now[1] += translations[:, None]
         height = _heights(*now)
         clear = np.abs(height) > SAME_PLANE
         changed = np.flatnonzero(clear & (height * heights < 0))
@@ -129,15 +151,18 @@ def _offsets(model: RigidBlocks) -> NDArray[np.float64]:
 
 def _near_pairs(
     ways: NDArray[np.float64], cell: NDArray[np.float64]
-) -> tuple[NDArray[np.int64], NDArray[np.int64], NDArray[np.int64]]:
-    """List the strands that can meet, from the ends of their ways."""
+) -> Iterator[tuple[NDArray[np.int64], NDArray[np.int64], NDArray[np.int64]]]:
+    """Yield the strands that can meet, from the ends of their ways."""
     middles = ways.mean(axis=1)
     radii = np.linalg.norm(ways - middles[:, None], axis=2).max(axis=1)
-    first, second, _, images = touching_pairs(middles, cell, radii)
-    # Every pair is listed in both directions. Keep one.
-    order = images @ np.array([1 << 20, 1 << 10, 1])
-    keep = (first < second) | ((first == second) & (order > 0))
-    return first[keep], second[keep], images[keep]
+    for first, second, _, images in touching_batches(
+        middles, cell, radii, max_images=MAX_IMAGES, max_pairs=MAX_PAIRS
+    ):
+        # Every pair is listed in both directions. Keep one.
+        order = images @ np.array([1 << 20, 1 << 10, 1], dtype=np.int64)
+        keep = (first < second) | ((first == second) & (order > 0))
+        if keep.any():
+            yield first[keep], second[keep], images[keep]
 
 
 def _chained(model: RigidBlocks) -> NDArray[np.int64]:
@@ -151,10 +176,13 @@ def _chained(model: RigidBlocks) -> NDArray[np.int64]:
     return np.vstack([joints, back, same])
 
 
-def _codes_of(*tables: NDArray[np.int64]) -> list[NDArray[np.int64]]:
-    """Return one integer for each row of some tables."""
-    codes = row_codes(np.vstack(tables))
-    return np.split(codes, np.cumsum([len(t) for t in tables[:-1]]))
+def _keys(pairs: NDArray[np.int64]) -> NDArray[np.void]:
+    """Treat two block numbers and three shifts as one 40-byte key.
+
+    Each batch can span different images. Comparing the five integers
+    directly also avoids overflow for large shifts in a skew cell.
+    """
+    return np.ascontiguousarray(pairs, dtype=np.int64).view("V40").ravel()
 
 
 def _heights(

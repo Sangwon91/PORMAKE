@@ -559,6 +559,10 @@ the older decomposer. Please check these points:
   blocks and the cell in the plane. The search determines the turns of
   the blocks independently.
 
+- Settling could run out of memory while checking whether two nets passed
+  through each other, especially in a skew cell. The check now examines
+  periodic images and pairs of strands in batches.
+
 - The [Handbook](docs/handbook/stable.md#how-they-are-measured) incorrectly
   said the development sample included files from `disorder_360`. The source
   correction leaves the recorded accuracy differences unchanged.
