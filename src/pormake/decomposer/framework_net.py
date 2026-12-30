@@ -6,6 +6,8 @@ from dataclasses import dataclass, field
 from functools import cached_property
 from typing import override
 
+import numpy as np
+
 from ..database import Database
 from ..database.net_identity import (
     Correspondence,
@@ -229,7 +231,21 @@ class FrameworkNet(NamedNet):
 
     @cached_property
     def _own_choice(self) -> BlocksByType:
-        return choose_on_crystal(self._geometry, *self._placed_units)
+        """Keep the counts of unlike linkers that share projected directions."""
+        vertices, edges = self._placed_units
+        topology = self._geometry
+        if (
+            self.has_rods
+            and all(unit.is_periodic for unit in vertices)
+            and None not in edges
+            and len({unit.family for unit in edges if unit is not None}) > 1
+        ):
+            counts = np.zeros(topology.n_slots, dtype=np.int64)
+            counts[topology.edge_indices] = [
+                len(bundle) for bundle in self._shrunk.bundles
+            ]
+            topology.atoms.set_array("pormake_linkers", counts)
+        return choose_on_crystal(topology, vertices, edges)
 
     @cached_property
     def _geometry(self) -> Topology:

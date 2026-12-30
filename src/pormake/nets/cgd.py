@@ -276,6 +276,10 @@ def format_cgd(net: NetDescription) -> str:
     ]
     if net.slot_types:
         lines.append("  # PORMAKE_TYPES " + " ".join(map(str, net.slot_types)))
+    if net.linker_counts:
+        lines.append(
+            "  # PORMAKE_LINKERS " + " ".join(map(str, net.linker_counts))
+        )
     if net.periodicity < 3:
         lines.append(f"  PERIODICITY {net.periodicity}")
     lines += [
@@ -351,21 +355,25 @@ def _read_types(
     record: _Record | None, raw: str, source: str, number: int
 ) -> None:
     """Read only our own full-line comment, within its CRYSTAL record."""
-    if record is not None and raw.lstrip().startswith("# PORMAKE_TYPES "):
-        record.add(
-            "PORMAKE_TYPES", _Line(tuple(raw.split()[2:]), source, number)
-        )
+    if record is None or not raw.lstrip().startswith("# PORMAKE_"):
+        return
+    _, key, *values = raw.split()
+    match key:
+        case "PORMAKE_TYPES" | "PORMAKE_LINKERS":
+            if not values:
+                raise _Line((), source, number).error(f"empty {key}")
+            record.add(key, _Line(tuple(values), source, number))
 
 
-def _slot_types(record: _Record) -> tuple[int, ...]:
-    """Read signed slot numbers, leaving ordinary files unchanged."""
-    line = record.optional("PORMAKE_TYPES")
+def _numbers(record: _Record, key: str) -> tuple[int, ...]:
+    """Read a list of integers from an optional PORMAKE comment."""
+    line = record.optional(key)
     if line is None:
         return ()
     try:
         return tuple(map(int, line.values))
     except ValueError as error:
-        raise line.error("expected integer slot types") from error
+        raise line.error(f"expected integers in {key}") from error
 
 
 def _tokenize(line: str) -> list[str]:
@@ -407,7 +415,8 @@ def _net(record: _Record) -> NetDescription:
         ),
         nearest_neighbors=not edges,
         source=f"{record.start.source}:{record.start.number}",
-        slot_types=_slot_types(record),
+        slot_types=_numbers(record, "PORMAKE_TYPES"),
+        linker_counts=_numbers(record, "PORMAKE_LINKERS"),
     )
 
 

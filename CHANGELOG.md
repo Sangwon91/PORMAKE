@@ -549,6 +549,11 @@ the older decomposer. Please check these points:
 
 ### Fixed
 
+- Rebuilding by type could swap the numbers of two linkers between parallel rods.
+  A crystal net with different linker families and no direct edges now keeps the
+  number per edge and period. `Topology.write_cgd` saves the optional
+  `NetDescription.linker_counts` in a `PORMAKE_LINKERS` comment.
+
 - The independent crystal check no longer reports a fifth Ge–O contact as impossible
   when it closes a five-membered ring with the [geometry of FJ-19](docs/handbook/stable.md#how-they-are-measured).
 

@@ -531,12 +531,15 @@ def test_write_cif_with_more_types_than_elements(database, tmp_path):
     assert {row.split()[1] for row in atoms} <= set(chemical_symbols[1:])
 
 
-def test_a_pickled_net_from_before_the_type_comment(database, monkeypatch):
+@pytest.mark.parametrize("missing", [1, 2])
+def test_a_pickled_net_from_before_the_comments(database, monkeypatch, missing):
     """A saved database can still supply the descriptions of known nets."""
     net = make_topology(database, "pcu").net
     cls = type(net)
     state = cls.__getstate__
-    monkeypatch.setattr(cls, "__getstate__", lambda self: state(self)[:-1])
+    monkeypatch.setattr(
+        cls, "__getstate__", lambda self: state(self)[:-missing]
+    )
     saved = pickle.dumps(net)
     again = Topology.from_net(pickle.loads(saved))
     assert again.node_types.tolist() == [0, -1, -1, -1]

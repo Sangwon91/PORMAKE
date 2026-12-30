@@ -16,6 +16,7 @@ from pormake.decomposer.cutting import Cuts
 from pormake.decomposer.network import find_network
 from pormake.decomposer.proof import SETTLED
 from pormake.decomposer.rods import build_rods, shrink
+from pormake.nets.net import NetFormatError
 
 FRAMEWORKS = {
     "mof74": ("hcb", "Zn-MOF-74", "dobdc-ring"),
@@ -297,3 +298,49 @@ def test_conflicting_bond_types_in_a_repeated_cell_are_reported(build):
     larger.bond_types[0] = "T"
     parts = pm.decompose(larger, bonds="file")
     assert any("bond types" in text for text in parts.warnings)
+
+
+@pytest.mark.parametrize("length", [5, 7])
+@pytest.mark.parametrize("centers", ["CN", "NC", "CC"])
+def test_mixed_linkers_keep_their_counts_per_rod_period(
+    tmp_path, centers, length
+):
+    """A single bridge along a and a pair along b keep their middle atoms."""
+    # A Zn–O rod repeats every 12 Å. The three Zn atoms have one
+    # bridge on either side, along b at 0 and 4 Å and along a at 8 Å.
+    span = 4 + 1.5 * (length + 1)
+    positions = [[0.0, 0.0, 2.0 * i] for i in range(6)]
+    elements = ["Zn", "O"] * 3
+    for axis, z in [(0, 8), (1, 0), (1, 4)]:
+        for k in range(length + 2):
+            point = [0.0, 0.0, float(z)]
+            point[axis] = 2 + 1.5 * k
+            positions.append(point)
+            elements.append(centers[axis] if 2 * k == length + 1 else "C")
+    atoms = ase.Atoms(elements, positions, cell=[span, span, 12], pbc=True)
+    parts = pm.decompose(atoms)
+    expected = Counter(elements)
+    assert Counter(parts.build().atoms.symbols) == expected
+    choice = parts.net.blocks_by_type
+    path = tmp_path / "layer.cgd"
+    choice.topology.write_cgd(path)
+    for net in (choice.topology, pm.Topology(path)):
+        built = pm.PeriodicBuilder().build_by_type(
+            net, choice.node_bbs, choice.edge_bbs
+        )
+        assert Counter(built.atoms.symbols) == expected
+
+
+@pytest.mark.parametrize("counts", ["1", "1 0", "1 -2", "2 x", "1 2 3"])
+def test_bad_linker_counts_cannot_change_a_layer(layer, tmp_path, counts):
+    """Each edge needs a positive whole number of linkers per period."""
+    path = tmp_path / "layer.cgd"
+    layer("sql").write_cgd(path)
+    text = path.read_text()
+    path.write_text(
+        text.replace(
+            "# PORMAKE_TYPES", f"# PORMAKE_LINKERS {counts}\n  # PORMAKE_TYPES"
+        )
+    )
+    with pytest.raises(NetFormatError, match="PORMAKE_LINKERS"):
+        pm.Topology(path)

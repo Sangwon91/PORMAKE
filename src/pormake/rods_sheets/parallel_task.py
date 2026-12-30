@@ -134,6 +134,19 @@ class ParallelTask:
         return {i: turns.orientations for i, turns in self.turns.items()}
 
 
+def slot_labels(topology: Topology, bbs: Sequence[Block | None]) -> list[int]:
+    """A translation may identify slots only if their bundle sizes agree."""
+    labels = number_blocks(bbs)
+    counts = topology.atoms.arrays.get("pormake_linkers")
+    if counts is None:
+        return labels
+    kinds: dict[tuple[int, int], int] = {}
+    return [
+        kinds.setdefault(pair, len(kinds))
+        for pair in zip(labels, counts.tolist(), strict=True)
+    ]
+
+
 def make_task(
     topology: Topology,
     bbs: Sequence[Block | None],
@@ -165,7 +178,7 @@ def make_task(
 
     # Each layer of the net stands for a period of the blocks. Only the
     # first is arranged, and its slots stand for those of all.
-    repetition = describe_repetition(topology, number_blocks(bbs))
+    repetition = describe_repetition(topology, slot_labels(topology, bbs))
     periods, layers = count_layers(repetition, block_axes)
     slots = {(i, 0): i for i in range(topology.n_slots)}
     if layers is not None:

@@ -219,7 +219,17 @@ def _join(
         )
         return [joints[:MAX_JOINTS] for joints in found]
 
-    return dict(zip(pairs, task.shared.joints(keys, find), strict=True))
+    options = dict(zip(pairs, task.shared.joints(keys, find), strict=True))
+    counts = task.topology.atoms.arrays.get("pormake_linkers")
+    if counts is not None:
+        # The two ends must already agree to form a joint. Filter the
+        # choices on this edge without changing shared joints of other edges.
+        required = int(counts[edge.slot]) * task.linkers[edge.slot].size
+        poses = task.poses[i]
+        for pair in pairs:
+            if len(poses[pair[0]].ports[start]) != required:
+                options[pair] = []
+    return options
 
 
 def _raise_unpaired(task: ParallelTask, edges: list[Edge]) -> NoReturn:
@@ -242,6 +252,13 @@ def _raise_unpaired(task: ParallelTask, edges: list[Edge]) -> NoReturn:
                 f"a linker with {size} connection points needs equal "
                 f"multiples of {size // 2}"
             )
+    required = task.topology.atoms.arrays.get("pormake_linkers")
+    if required is not None:
+        slots = {edge.slot: int(required[edge.slot]) for edge in edges}
+        raise PeriodicBuildError(
+            f"No arrangement fits the linker counts per period on edge slots {slots}. "
+            "Check the connection points of the rods or sheets and the linkers."
+        )
     names = [task.linker_bbs[edge.slot] for edge in edges]
     raise PeriodicBuildError(
         "no arrangement pairs up all connection points on the edge slots "

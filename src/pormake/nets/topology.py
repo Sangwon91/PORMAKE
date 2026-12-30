@@ -347,7 +347,8 @@ class Topology(NetSlots):
         """Write the net to a ``.cgd`` file, which ``Topology`` reads.
 
         All nodes and edges are listed, without symmetry. Reading the file
-        restores the types and classes from a PORMAKE_TYPES comment. Slot
+        restores the types and classes from a PORMAKE_TYPES comment and
+        any linker counts per period from PORMAKE_LINKERS. Slot
         indices of a supercell change when written and read back, because all
         nodes are listed before all edges.
 
@@ -372,8 +373,13 @@ class Topology(NetSlots):
             self.periodicity,
         )
         order = np.concatenate((self.node_indices, self.edge_indices))
+        counts = self.atoms.arrays.get("pormake_linkers")
         net = dataclasses.replace(
-            net, slot_types=tuple(self.node_types[order].tolist())
+            net,
+            slot_types=tuple(self.node_types[order].tolist()),
+            linker_counts=()
+            if counts is None
+            else tuple(counts[self.edge_indices].tolist()),
         )
         path = Path(filename)
         if path.suffix.lower() != ".cgd":
@@ -624,6 +630,17 @@ def _slots_of(net: NetDescription) -> tuple[ase.Atoms, NeighborList]:
 
     if net.slot_types:
         _restore_types(net, atoms, ends)
+    if net.linker_counts:
+        if (
+            net.periodicity == 3
+            or len(net.linker_counts) != n_edges
+            or any(not 1 <= n <= 2**31 - 1 for n in net.linker_counts)
+        ):
+            raise NetFormatError(f"net {net.name}: invalid PORMAKE_LINKERS")
+        atoms.new_array(
+            "pormake_linkers",
+            np.array([0] * n_nodes + list(net.linker_counts), dtype=np.int64),
+        )
     _lift_from_faces(atoms)
 
     half = 0.5 * vectors @ expanded.cell
