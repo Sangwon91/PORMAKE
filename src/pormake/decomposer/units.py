@@ -24,7 +24,7 @@ from .crystal import Crystal
 from .cutting import Cuts
 from .elements import HYDROGEN, formula, is_metal
 from .graph import HOME, BondGraph, Cell, Piece, add, reduce_cell, subtract
-from .matching import Colors, Placement, Shape, superpose
+from .matching import Colors, Placement, Shape, isomorphism, superpose
 
 # Copies of a unit of which some atom except hydrogen is farther than this
 # (angstrom) from its counterpart, after they were laid on top of each other, have
@@ -455,6 +455,17 @@ def shape_of(
         midpoints = np.zeros((max(groups) + 1, 3))
         np.add.at(midpoints, list(groups), points)
         points = list(midpoints / np.bincount(groups)[:, None])
+    images = None
+    if fragment.rank:
+        # The fragment already places each atom in one cell. Only the remaining
+        # translation belongs to the bond. Each point lies beside its anchor.
+        cells = np.array(fragment.cells)
+        i, j = np.array(bonds[: len(inner)], dtype=int).reshape(-1, 2).T
+        shifts = cells[i] + crystal.bond_images[inner] - cells[j]
+        images = np.zeros((len(bonds), fragment.rank), dtype=int)
+        images[: len(inner)] = np.rint(
+            shifts @ np.linalg.pinv(np.array(fragment.lattice))
+        )
     return Shape(
         np.append(crystal.atoms.numbers[atoms], [0] * len(points)),
         np.vstack([positions, *points]),
@@ -464,6 +475,7 @@ def shape_of(
         types=_types_of(
             crystal, bonds, [*inner, *(end.bond for end in fragment.ends)]
         ),
+        images=images,
     )
 
 
@@ -531,7 +543,9 @@ def block_of(
     cell[pbc] = shape.lattice
     atoms.set_cell(cell)
     atoms.set_pbc(pbc)
-    return PeriodicBlock.from_atoms(atoms, name, bonds, shape.types)
+    return PeriodicBlock.from_atoms(
+        atoms, name, bonds, shape.types, bond_images=shape.images
+    )
 
 
 def _partners(
@@ -597,12 +611,19 @@ def find_units(
         kinds = _kinds(crystal, part)
         for f, fragment in enumerate(part.fragments):
             shape = colors.paint(shape_of(crystal, fragment))
-            key = kinds[f], len(part.neighbors[f]), shape.signature
+            key = (
+                kinds[f],
+                len(part.neighbors[f]),
+                shape.signature,
+                len(shape.lattice),
+                len(shape.bonds),
+            )
             groups[key].append((p, f, shape, fragment.atoms))
 
     families = [
-        (kind, copies[0][2], list(sort_by_shape(copies)))
+        (kind, reference, shapes)
         for (kind, *_), copies in groups.items()
+        for reference, shapes in _families(copies)
     ]
     families.sort(
         key=lambda entry: (
@@ -613,7 +634,11 @@ def find_units(
             # What is left must not depend on the order of the atoms.
             formula(entry[1].numbers),
             -sum(len(members) for _, members in entry[2]),
-            entry[1].extent,
+            # Do not let roundoff in the sum of distances decide a tie.
+            round(entry[1].extent, 7),
+            len(entry[1].bonds),
+            _metal_groups(entry[1]),
+            _bond_order_key(entry[1]),
         )
     )
     cut = {end.bond for part in parts for f in part.fragments for end in f.ends}
@@ -651,6 +676,97 @@ def find_units(
     return units
 
 
+type _Conformation = tuple[Shape, list[Member]]
+
+
+def _metal_groups(shape: Shape) -> list[int]:
+    """Put larger connected groups of metals first when unit sizes tie."""
+    metals = [i for i, n in enumerate(shape.numbers.tolist()) if is_metal(n)]
+    if len(metals) < 2:
+        return []
+    # Only connectivity inside one unit matters here. The lengths below
+    # distinguish bonds that reach different images of the same atom.
+    graph = BondGraph(
+        len(shape.numbers), shape.bonds, [HOME] * len(shape.bonds)
+    )
+    return sorted(-len(piece.cells) for piece in graph.pieces(metals))
+
+
+def _bond_order_key(shape: Shape) -> list[tuple[int, int, int, float]]:
+    """Break ties in size by the elements, common neighbors and lengths of bonds."""
+    near: list[set[int]] = [set() for _ in shape.numbers]
+    for i, j in shape.bonds:
+        near[i].add(j)
+        near[j].add(i)
+    first, second = np.array(shape.bonds, dtype=int).reshape(-1, 2).T
+    vectors = shape.positions[second] - shape.positions[first]
+    if shape.images is not None:
+        vectors += shape.images @ shape.lattice
+    lengths = np.linalg.norm(vectors, axis=1).round(7).tolist()
+    numbers = shape.numbers.tolist()
+    return sorted(
+        (
+            min(numbers[i], numbers[j]),
+            max(numbers[i], numbers[j]),
+            len(near[i] & near[j]),
+            length,
+        )
+        for (i, j), length in zip(shape.bonds, lengths, strict=True)
+    )
+
+
+def _families(
+    copies: list[_Copy],
+) -> Iterator[tuple[Shape, list[_Conformation]]]:
+    """Allow substitution of conformations only after matching their graphs."""
+    families: list[list[_Conformation]] = []
+    for shape, members in sort_by_shape(copies):
+        for family in families:
+            if _same_graph(family[0][0], shape):
+                family.append((shape, members))
+                break
+        else:
+            families.append([(shape, members)])
+    for family in families:
+        # Keep the original ordering key when the signature sufficed.
+        yield copies[0][2] if len(families) == 1 else family[0][0], family
+
+
+def _same_graph(a: Shape, b: Shape) -> bool:
+    """Check real bonds as well as the neighbors used for recognition.
+
+    A graph on one period cannot establish correspondence of the images.
+    For rods and sheets try the placements found by superposition, allowing
+    different conformations but still requiring every bond image to match.
+    """
+    if len(a.lattice) != len(b.lattice) or len(a.bonds) != len(b.bonds):
+        return False
+    if len(a.lattice):
+        return (
+            a.images is not None
+            and b.images is not None
+            and lay_on(a, b, within=np.inf, for_rebuild=True) is not None
+        )
+
+    def counts(shape: Shape) -> list[Counter[int]]:
+        near = [Counter[int]() for _ in shape.numbers]
+        for i, j in shape.bonds:
+            near[i][j] += 1
+            near[j][i] += 1
+        return near
+
+    first, second = counts(a), counts(b)
+
+    def agrees(i: int, j: int, known: Mapping[int, int]) -> bool:
+        # Check each pair when its second end is assigned. Equal totals and
+        # a bijection then leave no extra bonds in the other shape.
+        return first[i][i] == second[j][j] and all(
+            second[j][known[k]] == n for k, n in first[i].items() if k in known
+        )
+
+    return isomorphism(a, b, agrees=agrees) is not None
+
+
 def _letters(k: int) -> str:
     """Return a, b, ..., z, aa, ab and so on."""
     text = ""
@@ -678,9 +794,7 @@ def _kinds(crystal: Crystal, part: Part) -> list[UnitKind]:
     return ["node"] * len(kinds)
 
 
-def sort_by_shape(
-    copies: Iterable[_Copy],
-) -> Iterator[tuple[Shape, list[Member]]]:
+def sort_by_shape(copies: Iterable[_Copy]) -> Iterator[_Conformation]:
     """Lay equal fragments on top of each other and pick one for all.
 
     The result depends on the shapes alone, not on the order of the copies. The
@@ -758,7 +872,7 @@ def _lay_on(
     for copy in copies:
         if copy is chosen:
             continue
-        placement = lay_on(reference, copy[2])
+        placement = lay_on(reference, copy[2], for_rebuild=True)
         if placement is not None:
             placed.append((copy, placement))
         else:
@@ -767,7 +881,11 @@ def _lay_on(
 
 
 def lay_on(
-    shape: Shape, other: Shape, within: float = SAME_SHAPE
+    shape: Shape,
+    other: Shape,
+    within: float = SAME_SHAPE,
+    *,
+    for_rebuild: bool = False,
 ) -> Placement | None:
     """Lay a unit on another one of the same shape.
 
@@ -779,6 +897,9 @@ def lay_on(
         Largest distance of corresponding atoms (angstrom). Hydrogen atoms may
         be up to 1 angstrom apart in any case, and connection points up to
         ``SAME_ENDS`` if the other atoms are enough to tell the shape.
+    for_rebuild : bool, optional
+        Require the actual bonds and their images as well as the neighbors
+        used for library lookup and exchanges.
 
     Returns
     -------
@@ -790,20 +911,66 @@ def lay_on(
     ends = shape.numbers == 0
     if (np.isfinite(limits) & ~ends).sum() >= _ATOMS_WITH_SHAPE:
         limits[ends] = max(within, SAME_ENDS)
+
+    def accepts(placement: Placement) -> bool:
+        order = placement.order.tolist()
+        return _keeps_neighbors(shape, other, order) and _keeps_bonds(
+            shape, other, placement
+        )
+
     good = [
         placement
-        for placement in superpose(shape, other)
+        for placement in superpose(
+            shape, other, accepts=accepts if for_rebuild else None
+        )
         if placement is not None
         and (placement.distances <= limits).all()
-        and _keeps_bonds(shape, other, placement.order.tolist())
+        and (
+            for_rebuild
+            or _keeps_neighbors(shape, other, placement.order.tolist())
+        )
     ]
     # Prefer a rotation unless the mirror image fits clearly better.
     return min(good, key=lambda p: p.rmsd + 0.02 * p.is_mirrored, default=None)
 
 
-def _keeps_bonds(a: Shape, b: Shape, order: Sequence[int]) -> bool:
-    """Return whether corresponding atoms have corresponding neighbors."""
+def _keeps_neighbors(a: Shape, b: Shape, order: Sequence[int]) -> bool:
+    """Match the neighbors used for recognition, including ties."""
     return all(
         sorted(order[j] for j in near) == sorted(b.neighbors[order[i]])
         for i, near in enumerate(a.neighbors)
     )
+
+
+def _keeps_bonds(a: Shape, b: Shape, placement: Placement) -> bool:
+    """Compare undirected bonds with multiplicity, independently of labels and ties."""
+    order = placement.order
+    if a.images is None or b.images is None:
+        return a.images is b.images and Counter(
+            tuple(sorted((order[i], order[j]))) for i, j in a.bonds
+        ) == Counter(tuple(sorted(pair)) for pair in b.bonds)
+
+    # Express a's periods in b's basis. Each atom can also land an integer
+    # number of periods away from its counterpart, changing the bond image.
+    inverse = np.linalg.pinv(b.lattice)
+    periods = np.rint(a.lattice @ placement.matrix @ inverse).astype(int)
+    if (
+        periods.shape[0] != periods.shape[1]
+        or abs(round(np.linalg.det(periods))) != 1
+    ):
+        return False
+    gaps = a.positions @ placement.matrix + placement.shift - b.positions[order]
+    steps = np.rint(gaps @ inverse).astype(int)
+    pairs = np.array(a.bonds, dtype=int).reshape(-1, 2)
+    i, j = pairs.T
+    images = a.images @ periods + steps[j] - steps[i]
+
+    def edges(
+        pairs: NDArray[np.int64], shifts: NDArray[np.int64]
+    ) -> Counter[tuple[int, int, tuple[int, ...]]]:
+        return Counter(
+            min((x, y, tuple(s)), (y, x, tuple(-n for n in s)))
+            for (x, y), s in zip(pairs.tolist(), shifts.tolist(), strict=True)
+        )
+
+    return edges(order[pairs], images) == edges(np.array(b.bonds), b.images)

@@ -203,37 +203,33 @@ The [third and fourth samples](../../tests/data/samples/README.md#the-third-and-
 both failed limit 1. That assessment stopped at step 4. Use the earlier
 files for diagnosis and regression checks only. Both original counts stand.
 
-[Decision 0017](../adr/0017-fifth-sample.md) permits one new assessment of 1.0.0.
-For the fifth sample the curators fixed 950 MOFs and 89 COFs, the full eligible
-COF collection after a further search. The original target was 250 COFs.
-The number of allowed serious defects remains zero. The MOF accuracy comparison
-still uses all 1,000 development MOFs and the five-point limit.
+[Decision 0017](../adr/0017-fifth-sample.md) allowed one assessment of 1.0.0
+with 950 MOFs and 89 COFs. The curators used every eligible COF they found
+in a further search. The original target was 250 COFs. The decision kept
+the zero-defect limit and the five-point accuracy limit.
 
-Independent curators keep the paper data separate. Exclude compounds and
+On `422d9cf7`, limits 3–8 passed before the custodian opened the sample.
+The [fifth sample](../../tests/data/samples/README.md#the-fifth-sample)
+then failed both limits 1 and 2. Three unseen MOFs had serious defects.
+The accuracy gap was 12.26 percentage points after adjustment for the
+kinds of building blocks. Neither the tester rounds nor publication followed.
+
+Keep all three measurements for diagnosis only. The crystal command refuses
+the fifth sample even in a fresh folder. The release check rejects its
+results even if someone supplies passing values. The original rules still
+apply when reading the historical reports.
+
+For any new plan, keep the paper data separate. Exclude compounds and
 equivalent structures used in samples, development, tests and investigations,
-even under other names. Record access, provenance, selection, exclusions and
-counts. Compare size, chemistry, disorder and solvent treatment with development.
-The [sample history](../../tests/data/samples/README.md#the-fifth-sample) records
-the commitments. The files stay with the curator.
+even under other names. Independent curators record access, provenance,
+selection, exclusions and counts. Compare size, chemistry, disorder and
+solvent treatment with development. Fix the commitments before measuring.
+The files stay with the curator.
 
-Freeze one commit after review and run limits 3–8. Only if they all pass on that
-commit may the custodian open the fifth sample for limits 1 and 2.
-
-```bash
-make stable ARGS="crystals --sample fifth --final --data DATA --sealed SEALED --out FOLDER"
-```
-
-`DATA` holds the development files. `SEALED` holds the two manifests and the
-corresponding CIFs. `FOLDER` holds the six passing outcomes. The command checks
-the commitments and file contents before building. It records the first opening
-in the sealed directory. After an interruption, use the same command, journal,
-environment and commit. A completed run cannot be repeated there.
-
-Report the raw and adjusted differences, counts, refusals, exclusions and
+Report raw and adjusted differences, counts, refusals, exclusions and
 uncertainty by material class. For COFs also report results by evidence type
-and the effect of grouping by paper. Shared papers, the smaller COF sample and source
-differences limit the conclusions. Stop on failure. Earlier results do not count
-toward the new assessment. Tester and publication requirements are unchanged.
+and the effect of grouping by paper. Keep the original journal, environment
+and commit after an interruption. Earlier results cannot qualify a new commit.
 
 ## The procedure
 
@@ -244,7 +240,7 @@ toward the new assessment. Tester and publication requirements are unchanged.
    correcting it. A new commit needs its own measurements.
 4. **Stop** when no independent sample remains or testers still find a serious defect in
    the fifth round. The version is not stable. Before another assessment, review a new plan.
-   Both original samples are now [retired](#after-the-fourth-sample).
+   The third, fourth and fifth samples are [retired](#after-the-fourth-sample).
 5. **Record.** `make stable-report` writes `docs/releases/` with every value, commit and command.
    This changes no file of the package, so what was measured stays valid.
 6. **Publish** a candidate, `1.0.0rc1`, only to measure 9, and let a project that depends on
@@ -254,7 +250,7 @@ toward the new assessment. Tester and publication requirements are unchanged.
 `make release-check`, which runs before anything goes to PyPI, refuses a version if a limit was not
 measured, was missed, or was measured with other files of the package than those in the tag. Keep each
 assessment's rules fixed from the first measurement. The fifth sample exception
-applies only to 1.0.0 and its candidates.
+ended with that assessment.
 
 | Version | Limits it needs |
 | --- | --- |

@@ -261,7 +261,7 @@
 "PeriodicBlock.connection_point_indices": ["attribute"],
 "PeriodicBlock.connection_points": ["attribute"],
 "PeriodicBlock.copy": [],
-"PeriodicBlock.from_atoms": ["atoms", "name", "bonds=None", "bond_types=None", "*", "as_it_lies=False", "may_be_open=False"],
+"PeriodicBlock.from_atoms": ["atoms", "name", "bonds=None", "bond_types=None", "*", "as_it_lies=False", "bond_images=None", "may_be_open=False"],
 "PeriodicBlock.is_chiral": ["attribute"],
 "PeriodicBlock.lattice": ["attribute"],
 "PeriodicBlock.n_atoms": ["attribute"],

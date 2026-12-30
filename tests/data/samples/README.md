@@ -26,6 +26,7 @@ something because of one of them all the same, add it to this table:
 | Second | 15 of the MOFs were in the half of the rods and sheets that served the development, and 9 are in `rods-test.txt`. 5 others have a name that begins like that of a crystal of the development | Nothing |
 | Third | Nothing | Measured on `9818ca0a`. Reports on 18 MOFs and 3 COFs led to corrections in [#221](https://github.com/Sangwon91/PORMAKE/pull/221). |
 | Fourth | Nothing | Measured on `aca2c84b`. Reports on 15 MOFs prompted an investigation. `PUNSOH` led to preserving linker counts by type. `OJAZOP` led to checking the geometry of long Ge–O contacts. `PUWDAM` and `XANKOO` led to retaining supported oxygen donors when competing carbon sites screen them. The original `KUSQUM` model exposed a short C–N bond lost after a disorder choice. `NUYNAY` prompted a check for carboxylate bridges. |
+| Fifth | No overlap found in the available records | Measured on `422d9cf7`. Three affected MOFs prompted investigation of carbon overlap, cobalt connectivity and memory use. Layers of rods prompted a separate check of reconstruction. |
 | Rods | 10 were among the 300 MOFs that served the development of `decompose`. 28 have a name that begins like that of a crystal of the development | `YOMVIG`: an internal error where two rods have the same middle (#96) |
 
 Programs read all crystals of both sets during the development, and what failed was counted by
@@ -55,10 +56,35 @@ another independent set of 950 MOFs and 250 COFs.
 
 ## The fifth sample
 
-[Decision 0017](../../../docs/adr/0017-fifth-sample.md) applies only to this
+**Retired on 31 December 2026.** The assessment on `422d9cf7` failed
+[limits 1 and 2](../../../docs/handbook/stable.md#the-limits).
+All 2,039 crystals counted. Keep these results even if a later change
+corrects a defect in PORMAKE or in the checks.
+
+| Group | Serious defects | Within 0.5 Å |
+| --- | --- | --- |
+| Unseen MOFs | 3/950 | 593/950 (62.42%) |
+| COFs | 0/89 | 32/89 (35.96%) |
+| Development MOFs | 0/1,000 | 735/1,000 (73.50%) |
+
+Two MOFs showed an overlap between carbon atoms and a discrepancy in Co–Co
+connectivity, respectively. The worker for a third MOF exceeded 4 GiB. The MOF
+accuracy difference was 11.08 percentage points before adjustment and 12.26
+afterwards (approximate 95% interval 8.22 to 16.23 points). In the connectivity
+screen, 162 of 385 two-dimensional MOFs and 431 of 565 three-dimensional MOFs
+met the distance target. Only three development MOFs were classified as
+two-dimensional. This limits comparisons within that group.
+
+Of the COFs, one of seven refinement models and 31 of 82 powder-supported
+models met the distance target. Giving each paper equal weight gives 41.77%.
+Omitting each paper in turn gives a range from 32.94% to 38.55%.
+With zero defects among 89 COFs, the 95% Wilson interval is 0 to 4.14%
+if structures are independent. Several came from the same paper.
+
+[Decision 0017](../../../docs/adr/0017-fifth-sample.md) applied only to this
 assessment of 1.0.0. The independent curators kept individual names and
 coordinates private. The commitments in [limits.py](../../../.github/scripts/stable/limits.py)
-identify the complete sample before any PORMAKE results are seen.
+identified the complete sample before the first measurement.
 
 Each of `mofs.sha256` and `cofs.sha256` lists a SHA-256 digest in lower-case
 hexadecimal, two spaces and the relative path `mofs/DIGEST.cif` or

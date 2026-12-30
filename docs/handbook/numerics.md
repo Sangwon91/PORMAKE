@@ -372,6 +372,7 @@ derivative.
 | `MAX_PLACES` | 48 | `src/pormake/assembly/settling.py` | A symmetry can be kept in several places of a net, such as along each diagonal of a cube. This many are compared at most; limits time |
 | `SAME_PLACE` | 0.01 | `src/pormake/assembly/settling.py` | Two such places are the same for the blocks if the roots of their strains differ by less than this fraction of the root of `SAME_STRAIN`. For most blocks all are, and nothing more is calculated |
 | `WAY_STEPS` | 32 | `src/pormake/assembly/strands.py` | In how many steps the way of the blocks is looked at, to see whether two nets passed through each other |
+| `MAX_IMAGES`, `MAX_PAIRS`, `MAX_PASSAGES` | 16384, 524288, 8192 | `src/pormake/assembly/strands.py` | Batch sizes for the crossing check. A skew cell can put millions of images within reach of its faces. Bound the rows while expanding each axis, then the product of the two tree sizes in case every pair overlaps. Keep the path of fewer pairs at once because each needs both strands at two times. |
 | `SAME_PLANE` | 1e-6 | `src/pormake/assembly/strands.py` | Two bonds that are this close (ångström) to one plane are on neither side of each other. Symmetry puts many there |
 | `END_OFFSET` | 1e-3 | `src/pormake/assembly/strands.py` | By symmetry, two such bonds can also end in one place, and small errors would tell whether they passed each other. So all ends are moved by up to this (ångström), in the same way before and after |
 

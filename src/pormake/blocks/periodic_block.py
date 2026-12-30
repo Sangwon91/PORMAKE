@@ -49,12 +49,12 @@ from ..platform.input_checks import (
     read_bonds,
     read_turn,
 )
+from . import bond_checks
 from .block_file import (
     read_building_block_xyz,
     read_lattice,
     write_building_block_xyz,
 )
-from .bond_checks import warn_about_long_bonds, warn_about_unbonded_atoms
 from .building_block import BuildingBlock, Caps, number_caps
 from .metals import MAX_METAL_BOND, METAL_BOND_SCALE, METAL_LIKE, is_metal
 from .partners import PARTNERS, remember, surroundings
@@ -157,6 +157,7 @@ class PeriodicBlock:
         *,
         may_be_open: bool = False,
         as_it_lies: bool = False,
+        bond_images: ArrayLike | None = None,
     ) -> Self:
         """Make a block from atoms instead of a file.
 
@@ -178,6 +179,10 @@ class PeriodicBlock:
             Whether to keep the rod or sheet in its current orientation, used
             for blocks already placed in a framework. By default it is aligned
             with the coordinate axes.
+        bond_images : array_like of int, optional
+            Translation of the second atom in each given bond, in periods of
+            the rod or sheet. Give one column for rods and two for sheets.
+            By default the nearest images are used, as in an XYZ file.
 
         Returns
         -------
@@ -187,7 +192,13 @@ class PeriodicBlock:
         check_atoms(atoms)
         block = cls.__new__(cls)
         block._set(
-            name, atoms.copy(), bonds, bond_types, may_be_open, as_it_lies
+            name,
+            atoms.copy(),
+            bonds,
+            bond_types,
+            may_be_open,
+            as_it_lies,
+            bond_images,
         )
         return block
 
@@ -199,6 +210,7 @@ class PeriodicBlock:
         bond_types: Sequence[str] | None,
         may_be_open: bool = False,
         as_it_lies: bool = False,
+        images: ArrayLike | None = None,
     ) -> None:
         """Bring ``atoms`` into the standard orientation and find bonds."""
         self.name = name
@@ -211,11 +223,9 @@ class PeriodicBlock:
         lattice = atoms.cell.array[atoms.pbc]
         if np.linalg.matrix_rank(lattice, tol=1e-3) < len(lattice):
             raise ValueError(f"{name}: the lattice vectors vanish or coincide")
-        if as_it_lies:
-            pass
-        elif atoms.pbc[2]:
+        if not as_it_lies and atoms.pbc[2]:
             atoms.rotate(lattice[0], "z", rotate_cell=True)
-        else:
+        elif not as_it_lies:
             atoms.rotate(np.cross(*lattice), "z", rotate_cell=True)
             atoms.rotate(cell_of(atoms)[0], "x", rotate_cell=True)
         cell = atoms.cell.array.copy()
@@ -227,13 +237,18 @@ class PeriodicBlock:
 
         self.connection_point_indices = np.flatnonzero(atoms.symbols == "X")
         if bonds is None:
+            if images is not None:
+                raise ValueError("bond images need an explicit list of bonds")
             bonds = _find_bonds(atoms)
-        bonds, types = read_block_bonds(bonds, bond_types, len(atoms), name)
-        self.bonds = bonds
+        pairs, types = read_block_bonds(bonds, bond_types, len(atoms), name)
+        self.bonds = pairs
         self.bond_types = types
-        self.bond_vectors = _nearest_images(atoms, self.bonds)
-        warn_about_unbonded_atoms(name, atoms, self.bonds)
-        warn_about_long_bonds(name, atoms, self.bonds, self.bond_vectors)
+        if images is None:
+            self.bond_vectors = _nearest_images(atoms, pairs)
+        else:
+            self.bond_vectors = bond_checks.given_vectors(atoms, pairs, images)
+        bond_checks.warn_about_unbonded_atoms(name, atoms, pairs)
+        bond_checks.warn_about_long_bonds(name, atoms, pairs, self.bond_vectors)
         for point in self.connection_point_indices:
             n = np.count_nonzero(self.bonds == point)
             if n != 1 and not (may_be_open and n == 0):

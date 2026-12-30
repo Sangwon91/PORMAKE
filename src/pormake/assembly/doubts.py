@@ -68,6 +68,9 @@ def find_doubts(framework: Framework) -> list[str]:
         The comparison counts the elements bonded to each atom. It cannot
         distinguish, for example, cis and trans positions of the same donors
         around a single metal atom.
+        If the unit cell is too small for its atoms, the builder skips the
+        contact search and warns that atoms may overlap. It still reports
+        unusual lengths of bonds between blocks.
         If no overlap was found between blocks, check hydrogen atoms
         attached to heavier atoms even within a block. Report the closest
         pair if their separation is shorter than the bond in H2.

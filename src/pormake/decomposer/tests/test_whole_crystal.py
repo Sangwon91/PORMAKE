@@ -15,10 +15,11 @@ from pormake.assembly.contacts import CLASH_FRACTION
 from pormake.assembly.fits import mirror_gain
 from pormake.assembly.owners import blocks_of
 from pormake.blocks.periodic_block import rotation
-from pormake.decomposer import DecompositionError
+from pormake.decomposer import DecompositionError, any_directions
 from pormake.decomposer.whole_crystal import _own_rod
 
 from .reference_crystals import ANSWERS, crystals, taken_apart
+from .test_blocks_by_type import assert_same_bonds
 
 
 def linkers_of(name):
@@ -424,7 +425,17 @@ def test_the_origin_of_a_rod_does_not_choose_its_period(fraction):
     np.testing.assert_allclose(rod.atoms.positions[0], expected, atol=1e-8)
 
 
-def test_a_layer_of_rods_is_built(database):
+def test_different_conformations_of_the_same_rod_keep_their_names():
+    """The indium rods of MIL-68-In have the same bonds in both conformations."""
+    parts = taken_apart("MIL-68-In")
+    assert [(u.name, u.count) for u in parts.find("node1")] == [
+        ("node1a", 4),
+        ("node1b", 2),
+    ]
+    assert_same_bonds(parts.crystal, parts.build())
+
+
+def layer_of_rods():
     """Without the linkers of one direction, the rods of MIL-47 make up layers."""
     framework = taken_apart("MIL-47-V").frameworks[0]
     fragments = framework.network.part.fragments
@@ -434,8 +445,82 @@ def test_a_layer_of_rods_is_built(database):
         if not unit.is_periodic
     )
     whole = [atom for fragment in fragments for atom in fragment.atoms]
-    atoms = framework.crystal.atoms[np.setdiff1d(whole, lost)]
-    parts = pm.decompose(atoms, ambiguous="accept")
+    return framework.crystal.atoms[np.setdiff1d(whole, lost)]
+
+
+def test_a_layer_of_rods_is_verified():
+    parts = pm.decompose(layer_of_rods(), ambiguous="accept")
+    proof = parts.verify()
+    own = proof.worst("own net")
+    assert proof.is_complete
+    assert proof.is_reproduced, proof
+    assert own.start == "places"
+    assert "had to start from the places in the crystal" in proof.conclusion
+    assert 1e-3 < own.max_heavy_displacement < 0.1
+    assert own.cell_change < 0.01
+    assert proof.worst("ideal net").reason
+    assert_same_bonds(parts.crystal, own.framework)
+    with pytest.raises(DecompositionError, match="only 2 directions"):
+        _ = parts.net.blocks_by_type
+    with pytest.raises(DecompositionError, match="only 2 directions"):
+        parts.build(net="ideal")
+
+
+def test_a_layer_cannot_pass_by_using_the_crystal_turns(monkeypatch):
+    parts = pm.decompose(layer_of_rods(), ambiguous="accept")
+
+    def refuse(net, cell, centers, turns):
+        assert turns is None
+        raise any_directions.PeriodicBuildError("the joints did not close")
+
+    monkeypatch.setattr(any_directions, "solve", refuse)
+    proof = parts.verify()
+    assert proof.is_complete
+    assert not proof.is_reproduced
+    assert "joints did not close" in proof.worst("own net").reason
+
+
+@pytest.mark.parametrize(
+    "basis",
+    [
+        [[0, 0, 1], [0, 1, 0], [1, 0, 0]],
+        [[1, 0, 1], [0, 1, 1], [0, 0, 1]],
+    ],
+    ids=["left-handed", "oblique"],
+)
+def test_the_layer_is_verified_in_its_own_plane(disguise, basis):
+    parts = pm.decompose(layer_of_rods(), ambiguous="accept")
+    original = parts.verify().worst("own net")
+    # Put the layer together before changing the space between copies.
+    atoms = parts.crystal.atoms.copy()
+    cells = parts.net.network.part.piece.cells
+    shifts = np.array([cells[i] for i in range(len(atoms))])
+    atoms.positions += shifts @ atoms.cell
+    a, b, c = atoms.cell
+    atoms.cell[2] = 3 * c + 0.31 * a - 0.23 * b
+    atoms.rotate(39, (1, 2, 3), rotate_cell=True)
+    changed = pm.decompose(disguise(atoms, basis), ambiguous="accept")
+    proof = changed.verify()
+    assert proof.is_reproduced, proof
+    own = proof.worst("own net")
+    assert own.start == "places"
+    assert own.max_heavy_displacement == pytest.approx(
+        original.max_heavy_displacement, abs=1e-6
+    )
+    assert own.cell_change == pytest.approx(original.cell_change, abs=1e-6)
+    built = own.framework
+    assert built.info["topology"].periodicity == 2
+    assert not built.bond_images[:, 2].any()
+    assert_same_bonds(changed.crystal, built)
+    a, b, c = built.atoms.cell
+    np.testing.assert_allclose([a @ c, b @ c], 0, atol=1e-8)
+    assert np.dot(np.cross(a, b), c) > 0
+    height = np.linalg.norm(c)
+    assert height > np.ptp(built.atoms.positions @ (c / height)) + 5
+
+
+def test_a_layer_of_rods_is_built(database):
+    parts = pm.decompose(layer_of_rods(), ambiguous="accept")
     built = parts.build()
     assert built.info["topology"].periodicity == 2
     assert farthest_from_crystal(built, parts) < 1e-3

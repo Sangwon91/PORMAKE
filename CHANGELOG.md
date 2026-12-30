@@ -314,8 +314,8 @@ the older decomposer. Please check these points:
   well, the builder also tries swapping matching ends and letting bent linkers rotate with the
   cell.
 - `find_doubts(framework)` says in words what is suspicious about a structure, the same as the
-  warnings. If atoms overlap, it names the closest pair and says whether they can be a hydrogen
-  bond. For `Builder`, `info["doubts"]` has everything but the overlaps.
+  warnings. When it finds an overlap, it names the closest pair and says whether they can form
+  a hydrogen bond. For `Builder`, `info["doubts"]` has everything but the measured overlaps.
 - `Framework`, `Decomposition`, `draw_linkers`, `draw_nodes` and `find_doubts` can be imported
   from `pormake` itself, and the Python code that the web page writes does so. The longer import
   paths still work.
@@ -373,7 +373,7 @@ the older decomposer. Please check these points:
   `PeriodicBuilder` returns the same ones in the same order on every platform.
 - `info["min_contact"]`, the closest contact between atoms relative to the sum of their van der
   Waals radii. Atoms in the same block do not count, but those in its periodic images do, and so
-  do two caps that replace one block. Below about 0.75, atoms overlap, and a warning says so.
+  do two caps that replace one block. A measured value below about 0.75 indicates an overlap.
 - A connection point of a finite building block can hold all bonds to one neighbor.
   `BuildingBlock.holders` lists the atoms at each point. XYZ files with `pormake=joint-bonds` list
   every bond to that point. `Builder` pairs the atoms, settles the blocks and writes all bonds to
@@ -494,10 +494,9 @@ the older decomposer. Please check these points:
 ### Changed
 
 - The [fifth assessment](docs/handbook/stable.md#after-the-fourth-sample)
-  of 1.0.0 uses the full independently collected set of 89 COFs after
-  the search fell short of 250. The sample is fixed before measurement.
-  It still requires 950 unseen MOFs and zero serious defects. Both earlier
-  failed assessments remain on record.
+  of 1.0.0 found three serious defects among 950 unseen MOFs and 89 COFs.
+  The adjusted MOF accuracy gap was 12.26 percentage points. The crystal
+  command and the release check now reject reuse of this sample.
 
 - `parts.net.blocks_by_type` also works on unnamed nets, with different units on one type of a
   known net, and with finite nodes between parallel rods or sheets. `is_own` tells when it uses
@@ -550,6 +549,32 @@ the older decomposer. Please check these points:
   because PORMAKE imports them directly.
 
 ### Fixed
+
+- When the unit cell collapses, `Builder` and `find_doubts` now warn that atoms may overlap
+  and report unusually short or long bonds between blocks. The structure remains unusable.
+  In this case, zero in `info["min_contact"]` means the contact search was skipped.
+
+- `Decomposition.verify()` can now rebuild a layer of rods and compare it
+  with the crystal. It reports that it started from the positions of the
+  blocks and the cell in the plane. The search determines the turns of
+  the blocks independently. The conclusion mentions this starting point even
+  when another framework has the largest displacement.
+
+- Settling could run out of memory while checking whether two nets passed
+  through each other, especially in a skew cell. The check now examines
+  periodic images and pairs of strands in batches.
+
+- `decompose` could group clusters with different metal–metal bonds. Rebuilding
+  could then drop or add bonds, or raise `KeyError` when copying bond labels.
+  Such clusters now have separate [unit families](docs/handbook/domain.md#taking-a-crystal-apart).
+  If a known net has only one type for them, `blocks_by_type` uses the crystal's
+  own net. Rods and sheets also keep the bond images of the crystal in memory
+  and use them when warning about long bonds. `PeriodicBlock.from_atoms` accepts
+  these translations as `bond_images`. Unit names could swap when atom ordering
+  changed the last digits of a size calculation. Ties now take the metal
+  groups and individual bonds into account. The two conformations of the rods
+  in MIL-68-In keep their names `node1a` and `node1b` because their bonds
+  match across periods.
 
 - The [Handbook](docs/handbook/stable.md#how-they-are-measured) incorrectly
   said the development sample included files from `disorder_360`. The source

@@ -470,7 +470,9 @@ class Builder:
                 Values below about 0.75 mean that atoms overlap. Atoms of the
                 same block do not count, so that a block can be a pair of
                 molecules held by hydrogen bonds. Its periodic images do, and
-                so do two caps that replace the same block.
+                so do two caps that replace the same block. If the builder
+                warns that the cell is too small for its atoms, it skips
+                the contact search and sets this value to 0.
             ``twist_residuals``
                 Array of shape ``(n_slots, 2)``. Row ``e`` holds, for the first
                 and the second end of edge slot ``e``, how far the angle between
@@ -497,8 +499,8 @@ class Builder:
                 does not mean that anything is wrong with the structure.
             ``doubts``
                 Possible problems of the structure in words, one text for each,
-                apart from atoms that overlap. :func:`pormake.find_doubts`
-                returns both.
+                including the risk of overlap in a collapsed cell.
+                :func:`pormake.find_doubts` also reports measured overlaps.
 
         Raises
         ------

@@ -302,3 +302,20 @@ def test_fifth_commitments_match_the_published_sample():
     assert all(re.fullmatch("[0-9a-f]{64}", d) for d in digests)
     handbook = (ROOT / "docs/handbook/stable.md").read_text("utf-8")
     assert f"{FIFTH.mofs} MOFs and {FIFTH.cofs} COFs" in handbook
+
+
+@pytest.mark.parametrize("tag", ["v1.0.0rc1", "v1.0.0"])
+def test_retired_sample_cannot_qualify_even_with_passing_values(outcomes, tag):
+    """The original denominators still belong in the historical report."""
+    from limits import FIFTH
+    from release import find_reasons, write_page
+
+    for number in (1, 2):
+        outcomes[number] = dataclasses.replace(
+            outcomes[number], sample=FIFTH.identity
+        )
+    outcomes[1].values["COFs"] = FIFTH.cofs
+    assert "| COFs | exactly 89 | 89 | yes |" in write_page("1.0.0", outcomes)
+    assert find_reasons(tag, outcomes, "abc") == [
+        "the fifth crystal sample is retired"
+    ]

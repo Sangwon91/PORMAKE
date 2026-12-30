@@ -48,7 +48,9 @@ It checks how lattice translations, graph components and neighbors survive a cha
 of cell, how atoms and bonds repeat in supercells, and whether distinct places and
 pairs get distinct numbers. It also checks hash collisions, how blocks take the
 places of others, the cells of UiO-66 and UiO-67, rods and sheets in larger cells,
-and the atoms left around a defect. In three expensive files it selects just
+and the atoms left around a defect. The strand tests check that periodic images
+keep their identity across batches and that opposite crossings of the same pair
+and image cancel. In three expensive files it selects just
 the stacks of layers in whole crystals, the numbers of atom pairs in rigid blocks
 and caps next to periodic copies.
 
@@ -144,6 +146,7 @@ of them:
 | Files, clock, network or processes in a calculation | `tests/test_outside_world.py` | Every module that touches them is listed with its reason, and random numbers have a seed |
 | An address that scripts for 0.2 use, or what `import pormake` loads | `src/pormake/compat/tests/test_old_addresses.py`, `tests/test_import.py` | Every way to import gives the module itself under its own name, and nothing is loaded before somebody asks for it |
 | The decomposer | `src/pormake/decomposer/tests/`; `test_roundtrip.py` there for a change of bonds, cuts or units | Frameworks that PORMAKE builds come apart into the same blocks, numbers and net, whatever their cell, origin and order of atoms, and `verify` puts every atom back |
+| Verification of a layer of rods | `src/pormake/decomposer/tests/test_whole_crystal.py`, `src/pormake/decomposer/tests/test_networks.py` | Remove one direction of linkers from MIL-47-V. Check every bond and its image, and compare heavy atoms with the layer within 0.1 Å. Changing the space between layers, the axes and the handedness of the cell must leave the comparison unchanged. Crossed rods with one connection point each give no initial direction. |
 | The decomposer, with real crystals | `src/pormake/decomposer/tests/test_crystals_nets.py`, `test_crystals_units.py` and `test_crystals_rebuilt.py`, which can run side by side | 35 crystals have the nets, units and connections of the publications in `tests/data/crystals/answers.json`. What is not solved is marked as an expected failure with the reason. Never change an answer to agree with the code |
 | Crystals whose metal atoms are joined through single atoms in every direction | `src/pormake/decomposer/tests/test_joined_metals.py`, `src/pormake/decomposer/tests/test_cutting.py` | Zinc blende is `dia`, with a proof, and an aluminophosphate has the net of its zeolite, `gis`. The oxalate of a gallium phosphate can be exchanged for a ligand of about the same size |
 | New blocks in a crystal | `src/pormake/decomposer/tests/test_whole_crystal.py` | Without an exchange, all 35 crystals come out atom for atom. Move the representative rod of MIL-47-V by a quarter or half of its period. Its first atom must stay in the image assigned by the crystal, and each bond must still reach the nearest image of its other end. With each block exchanged for its own, 33 of them do so up to the difference between the copies of a unit. With the linker of another crystal that has the same cluster and net, the cell is that of the other one: UiO-66, UiO-67 and MOF-801 agree within 0.02 Å. Errors of 1e-13 ångström, as two computers have them, lead to the same atoms |

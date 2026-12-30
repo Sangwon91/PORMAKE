@@ -415,11 +415,12 @@ class Proof:
                 ", and PORMAKE builds the crystal from them, with all "
                 f"atoms except hydrogen within {REPRODUCED} Å."
             )
-            match own.start:
-                case "places":
-                    text += " It had to start from the places in the crystal."
-                case "" | "bonds" | "net":
-                    pass
+            if any(
+                c.kind == "own net" and c.start == "places"
+                for checks in self.checks
+                for c in checks
+            ):
+                text += " It had to start from the places in the crystal."
         elif own.is_mirrored:
             text += (
                 ". What PORMAKE builds from them is the mirror image of the "
@@ -577,6 +578,10 @@ def _check_rods(
     if nothing else reproduces it.
     """
     check_time()
+    if framework.network.rank == 2:
+        # Neither a cell from bonds alone nor a projection of parallel
+        # rods or sheets is available for a layer.
+        return _check_bonds(kind, crystal, framework, "places", deadline)
     best = _check_bonds(kind, crystal, framework, "bonds", deadline)
     if best.is_reproduced:
         return best
@@ -636,6 +641,8 @@ def _check_ideal_net(
     crystal: Crystal, framework: FrameworkNet, deadline: float
 ) -> Check:
     """Build the framework on its net in a regular geometry."""
+    if framework.has_rods and framework.network.rank == 2:
+        return Check("ideal net", reason="a layer of rods has no ideal net")
     return _check_net(
         "ideal net", framework.name or "", crystal, framework, deadline
     )

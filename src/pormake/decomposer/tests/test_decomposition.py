@@ -122,6 +122,25 @@ def test_twist_of_linkers_is_told_apart(disguise, case):
     assert "If they were turned as in the crystal" in check.explain()
 
 
+def test_the_closer_framework_can_need_the_places_in_the_crystal():
+    """The worst displacement and the starting information can come from different nets."""
+    right = [proof.Check("parts"), proof.Check("net")]
+    rod = proof.Check(
+        "own net", start="places", max_heavy_displacement=0.01, cell_change=0
+    )
+    other = replace(rod, start="", max_heavy_displacement=0.1)
+    for first, second in [(rod, other), (other, rod)]:
+        result = Proof([[*right, first], [*right, second]], 60)
+        assert result.is_reproduced
+        assert result.worst("own net") is other
+        assert (
+            "had to start from the places in the crystal" in result.conclusion
+        )
+    assert (
+        "places in the crystal" not in Proof([[*right, other]], 60).conclusion
+    )
+
+
 def test_the_conclusion_comes_first(mof5):
     """It tells a turned linker from a wrong decomposition."""
     parts = pm.decompose(mof5)

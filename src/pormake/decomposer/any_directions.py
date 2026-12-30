@@ -11,7 +11,7 @@ the right one, and whoever uses this has to say so.
 """
 
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Literal
 
 import numpy as np
@@ -36,6 +36,7 @@ from .graph import add, subtract
 from .laying_back import fit_period
 from .matching import fit
 from .network import Network
+from .rebuild import crystal_of
 from .units import (
     End,
     Fragment,
@@ -110,14 +111,15 @@ def net_of_blocks(
     DecompositionError
         If a new block cannot take the place of a unit, with the reason.
     """
-    if network.rank != 3:
-        raise DecompositionError(
-            "its rods or sheets are joined into a structure that repeats in "
-            f"only {network.rank} directions"
-        )
     chosen = replacements or {}
     part = network.part
-    cell = cell_of(crystal.atoms)
+    if network.rank == 2:
+        # The last basis vector only completes the integer coordinates.
+        # Give the isolated layer room along its normal for the contact search.
+        layer, _ = crystal_of(crystal, network)
+        cell = layer.cell
+    else:
+        cell = network.basis @ cell_of(crystal.atoms)
     to_framework = np.linalg.inv(network.basis)
     found = [
         _block_at(crystal, fragment, unit, member, chosen.get(unit.name))
@@ -127,6 +129,8 @@ def net_of_blocks(
 
     def in_framework(cells: ArrayLike) -> NDArray[np.int64]:
         steps = np.rint(np.reshape(cells, (-1, 3)) @ to_framework)
+        if network.rank == 2 and steps[:, 2].any():
+            raise DecompositionError("a bond or period leaves the layer")
         whole: NDArray[np.int64] = steps.astype(int)
         return whole
 
@@ -141,7 +145,7 @@ def net_of_blocks(
         raise DecompositionError(f"PORMAKE cannot build it: {error}") from error
     return PlacedNet(
         net,
-        network.basis @ cell,
+        cell,
         np.array([one.center for one in found]),
         [one.turn for one in found],
         [member.atoms for _, member in units],
@@ -306,6 +310,18 @@ def rod_at(
     )
 
 
+def _check_layer(net: BlockNet) -> None:
+    """Check that each point gives a direction for the initial turn."""
+    for block in net.blocks:
+        # In particular, the only point of a rod is at its center.
+        points = block.connection_points
+        if np.any(np.all(points == points.mean(axis=0), axis=1)):
+            raise DecompositionError(
+                f"a connection point at the center of {block.name} "
+                "gives no direction for its initial turn"
+            )
+
+
 def build_any(
     crystal: Crystal,
     network: Network,
@@ -326,7 +342,7 @@ def build_any(
         takes nothing from the crystal but what is joined to what, see
         :func:`~pormake.rods_sheets.block_net.regular_start`. ``"places"`` takes the
         cell and the places of the units as well, and ``"crystal"`` also how they
-        are turned.
+        are turned. A layer can only start from the places of its blocks.
     wrap : bool, optional
         Whether to move all atoms into the unit cell.
 
@@ -345,7 +361,19 @@ def build_any(
     DecompositionError
         If the blocks do not fit together, with the reason.
     """
+    match start:
+        case "bonds" | "crystal":
+            minimum_rank = 3
+        case "places":
+            minimum_rank = 2
+    if network.rank < minimum_rank:
+        raise DecompositionError(
+            "its rods or sheets are joined into a structure that repeats in "
+            f"only {network.rank} directions"
+        )
     placed = net_of_blocks(crystal, network, units, replacements)
+    if network.rank == 2:
+        _check_layer(placed.net)
     try:
         match start:
             case "bonds":
@@ -362,11 +390,20 @@ def build_any(
         solution.check("the net of the crystal")
     except PeriodicBuildError as error:
         raise DecompositionError(f"PORMAKE cannot build it: {error}") from error
+    if network.rank == 2:
+        # Refinement can tilt the layer. Only the first two vectors enter
+        # bonds and periods, so put the empty space along the new normal.
+        a, b = solution.cell[:2]
+        normal = np.cross(a, b)
+        normal *= np.linalg.norm(cell[2]) / np.linalg.norm(normal)
+        solution = replace(solution, cell=np.vstack([a, b, normal]))
     slots = slots_of(placed.net)
     centers = np.array(
         [block.connection_points.mean(axis=0) for block in solution.blocks]
     )
-    topology = net_of_slots(slots, solution.cell, centers, crystal.name)
+    topology = net_of_slots(
+        slots, solution.cell, centers, crystal.name, periodicity=network.rank
+    )
     framework = framework_of(
         solution, slots, topology, mirrored=placed.mirrored, wrap=wrap
     )

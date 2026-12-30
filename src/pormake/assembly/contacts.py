@@ -7,7 +7,8 @@ just above that limit, while a chlorine atom pushed into a carboxylate falls
 below it.
 """
 
-from collections.abc import Iterable, Mapping
+import math
+from collections.abc import Iterable, Iterator, Mapping
 from typing import NamedTuple
 
 import ase
@@ -328,18 +329,101 @@ def touching_pairs(
     images : numpy.ndarray of int, shape (n, 3)
         Lattice translations of the second spheres.
     """
+    return next(touching_batches(positions, cell, radii, once=once))
+
+
+def touching_batches(
+    positions: NDArray[np.float64],
+    cell: NDArray[np.float64],
+    radii: NDArray[np.float64],
+    *,
+    once: bool = False,
+    max_images: int | None = None,
+    max_pairs: int | None = None,
+) -> Iterator[
+    tuple[
+        NDArray[np.int64],
+        NDArray[np.int64],
+        NDArray[np.float64],
+        NDArray[np.int64],
+    ]
+]:
+    """Yield the rows of touching_pairs in batches, by default all at once.
+
+    Limit the copies during expansion and the possible matches before
+    querying either tree. Even a small tree can match every point in another.
+    """
     inverse = np.linalg.inv(cell)
     fractional = positions @ inverse
-    home = np.floor(fractional).astype(int)
+    # Keep the platform integer type of touching_pairs. A bounded search
+    # can reach translations beyond the range of a browser's array indices.
+    if max_pairs is not None:
+        max_images = min(max_images or max_pairs, max_pairs)
+    dtype = int if max_images is None else np.int64
+    home = np.floor(fractional).astype(dtype)
     fractional -= home
-
-    # All copies that lie in the cell or within reach of its faces.
+    centers = fractional @ cell
     reach = 2 * np.max(radii)
     margin = reach * np.linalg.norm(inverse, axis=0)
-    copies = np.arange(len(positions))
-    shifts = np.zeros((len(positions), 3), dtype=int)
-    for axis, width in enumerate(margin):
-        steps = np.arange(-np.ceil(width), np.ceil(width) + 1).astype(int)
+
+    n = len(positions)
+    size = max_images or n
+    for lo in range(0, n, size):
+        indices = np.arange(lo, min(lo + size, n))
+        zeros = np.zeros((len(indices), 3), dtype=dtype)
+        for copies, shifts in _image_batches(
+            fractional, margin, indices, zeros, once, max_images
+        ):
+            tree = cKDTree((fractional[copies] + shifts) @ cell)
+            rows = (
+                size
+                if max_pairs is None
+                else min(size, max_pairs // len(copies))
+            )
+            for start in range(0, n, rows):
+                pairs = cKDTree(
+                    centers[start : start + rows]
+                ).sparse_distance_matrix(tree, reach, output_type="ndarray")
+                first = pairs["i"]
+                if start:
+                    first = first + start
+                second, distances = copies[pairs["j"]], pairs["v"]
+                shifted = shifts.any(axis=1)[pairs["j"]]
+                others = first < second if once else first != second
+                keep = np.flatnonzero(
+                    (distances < radii[first] + radii[second])
+                    & (shifted | others)
+                )
+                first, second = first[keep], second[keep]
+                images = shifts[pairs["j"][keep]] + home[first] - home[second]
+                yield first, second, distances[keep], images
+
+
+def _image_batches(
+    fractional: NDArray[np.float64],
+    margin: NDArray[np.float64],
+    copies: NDArray[np.int64],
+    shifts: NDArray[np.int64],
+    once: bool,
+    limit: int | None,
+    axis: int = 0,
+) -> Iterator[tuple[NDArray[np.int64], NDArray[np.int64]]]:
+    """Yield copies in the cell or within reach of its faces, one axis at a time."""
+    if axis == 3:
+        yield copies, shifts
+        return
+    width = margin[axis]
+    extent = math.ceil(width)
+    count = 2 * extent + 1
+    # Bound the broadcast even when one axis alone exceeds the budget.
+    size = count if limit is None else limit // len(copies)
+    for lo in range(0, count, size):
+        steps = np.arange(lo, min(lo + size, count), dtype=np.int64)
+        if size < count:
+            # Visit nearby images first when the range is split.
+            steps = np.where(steps % 2, -(steps // 2) - 1, steps // 2)
+        else:
+            steps -= extent
         moved = fractional[copies, axis] + steps[:, None]
         inside = (moved >= -width) & (moved <= 1 + width)
         if once:
@@ -347,23 +431,12 @@ def touching_pairs(
             # positive in one.
             inside &= shifts.any(axis=1) | (steps[:, None] >= 0)
         step, near = np.nonzero(inside)
-        copies, shifts = copies[near], shifts[near]
-        shifts[:, axis] = steps[step]
-
-    pairs = cKDTree(fractional @ cell).sparse_distance_matrix(
-        cKDTree((fractional[copies] + shifts) @ cell),
-        reach,
-        output_type="ndarray",
-    )
-    first, second, distances = pairs["i"], copies[pairs["j"]], pairs["v"]
-    shifted = shifts.any(axis=1)[pairs["j"]]
-    others = first < second if once else first != second
-    keep = np.flatnonzero(
-        (distances < radii[first] + radii[second]) & (shifted | others)
-    )
-    first, second = first[keep], second[keep]
-    images = shifts[pairs["j"][keep]] + home[first] - home[second]
-    return first, second, distances[keep], images
+        if len(near):
+            images = shifts[near]
+            images[:, axis] = steps[step]
+            yield from _image_batches(
+                fractional, margin, copies[near], images, once, limit, axis + 1
+            )
 
 
 def pairs_within_two_bonds(

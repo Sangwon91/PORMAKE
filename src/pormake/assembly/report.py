@@ -106,7 +106,7 @@ def report_mirrored(bbs: Blocks, draft: Draft) -> tuple[int, ...]:
 def describe_doubts(
     structure: Structure, draft: Draft, suited: Container[int]
 ) -> list[str]:
-    """Say what speaks against a structure, apart from atoms that overlap.
+    """Report problems known from the build without searching for contacts.
 
     Parameters
     ----------
@@ -124,6 +124,7 @@ def describe_doubts(
         return [
             *changes,
             _describe_missing_room(options.locator, topology, draft),
+            *_describe_odd_lengths(draft),
             *_describe_loose_cell(topology, structure.before, draft),
         ]
     return [
@@ -328,8 +329,8 @@ def _describe_missing_room(
     return (
         f"The unit cell of {topology.name} {NO_ROOM} because "
         f"building block {filled(draft.blocks, slot).name} does not suit node "
-        f"type {topology.node_types[slot]} (RMSD {rmsd:.2f}). The structure is "
-        "not usable."
+        f"type {topology.node_types[slot]} (RMSD {rmsd:.2f}). "
+        "Atoms may overlap. The structure is not usable."
     )
 
 
