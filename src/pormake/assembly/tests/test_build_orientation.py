@@ -925,8 +925,11 @@ class TestCollapsedCell:
         assert np.ptp(framework.atoms.positions[:, 2]) < 0.1 * np.ptp(
             framework.atoms.positions[:, 0]
         )
-        (warning,) = warnings(caplog)
+        messages = warnings(caplog)
+        assert messages == pormake.find_doubts(framework)
+        [warning] = [m for m in messages if "unusual length" not in m]
         assert "tbo is too small for its atoms" in warning
+        assert "may overlap" in warning and "not usable" in warning
 
     @pytest.mark.parametrize(
         ("net", "nodes", "linker"),

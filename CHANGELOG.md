@@ -314,8 +314,8 @@ the older decomposer. Please check these points:
   well, the builder also tries swapping matching ends and letting bent linkers rotate with the
   cell.
 - `find_doubts(framework)` says in words what is suspicious about a structure, the same as the
-  warnings. If atoms overlap, it names the closest pair and says whether they can be a hydrogen
-  bond. For `Builder`, `info["doubts"]` has everything but the overlaps.
+  warnings. When it finds an overlap, it names the closest pair and says whether they can form
+  a hydrogen bond. For `Builder`, `info["doubts"]` has everything but the measured overlaps.
 - `Framework`, `Decomposition`, `draw_linkers`, `draw_nodes` and `find_doubts` can be imported
   from `pormake` itself, and the Python code that the web page writes does so. The longer import
   paths still work.
@@ -373,7 +373,7 @@ the older decomposer. Please check these points:
   `PeriodicBuilder` returns the same ones in the same order on every platform.
 - `info["min_contact"]`, the closest contact between atoms relative to the sum of their van der
   Waals radii. Atoms in the same block do not count, but those in its periodic images do, and so
-  do two caps that replace one block. Below about 0.75, atoms overlap, and a warning says so.
+  do two caps that replace one block. A measured value below about 0.75 indicates an overlap.
 - A connection point of a finite building block can hold all bonds to one neighbor.
   `BuildingBlock.holders` lists the atoms at each point. XYZ files with `pormake=joint-bonds` list
   every bond to that point. `Builder` pairs the atoms, settles the blocks and writes all bonds to
@@ -549,6 +549,10 @@ the older decomposer. Please check these points:
   because PORMAKE imports them directly.
 
 ### Fixed
+
+- When the unit cell collapses, `Builder` and `find_doubts` now warn that atoms may overlap
+  and report unusually short or long bonds between blocks. The structure remains unusable.
+  In this case, zero in `info["min_contact"]` means the contact search was skipped.
 
 - The [Handbook](docs/handbook/stable.md#how-they-are-measured) incorrectly
   said the development sample included files from `disorder_360`. The source

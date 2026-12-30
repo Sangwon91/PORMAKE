@@ -2,6 +2,7 @@
 
 import dataclasses
 import json
+import logging
 import sys
 from pathlib import Path
 from types import SimpleNamespace
@@ -445,6 +446,70 @@ def test_impossible_bonds(gate, tmp_path, monkeypatch, fault):
                 "Co-O measures 1.00 angstrom"
             ],
         )
+
+
+@pytest.fixture
+def collapsed_cell(database, caplog):
+    """A carbon atom bonded to its own images, one only 0.40 Å away."""
+
+    class Compress(pm.Scaler):
+        def scale(self, topology, bbs, perms, return_result=False):
+            net, result = super().scale(
+                topology, bbs, perms, return_result=True
+            )
+            factor = 0.4 / net.atoms.cell.lengths()[2]
+            net.atoms.set_cell(
+                net.atoms.cell.array * [1, 1, factor], scale_atoms=True
+            )
+            for ends in net.neighbor_list:
+                for end in ends:
+                    end.distance_vector[2] *= factor
+            return net, result
+
+    points = 0.76 * np.vstack([np.eye(3), -np.eye(3)])
+    node = pm.BuildingBlock.from_atoms(
+        Atoms("CX6", np.vstack([np.zeros(3), points])),
+        "unit",
+        bonds=[(0, i) for i in range(1, 7)],
+    )
+    with caplog.at_level(logging.WARNING):
+        built = pm.Builder(scaler=Compress()).build_by_type(
+            database.get_topo("pcu"), {0: node}, {(0, 0): None}
+        )
+    assert len(built.atoms) == 1 and built.info["min_contact"] == 0
+    assert caplog.messages == pm.find_doubts(built)
+    return built
+
+
+def test_collapsed_cell_warns_of_possible_overlap(
+    gate, collapsed_cell, tmp_path
+):
+    import crystal_checks as checks
+
+    atoms = collapsed_cell.atoms
+    assert checks._clashes(atoms)["C", "C"] == pytest.approx([0.4, 0.4])
+    notes = pm.find_doubts(collapsed_cell)
+    generic = ["The net can fold up.", "The structure is not usable."]
+    for other in ([], generic, [m for m in notes if "overlap" not in m]):
+        with pytest.raises(checks.Difference, match="overlap"):
+            checks._overlaps(atoms, other, None, None)
+    checks.check_output(collapsed_cell, tmp_path / "collapsed.cif", notes)
+    [warning] = [m for m in notes if "too small for its atoms" in m]
+    assert "building block unit" in warning and "not usable" in warning
+    assert "may overlap" in warning and "angstrom" not in warning
+
+
+def test_collapsed_cell_reports_the_short_joint(gate, collapsed_cell):
+    import crystal_checks as checks
+
+    edges = [checks.bond(i, j, s) for (i, j), s in checks.pairs(collapsed_cell)]
+    notes = pm.find_doubts(collapsed_cell)
+    generic = ["The net can fold up.", "The structure is not usable."]
+    for other in ([], generic, [m for m in notes if "unusual length" not in m]):
+        with pytest.raises(checks.Difference, match="bond length"):
+            checks._lengths(collapsed_cell.atoms, edges, other)
+    checks._lengths(collapsed_cell.atoms, edges, notes)
+    assert any("C-C measures 0.40 angstrom" in m for m in notes)
 
 
 def test_no_evidence_for_omission(gate, tmp_path):
