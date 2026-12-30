@@ -288,6 +288,22 @@ def test_rods_in_different_directions(disguise):
     )
 
 
+def test_a_single_connection_gives_a_rod_no_initial_direction():
+    """Without the upper linker the crossed rods have one point each."""
+    atoms = crossed_rods()
+    atoms = atoms[atoms.positions[:, 2] <= SPAN]
+    atoms.cell[2] *= 1.5
+    parts = pm.decompose(atoms)
+    assert parts.net.network.rank == 2
+    assert all(unit.n_connection_points == 1 for unit in parts.nodes)
+    proof = parts.verify()
+    assert proof.is_complete
+    assert not proof.is_reproduced
+    own = proof.worst("own net")
+    assert own.framework is None
+    assert "no direction" in own.reason
+
+
 def test_small_nodes_without_linkers_are_separated():
     """The pores of this framework are rings of 16 atoms."""
     database = pm.Database()

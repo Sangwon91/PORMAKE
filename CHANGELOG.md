@@ -554,6 +554,11 @@ the older decomposer. Please check these points:
   and report unusually short or long bonds between blocks. The structure remains unusable.
   In this case, zero in `info["min_contact"]` means the contact search was skipped.
 
+- `Decomposition.verify()` can now rebuild a layer of rods and compare it
+  with the crystal. It reports that it started from the positions of the
+  blocks and the cell in the plane. The search determines the turns of
+  the blocks independently.
+
 - The [Handbook](docs/handbook/stable.md#how-they-are-measured) incorrectly
   said the development sample included files from `disorder_360`. The source
   correction leaves the recorded accuracy differences unchanged.
