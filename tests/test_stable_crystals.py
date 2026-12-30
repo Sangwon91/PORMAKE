@@ -1159,3 +1159,33 @@ def test_a_carbon_can_return_in_another_cell(gate, origin, periods):
     )
     checks._lengths(atoms, edges, [])
     checks.distances(structure, built)
+
+
+@pytest.mark.parametrize("origin", [2.0, 2.1, 2.2])
+@pytest.mark.parametrize("excess", [0.0, 0.000001])
+def test_the_ordinary_length_limit_is_inclusive(gate, origin, excess):
+    """The same bond at the ordinary limit can round differently in a CIF."""
+    import crystal_checks as checks
+
+    length = 2.31 + excess
+    atoms = Atoms(
+        "GeO",
+        [[3, 3, origin], [3, 3, origin + length]],
+        cell=[20] * 3,
+        pbc=True,
+    )
+    structure = checks.Structure(
+        atoms.cell.array, list(atoms.symbols), atoms.get_scaled_positions()
+    )
+    built = SimpleNamespace(
+        bonds=np.array([[0, 1]]), bond_images=np.zeros((1, 3), int)
+    )
+    edges = [(0, 1, 0, 0, 0)]
+    if excess:
+        with pytest.raises(checks.Difference, match="surplus bond"):
+            checks.distances(structure, built)
+        with pytest.raises(checks.Difference, match="impossible bond"):
+            checks._lengths(atoms, edges, [])
+    else:
+        checks.distances(structure, built)
+        checks._lengths(atoms, edges, [])

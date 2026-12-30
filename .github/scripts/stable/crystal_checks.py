@@ -17,6 +17,9 @@ from pymatgen.core import Composition, Element, Lattice, Structure
 from pymatgen.io.cif import CifBlock, CifParser, str2float
 from scipy.spatial import cKDTree
 
+# Fractional and Cartesian distances may round either way at an inclusive limit.
+LENGTH_ROUNDOFF = 1e-12
+
 
 class Difference(Exception):
     """An answer disagrees with the file or with another answer."""
@@ -441,7 +444,7 @@ def _axial_oxygens(symbols, xyz, cell, edges):
         elif (
             symbols[i] == "Ge"
             and symbols[j] == "O"
-            and radii + 0.45 < length <= 2.34 + 1e-12
+            and radii + 0.45 < length <= 2.34 + LENGTH_ROUNDOFF
         ):
             candidates.append((i, j, step, vector / length))
 
@@ -498,7 +501,7 @@ def distances(structure, crystal):
         distance = structure.get_distance(i, j, jimage=step)
         limit = radii[i] + radii[j] + (0.85 if metals[i] or metals[j] else 0.45)
         require(
-            0 < distance <= limit or (i, j, *step) in axial,
+            0 < distance <= limit + LENGTH_ROUNDOFF or (i, j, *step) in axial,
             f"surplus bond {symbols[i]}{i}-{symbols[j]}{j}, {distance:.3f} Å",
         )
     first, second, images, lengths = structure.get_neighbor_list(
@@ -1063,7 +1066,7 @@ def _lengths(atoms, edges, warnings):
         margin = 0.85 if any(_is_metal(s) for s in pair) else 0.45
         short = distance < 0.60 * radius
         require(
-            (not short and distance <= radius + margin)
+            (not short and distance <= radius + margin + LENGTH_ROUNDOFF)
             or (i, j, *image) in axial
             or _length_warning(pair, distance, short, warnings),
             f"impossible bond length {symbols[i]}{i}-{symbols[j]}{j} "

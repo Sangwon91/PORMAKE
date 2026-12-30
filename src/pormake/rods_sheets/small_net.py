@@ -17,8 +17,8 @@ from ..nets.repeats import (
     count_layers,
     describe_repetition,
     fold,
-    number_blocks,
     read_edges,
+    slot_labels,
 )
 from ..nets.topology import Topology
 from .block_framework import Cells
@@ -89,7 +89,7 @@ class SmallNet:
         Each layer of a layer net stands for a period of the rods, so only the first
         one is arranged, whether or not the smallest cell is wanted.
         """
-        task = describe_repetition(topology, number_blocks(bbs))
+        task = describe_repetition(topology, slot_labels(topology, bbs))
         slots = range(topology.n_slots)
         originals = {i: i for i in slots}
         steps: dict[int, NDArray[np.int64]]

@@ -20,8 +20,8 @@ from ..nets.repeats import (
     Task,
     count_layers,
     describe_repetition,
-    number_blocks,
     read_edges,
+    slot_labels,
 )
 from ..nets.topology import Topology
 from ..platform.log import logger
@@ -132,19 +132,6 @@ class ParallelTask:
     def poses(self) -> dict[int, list[Orientation]]:
         """dict: The orientations to try for the block of every node."""
         return {i: turns.orientations for i, turns in self.turns.items()}
-
-
-def slot_labels(topology: Topology, bbs: Sequence[Block | None]) -> list[int]:
-    """A translation may identify slots only if their bundle sizes agree."""
-    labels = number_blocks(bbs)
-    counts = topology.atoms.arrays.get("pormake_linkers")
-    if counts is None:
-        return labels
-    kinds: dict[tuple[int, int], int] = {}
-    return [
-        kinds.setdefault(pair, len(kinds))
-        for pair in zip(labels, counts.tolist(), strict=True)
-    ]
 
 
 def make_task(

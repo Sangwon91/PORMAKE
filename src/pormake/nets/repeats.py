@@ -151,6 +151,21 @@ def number_blocks(blocks: Iterable[_Block | None]) -> list[int]:
     return numbers
 
 
+def slot_labels(
+    topology: "Topology", bbs: Sequence[_Block | None]
+) -> list[int]:
+    """A translation may identify slots only if their bundle sizes agree."""
+    labels = number_blocks(bbs)
+    counts = topology.atoms.arrays.get("pormake_linkers")
+    if counts is None:
+        return labels
+    kinds: dict[tuple[int, int], int] = {}
+    return [
+        kinds.setdefault(pair, len(kinds))
+        for pair in zip(labels, counts.tolist(), strict=True)
+    ]
+
+
 def _are_equal(block: _Block, other: _Block) -> bool:
     """Return whether two blocks have the same atoms and bonds."""
     return (

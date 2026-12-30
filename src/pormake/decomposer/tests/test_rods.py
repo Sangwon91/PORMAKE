@@ -409,3 +409,32 @@ def test_group_search_respects_counts_per_period(tmp_path, n):
             choice.edge_bbs,
             max_enlarged_atoms=0,
         )
+
+
+@pytest.mark.parametrize("second", ["2 1", "1 2", "1 1", "2 2"])
+def test_repeated_layers_respect_both_sets_of_counts(tmp_path, second):
+    """A second layer may only copy a first layer with the same counts."""
+    atoms = _bridged_rods(bent=True)
+    choice = pm.decompose(atoms).net.blocks_by_type
+    path = tmp_path / "layers.cgd"
+    (choice.topology * (1, 1, 2)).write_cgd(path)
+    text = path.read_text()
+    assert "PORMAKE_LINKERS 2 1 2 1" in text
+    path.write_text(text.replace("2 1 2 1", f"2 1 {second}"))
+
+    def build():
+        """Build without adding another period."""
+        return pm.PeriodicBuilder().build_by_type(
+            pm.Topology(path),
+            choice.node_bbs,
+            choice.edge_bbs,
+            max_enlarged_atoms=0,
+        )
+
+    if second == "2 1":
+        assert Counter(build().atoms.symbols) == Counter(
+            (atoms * (1, 1, 2)).symbols
+        )
+    else:
+        with pytest.raises(PeriodicBuildError):
+            build()
