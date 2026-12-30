@@ -48,7 +48,9 @@ It checks how lattice translations, graph components and neighbors survive a cha
 of cell, how atoms and bonds repeat in supercells, and whether distinct places and
 pairs get distinct numbers. It also checks hash collisions, how blocks take the
 places of others, the cells of UiO-66 and UiO-67, rods and sheets in larger cells,
-and the atoms left around a defect. In three expensive files it selects just
+and the atoms left around a defect. The strand tests check that periodic images
+keep their identity across batches and that opposite crossings of the same pair
+and image cancel. In three expensive files it selects just
 the stacks of layers in whole crystals, the numbers of atom pairs in rigid blocks
 and caps next to periodic copies.
 

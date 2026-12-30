@@ -14,6 +14,7 @@ TESTS = [
     "decomposer/tests/test_whole_crystal.py::test_a_stack_is_the_same_however_a_file_describes_it",
     "assembly/tests/test_joint_net.py",
     "assembly/tests/test_contacts.py",
+    "assembly/tests/test_strands.py",
     "assembly/tests/test_rigid_blocks.py::test_pairs_of_atoms_have_distinct_codes_with_short_integers",
     "nets/tests/test_periodic_graph.py",
     "nets/tests/test_expanded_net.py",

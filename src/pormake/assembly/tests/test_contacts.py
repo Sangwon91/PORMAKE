@@ -152,6 +152,27 @@ def test_all_contacts_are_found_in_skewed_cells(seed):
     assert overlap == pytest.approx(expected.sum() / 2)
 
 
+@pytest.mark.parametrize("once", [False, True])
+def test_batches_keep_every_image_in_a_skew_cell(once):
+    """Compare with ASE, including the images of atoms outside the cell."""
+    rng = np.random.default_rng(48)
+    for _ in range(5):
+        cell = 4 * np.eye(3) + rng.uniform(-1, 1, (3, 3))
+        atoms = ase.Atoms(
+            "CCuHOZn", rng.uniform(-9, 9, (5, 3)), cell=cell, pbc=True
+        )
+        radii = clash_radii(atoms.numbers)
+        expected = np.column_stack(neighbor_list("ijS", atoms, radii))
+        found = []
+        for i, j, _, shifts in touching_batches(
+            atoms.positions, cell, radii, once=once, max_images=13, max_pairs=23
+        ):
+            found.extend(np.column_stack([i, j, shifts]).tolist())
+            if once:
+                found.extend(np.column_stack([j, i, -shifts]).tolist())
+        assert sorted(found) == sorted(expected.tolist())
+
+
 @pytest.mark.parametrize("seed", range(8))
 def test_each_contact_can_be_listed_once(seed):
     rng = np.random.default_rng(seed)
