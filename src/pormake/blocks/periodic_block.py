@@ -223,11 +223,9 @@ class PeriodicBlock:
         lattice = atoms.cell.array[atoms.pbc]
         if np.linalg.matrix_rank(lattice, tol=1e-3) < len(lattice):
             raise ValueError(f"{name}: the lattice vectors vanish or coincide")
-        if as_it_lies:
-            pass
-        elif atoms.pbc[2]:
+        if not as_it_lies and atoms.pbc[2]:
             atoms.rotate(lattice[0], "z", rotate_cell=True)
-        else:
+        elif not as_it_lies:
             atoms.rotate(np.cross(*lattice), "z", rotate_cell=True)
             atoms.rotate(cell_of(atoms)[0], "x", rotate_cell=True)
         cell = atoms.cell.array.copy()
@@ -243,7 +241,8 @@ class PeriodicBlock:
                 raise ValueError("bond images need an explicit list of bonds")
             bonds = _find_bonds(atoms)
         pairs, types = read_block_bonds(bonds, bond_types, len(atoms), name)
-        self.bonds, self.bond_types = pairs, types
+        self.bonds = pairs
+        self.bond_types = types
         if images is None:
             self.bond_vectors = _nearest_images(atoms, pairs)
         else:
