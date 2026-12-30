@@ -435,7 +435,12 @@ class Positions:
             and j in self.overlaid
             and bool(self.continuations(i, j) or self.continuations(j, i))
         )
-        if partial and metals != 1 and not triple:
+        if (
+            partial
+            and metals != 1
+            and not triple
+            and not self._selected_short_pair(i, j, ratio)
+        ):
             shortest = _METALS_APART if metals else MIN_BOND_DISORDERED
         if ratio < shortest or self.too_short(i, j, ratio):
             return "excluded", 1.0
@@ -463,6 +468,28 @@ class Positions:
         if HYDROGEN in pair:
             return "apart", 0.0
         return _if_closer(distance, _APART)
+
+    def _selected_short_pair(self, i: int, j: int, ratio: float) -> bool:
+        """A selected disorder group can have a short, bent C–N bond.
+
+        The original occupancies remain partial after the choice. Trust
+        the effective shares only within one copy of a positive group.
+        """
+        if not _MIN_TRIPLE <= ratio < MIN_BOND_DISORDERED:
+            return False
+        group = self.groups[i]
+        return (
+            group is not None
+            and group == self.groups[j]
+            and group[1] > 0
+            and {self.numbers[i], self.numbers[j]} == {CARBON, 7}
+            and self.copies is not None
+            and self.copies[i] == self.copies[j]
+            and len(self.copies[i]) == 1
+            and self.is_partial(i)
+            and bool(self.occupancies[i] == self.occupancies[j])
+            and bool(self.shares[i] == self.shares[j] == 1)
+        )
 
     def _are_separate_copies(self, i: int, j: int) -> bool:
         """Return whether symmetry made two atoms that are not bonded.

@@ -842,7 +842,9 @@ For example, the [deposited CMOF-1 structure](https://www.crystallography.net/co
 lists Mn2–O3D and Mn2–O3E at 1.892(15) and 1.896(16) Å. A site typed as
 carbon lies only 1.456(12) Å from Mn2. It can hide one oxygen directly
 and the other through a second carbon that it screens. The inferred bonds
-keep both oxygen donors. A warning names a competing site so the user can
+keep both oxygen donors. When filling gaps in a typed bond list, check
+that the independent C–O bond survived the collision test and no ordinary
+metal–carbon bond that screened the oxygen was reinstated. A warning names a competing site so the user can
 check its assignment. The rule does not settle the identity of either
 carbon or choose a different disorder model.
 
@@ -856,6 +858,15 @@ in HUBQEC the projection falls on the O–O segment even for Mo–O distances
 of 2.45 and 2.71 Å. The second lies in the extended donor range and lacks
 a similarly long partner. Geometry cannot settle whether both positions occur in a
 disordered crystal.
+
+The choice of a disorder group can establish a short C–N bond even
+when the original occupancies are partial. In the [KUSQUM model](https://www.crystallography.net/cod/4117964.cif)
+N4′ and C37′ have occupancy 0.50 in group 2 and are 1.193(19) Å apart.
+For C–N from 0.75 to below 0.82 times the sum of radii, require the
+same positive group in the same assembly, equal partial occupancies,
+both positions selected at full weight and the same single symmetry
+operation. An unnamed assembly can also contain a positive group.
+An input with those fields stripped gives no such evidence.
 
 A single short C–C bond can be a triple bond. Two sides of a carbon
 triangle can also be short in the reported coordinates, as in LIRNOR
