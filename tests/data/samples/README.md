@@ -52,3 +52,81 @@ sheets come from the whole collection, these crystals included.
 At most 41 of the original 1,941 MOFs and 211 of the 711 COFs remained after both draws.
 All 984 COFs have since served in a sample or a rehearsal. Changing the seed cannot give
 another independent set of 950 MOFs and 250 COFs.
+
+## The fifth sample
+
+[Decision 0017](../../../docs/adr/0017-fifth-sample.md) applies only to this
+assessment of 1.0.0. The independent curators kept individual names and
+coordinates private. The commitments in [limits.py](../../../.github/scripts/stable/limits.py)
+identify the complete sample before any PORMAKE results are seen.
+
+Each of `mofs.sha256` and `cofs.sha256` lists a SHA-256 digest in lower-case
+hexadecimal, two spaces and the relative path `mofs/DIGEST.cif` or
+`cofs/DIGEST.cif`. Sort by digest and end every line with LF. The same digest
+names the file and covers its bytes. The development commitment uses the same
+line format with the original base names from [the list](mofs-development.txt).
+The three commitments cover the bytes of these lists. No individual crystal or
+paper receives extra credit for appearing in more than one collection.
+
+### MOFs
+
+The curator selected 947 files from [DREAMS COD](https://zenodo.org/records/23540448)
+and three from the [CoRE MOF 2025 supporting information](https://zenodo.org/records/15621349).
+The experimental evidence came from the [Crystallography Open Database](https://www.crystallography.net/cod/)
+for 949 files and an author supplement for one. The curator checked retained
+sites against the original structures and accounted for removed guests and
+solvents. Of the 950 files, 256 had terminal solvent removed, which can
+change metal coordination.
+
+The exclusion set included both CoRE 2019 collections, the entire earlier
+CURATED COF collection, fixtures and previous investigations. The curator
+linked related records by publication, accession, composition, cell and
+periodic connectivity. Unresolved identity, disorder and unexplained changes
+excluded a family.
+
+An independent reviewer matched all 950 files to the original archive members
+byte for byte and reconstructed the family and publication counts. The review
+found no earlier use in the available records. Some older records lack a
+publication link or a structural fingerprint. For example, 1,060 historical
+MOFs lacked the additional fingerprint that omits terminal branches. Other
+comparisons were available for these files. Undocumented aliases may remain.
+
+Of 2,396 provisional families, 1,493 qualified. The draw took one structure
+per family and publication DOI. It gave priority to matching the development
+set in three-dimensional connectivity, then large three-dimensional structures,
+then size and metal composition. A large structure has more than 200 non-hydrogen
+sites per primitive cell. The curator then preferred fewer terminal solvent
+removals and broke ties by the rank of the SHA-256 digest of the seed
+`PORMAKE-fifth-d11cfa62`, LF and the file digest. Two draws agreed byte for byte.
+
+The connectivity screen identified 565 of 950 as three-dimensional, compared
+with 955 of 1,000 in development. Of these, 115 and 253 respectively were
+large. The accuracy comparison adjusts for the kinds of building blocks.
+Differences in connectivity, source and preparation can still affect it.
+
+### COFs
+
+The final search covered 44 unresolved tables from 20 papers. One table
+lacked a clear cell assignment. The other 43 joined 76 earlier leads.
+The curator checked original articles and supplements available through
+[PubMed Central](https://pmc.ncbi.nlm.nih.gov/) and [Figshare](https://figshare.com/).
+The review excluded nine matches to earlier data, nine uncertain identities
+and twelve unresolved conflicts in the structures or source tables.
+All 55 qualifying earlier leads and 34 new ones entered the sample.
+
+The 89 structures represent synthesized products from 40 papers. Seven use
+coordinates the authors attributed to diffraction refinement, including
+constrained models. The other 82 use author models supported by powder
+diffraction. The measurements therefore test the supplied models. They
+cannot establish unique experimental atom positions for all 89 products.
+The curator transcribed the reported cells and fractional positions without
+optimizing them and used standard symmetry operations. One table supplied
+only non-hydrogen sites. Access terms vary. The source tables, derived
+files and individual identifiers stay outside this repository.
+
+The sample includes 73 two-dimensional and 16 three-dimensional networks.
+Seven contain metals. A paper contributes between one and eight structures.
+Results within a paper may be correlated, and requiring complete, readable
+tables favors ordered models. Report the two evidence groups separately
+alongside the full count and check how much the results depend on papers
+that contributed several structures.

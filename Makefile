@@ -30,7 +30,7 @@ PYTEST := uv run pytest
 	web notebook data-nets data-bonds data-rods data-combinations check-combinations \
 	data-metal-bonds data-space-groups picture data-interface \
 	data-results \
-	build check-wheel version changelog stable stable-report release-check ci ci-trial
+	build check-wheel version changelog stable stable-report release-check ci ci-trial ci-systems ci-checks
 
 help: ## List the targets
 	@awk 'BEGIN {FS = ":.*## "} \
@@ -177,3 +177,9 @@ ci: ## Start all checks on GitHub by hand, macOS included: make ci BRANCH=name
 ci-trial: ## Try 200 deliberate errors on GitHub: make ci-trial BRANCH=name SEED=number
 	@case "$$SEED" in ""|*[!0-9]*) echo "Give a numeric trial SEED"; exit 1;; esac
 	gh workflow run stable-checks.yaml --ref "$${BRANCH:?Give the branch to test}" -f seed="$$SEED" -f errors=200
+
+ci-systems: ## Compare the five environments on a frozen branch
+	gh workflow run stable-systems.yaml --ref "$${BRANCH:?Give the branch to measure}"
+
+ci-checks: ## Measure the first draw of 200 errors without a trial seed
+	gh workflow run stable-checks.yaml --ref "$${BRANCH:?Give the branch to measure}" -f draw=1 -f errors=200

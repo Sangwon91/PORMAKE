@@ -19,7 +19,8 @@ import sys
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 
-from limits import LIMITS
+import limits
+from limits import LIMITS, Exactly
 
 ROOT = Path(__file__).resolve().parents[3]
 
@@ -41,10 +42,29 @@ class Outcome:
     platform: str
     date: str
     notes: list[str] = field(default_factory=list)
+    sample: str = ""
+
+    def rules(self):
+        """The owner approved a different COF count for one assessment."""
+        sample = limits.FIFTH
+        if self.sample == sample.identity and sample.cofs > 0:
+            if self.limit == 1:
+                return {
+                    **LIMITS[1],
+                    "MOFs": Exactly(sample.mofs),
+                    "COFs": Exactly(sample.cofs),
+                }
+            if self.limit == 2:
+                return {
+                    **LIMITS[2],
+                    "unknown MOFs": Exactly(sample.mofs),
+                    "MOFs of the development": Exactly(sample.development),
+                }
+        return LIMITS[self.limit]
 
     def failures(self) -> list[str]:
         """Return a line for every value that is missing or misses its limit."""
-        wanted = LIMITS[self.limit]
+        wanted = self.rules()
         return [
             f"limit {self.limit}: {name} is {self.values.get(name)}, not {rule}"
             for name, rule in wanted.items()
@@ -91,6 +111,7 @@ def write_outcome(
     notes: list[str] = (),
     *,
     is_trial: bool = False,
+    sample: str = "",
 ) -> Outcome:
     """Write the values of a limit into ``out`` and return them with their origin.
 
@@ -115,6 +136,7 @@ def write_outcome(
         platform=platform.platform(),
         date=datetime.datetime.now(datetime.UTC).date().isoformat(),
         notes=list(notes),
+        sample=sample,
     )
     out.mkdir(parents=True, exist_ok=True)
     text = json.dumps(asdict(outcome), indent=2, ensure_ascii=False)
@@ -126,4 +148,7 @@ def write_outcome(
 def read_outcomes(text: str) -> dict[int, Outcome]:
     """Return the outcomes in a file of `docs/releases`, by the number of their limit."""
     outcomes = [Outcome(**each) for each in json.loads(text)]
-    return {outcome.limit: outcome for outcome in outcomes}
+    indexed = {outcome.limit: outcome for outcome in outcomes}
+    if len(indexed) != len(outcomes):
+        raise ValueError("duplicate limit in the release records")
+    return indexed
