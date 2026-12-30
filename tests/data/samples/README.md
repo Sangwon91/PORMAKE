@@ -156,3 +156,82 @@ Results within a paper may be correlated, and requiring complete, readable
 tables favors ordered models. Report the two evidence groups separately
 alongside the full count and check how much the results depend on papers
 that contributed several structures.
+
+## The sixth sample
+
+[Decision 0018](../../../docs/adr/0018-sixth-sample.md) covers a single
+new assessment. The [three commitments](../../../docs/handbook/stable.md#the-sixth-sample)
+use the same manifest format as the fifth sample. The same 1,000
+development MOFs provide the reference. The three earlier assessments
+remain closed. None of their results qualify the new commit.
+
+### Original MOF deposits
+
+The search started with 533,486 entries in a [snapshot](https://huggingface.co/datasets/LMucko/crystallography-open-database/tree/7d0b1c92860e8092ac469c6d3780f9666c305692)
+of the [Crystallography Open Database](https://crystallography.net/cod/browse.html).
+The curators required matching accession and publication records,
+diffraction observations, a wavelength, a refinement residual and
+ordered sites. They compared the expanded heavy atoms with the
+reported formula and number of formula units per cell. Checks included
+the [Retraction Watch data](https://www.crossref.org/documentation/retrieve-metadata/retraction-watch/).
+
+Two connectivity screens used margins of 0.22 and 0.45 Å above the sum
+of covalent radii. Both had to find the same dimension, two or three.
+A second enumeration omitted direct metal contacts and checked that
+metals and organic bridges alone span at least two directions. The
+bridge had to bind distinct metal sites or images and contain at least
+two carbon atoms and a C–C or C–N bond. This excludes some genuine
+frameworks, including those with only single-carbon linkers.
+
+The checks for earlier use covered the original and cleaned structures
+when available. The curators compared the older samples, fixtures and
+investigations by accession, article, family, composition, reduced cell,
+distances and connectivity. They also checked the composition of the
+framework without guests and its connectivity without terminal branches.
+These screens can exclude distinct materials or miss undocumented aliases.
+
+The draw allowed one deposit per family and publication. It used the
+same matching priorities as the fifth assessment with the seed
+`PORMAKE-sixth-c3374659`. No coordinates or solvent molecules were
+removed. The development collection used solvent-cleaned structures.
+
+After the checks, 2,207 records from 1,505 papers remained eligible.
+The 950 selected deposits come from 950 papers and 950 distinct families.
+The first replay exposed a provisional draw that imported the earlier
+seed. The curators set it aside before any measurements, bound the
+selection to the registered seed and kept the same eligibility table.
+Independent optimization reproduced all 950 choices. Each selected
+file matched its original CIF text.
+
+The connectivity screen found 588 three-dimensional networks, including
+95 with more than 200 heavy sites per primitive cell. Development had
+955 and 253 respectively in 1,000 structures. Only three development
+MOFs were classified as layers, compared with 362 in the new sample.
+The comparison by building block type cannot account for that difference.
+A separate check found possible detached nonmetal components in 479
+deposits. Keep the deposited contents for every measurement.
+
+### New COF models
+
+The search revisited 157 unresolved tables and screened 95 further
+leads from [Europe PMC](https://europepmc.org/). The curators checked
+the original articles and supplements. Of 181 candidate models, 123
+were excluded for earlier use, possible duplication, uncertain evidence,
+incomplete tables or structural inconsistencies. The 58 remaining models
+represent synthesized products from 36 papers. Seven came from the
+expanded search. All 5,645 listed sites were checked against the source
+tables. The coordinates were transcribed without optimization.
+
+The sample contains 45 two-dimensional and 13 three-dimensional
+networks. All contain nitrogen, none contains boron and one contains
+metal. The 284 development COFs include 30 with boron and 28 with
+metals. The median number of non-hydrogen sites in an expanded cell
+is 147 in the new sample and 192 in development. Papers contribute
+between one and four structures each.
+
+The authors supported the models with powder diffraction. Multiple
+arrangements can fit a powder pattern. The assessment tests the
+reported coordinates and makes no claim that each position is unique.
+Report the per-structure estimates and a sensitivity analysis giving
+each paper equal weight. The private records preserve the source tables,
+exclusions and individual identities.

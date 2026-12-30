@@ -493,6 +493,11 @@ the older decomposer. Please check these points:
 
 ### Changed
 
+- The [sixth assessment](docs/handbook/stable.md#the-sixth-sample) of 1.0.0
+  uses 950 new experimental MOFs, 58 new COFs and the original 1,000
+  development MOFs. Its fixed sample counts apply only to the paired
+  results on one commit. Earlier failures remain on record.
+
 - The [fifth assessment](docs/handbook/stable.md#after-the-fourth-sample)
   of 1.0.0 found three serious defects among 950 unseen MOFs and 89 COFs.
   The adjusted MOF accuracy gap was 12.26 percentage points. The crystal

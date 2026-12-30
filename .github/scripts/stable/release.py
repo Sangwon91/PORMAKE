@@ -54,20 +54,26 @@ def find_reasons(
             )
         else:
             reasons += outcome.failures()
-    if any(outcomes[i].sample for i in (1, 2) if i in outcomes and i in needed):
-        if any(
-            outcomes[i].sample in limits.RETIRED_SAMPLES
+    if match[1] == "1.0.0" or any(
+        outcomes[i].sample for i in (1, 2) if i in outcomes and i in needed
+    ):
+        retired = {
+            outcomes[i].sample.split("/", 1)[0]
             for i in (1, 2)
-            if i in outcomes
-        ):
-            reasons.append("the fifth crystal sample is retired")
-        if match[1] != "1.0.0" or not all(
-            i in outcomes and outcomes[i].sample == limits.FIFTH.identity
+            if i in outcomes and outcomes[i].sample in limits.RETIRED_SAMPLES
+        }
+        if retired:
+            reasons.extend(
+                f"the {name} crystal sample is retired"
+                for name in sorted(retired)
+            )
+        elif match[1] != "1.0.0" or not all(
+            i in outcomes and outcomes[i].sample == limits.SIXTH.identity
             for i in (1, 2)
         ):
-            reasons.append("the fifth sample requires both results for 1.0.0")
+            reasons.append("the sixth sample requires both results for 1.0.0")
         if len({outcomes[i].commit for i in needed - {9} if i in outcomes}) > 1:
-            reasons.append("the fifth assessment needs one frozen commit")
+            reasons.append("the crystal assessment needs one frozen commit")
     return reasons
 
 

@@ -29,7 +29,7 @@ def gate():
     sys.path.remove(folder)
     for name in (
         "crystals",
-        "fifth",
+        "sealed_sample",
         "crystal_checks",
         "crystal_accuracy",
         "larger_cells",
@@ -1377,14 +1377,11 @@ def test_bridge_evidence_at_distance_boundaries(gate, cc, mo, allowed):
                 checks.distances(s, result)
 
 
-def test_fifth_never_takes_an_arbitrary_subset(
-    gate, tmp_path, capsys, monkeypatch
-):
-    """Even before retirement an incomplete sample could not qualify."""
-    monkeypatch.setattr(gate.limits, "RETIRED_SAMPLES", ())
+def test_sixth_never_takes_an_arbitrary_subset(gate, tmp_path, capsys):
+    """An incomplete sample cannot qualify."""
     args = [
         "--sample",
-        "fifth",
+        "sixth",
         "--data",
         str(tmp_path),
         "--sealed",
@@ -1395,12 +1392,12 @@ def test_fifth_never_takes_an_arbitrary_subset(
     for flags in ([], ["--final", "--limit", "5"]):
         with pytest.raises(SystemExit):
             gate.main(args + flags)
-        assert "complete fifth" in capsys.readouterr().err
+        assert "complete sixth" in capsys.readouterr().err
     assert not list(tmp_path.iterdir())
 
 
 @pytest.fixture
-def fifth_inputs(gate, tmp_path, monkeypatch):
+def sixth_inputs(gate, tmp_path, monkeypatch):
     """Construct a tiny sealed sample and independent comparison records."""
     import hashlib
 
@@ -1434,6 +1431,7 @@ def fifth_inputs(gate, tmp_path, monkeypatch):
         return sha(raw)
 
     sealed = limits.CrystalSample(
+        "sixth",
         2,
         manifest("mofs", [b"a", b"b"]),
         1,
@@ -1445,7 +1443,7 @@ def fifth_inputs(gate, tmp_path, monkeypatch):
             ).encode()
         ),
     )
-    monkeypatch.setattr(limits, "FIFTH", sealed)
+    monkeypatch.setattr(limits, "SIXTH", sealed)
     monkeypatch.setattr(
         record, "git", lambda *args: "fixed" if args[0] == "rev-parse" else ""
     )
@@ -1466,7 +1464,7 @@ def fifth_inputs(gate, tmp_path, monkeypatch):
     monkeypatch.setattr(gate, "run", run)
     args = [
         "--sample",
-        "fifth",
+        "sixth",
         "--final",
         "--sealed",
         str(data),
@@ -1491,8 +1489,8 @@ def fifth_inputs(gate, tmp_path, monkeypatch):
         "no-check",
     ],
 )
-def test_fifth_stops_before_a_build(gate, fifth_inputs, fault):
-    data, dev, out, args, calls = fifth_inputs
+def test_sixth_stops_before_a_build(gate, sixth_inputs, fault):
+    data, dev, out, args, calls = sixth_inputs
     source = next((data / "mofs").glob("*.cif"))
     if fault == "missing":
         source.unlink()
@@ -1520,32 +1518,35 @@ def test_fifth_stops_before_a_build(gate, fifth_inputs, fault):
     assert not (out / "limit-1.json").exists()
 
 
-def test_fifth_writes_two_linked_results_and_closes(
-    gate, fifth_inputs, monkeypatch
+def test_sixth_writes_two_linked_results_and_closes(
+    gate, sixth_inputs, monkeypatch
 ):
     limits = gate.limits
 
-    _, _, out, args, calls = fifth_inputs
+    _, _, out, args, calls = sixth_inputs
     gate.main(args)
     assert len(calls) == 5
     a, b = [json.loads((out / f"limit-{n}.json").read_text()) for n in (1, 2)]
-    assert a["sample"] == b["sample"] == limits.FIFTH.identity
+    assert a["sample"] == b["sample"] == limits.SIXTH.identity
     assert a["values"] == {"MOFs": 2, "COFs": 1, "serious defects": 0}
     assert b["values"]["points below the development"] == 0
     assert "Raw gap" in str(b["notes"])
+    assert "sixth sample" in str(a["notes"])
     monkeypatch.setattr(
-        gate.fifth, "snapshot", lambda *_: pytest.fail("reopened sample")
+        gate.sealed_sample,
+        "snapshot",
+        lambda *_: pytest.fail("reopened sample"),
     )
     with pytest.raises(SystemExit):
         gate.main(args)
     assert len(calls) == 5
 
 
-def test_only_the_interrupted_fifth_assessment_resumes(
-    gate, fifth_inputs, monkeypatch
+def test_only_the_interrupted_sixth_assessment_resumes(
+    gate, sixth_inputs, monkeypatch
 ):
     """Complete records stay counted once, even after interruption."""
-    _, _, _, args, calls = fifth_inputs
+    _, _, _, args, calls = sixth_inputs
     collect = gate.collect
 
     def interrupt(jobs, *options):
@@ -1602,20 +1603,20 @@ def test_interrupt_keeps_all_finished_answers(gate, tmp_path, monkeypatch):
     with monkeypatch.context() as m:
         m.setattr(gate, "as_completed", stop)
         with pytest.raises(KeyboardInterrupt):
-            gate.collect(jobs, tmp_path, "fifth", 1)
-    answer = gate.collect(jobs, tmp_path, "fifth", 1)
+            gate.collect(jobs, tmp_path, "sixth", 1)
+    answer = gate.collect(jobs, tmp_path, "sixth", 1)
     assert calls == [source]
     assert answer[gate.MOF, source.name].defects == ["missing bond"]
 
 
-def test_process_exit_releases_fifth_lock(gate, tmp_path):
+def test_process_exit_releases_sixth_lock(gate, tmp_path):
     """A killed assessment must allow the same journal to resume."""
     import subprocess
 
-    script = """import os, sys, fifth
+    script = """import os, sys, sealed_sample
 from pathlib import Path
 folder=Path(sys.argv[1])
-with fifth.opening(folder,folder,'same'):
+with sealed_sample.opening(folder,folder,'same'):
     os._exit(7)
 """
     result = subprocess.run(
@@ -1625,18 +1626,18 @@ with fifth.opening(folder,folder,'same'):
     )
     assert result.returncode == 7
     with (
-        gate.fifth.opening(tmp_path, tmp_path, "same"),
+        gate.sealed_sample.opening(tmp_path, tmp_path, "same"),
         pytest.raises(OSError),
-        gate.fifth.opening(tmp_path, tmp_path, "same"),
+        gate.sealed_sample.opening(tmp_path, tmp_path, "same"),
     ):
         pytest.fail("concurrent writer")
 
 
 @pytest.mark.parametrize("field", ["key", "name", "group"])
-def test_fifth_rejects_foreign_checkpoints_before_new_work(
-    gate, fifth_inputs, monkeypatch, field
+def test_sixth_rejects_foreign_checkpoints_before_new_work(
+    gate, sixth_inputs, monkeypatch, field
 ):
-    _, _, out, args, calls = fifth_inputs
+    _, _, out, args, calls = sixth_inputs
     collect = gate.collect
 
     def interrupt(jobs, *options):
@@ -1678,16 +1679,16 @@ Path(sys.argv[1]).write_text('{"accurate":true}')
 
 @pytest.mark.parametrize("extra", ["limit-old-8.json", "limit-9.json"])
 def test_conflicting_prerequisites_leave_the_sample_closed(
-    gate, fifth_inputs, extra
+    gate, sixth_inputs, extra
 ):
-    data, _, out, args, calls = fifth_inputs
+    data, _, out, args, calls = sixth_inputs
     row = json.loads((out / "limit-8.json").read_bytes())
     row["values"]["time compared with the record"] = 100
     (out / extra).write_text(json.dumps(row))
     with pytest.raises(SystemExit):
         gate.main(args)
     assert not calls
-    assert not (data / "fifth.opened").exists()
+    assert not (data / "sixth.opened").exists()
 
 
 def test_fifth_cannot_start_again_in_an_empty_directory(gate, tmp_path, capsys):
@@ -1708,3 +1709,178 @@ def test_fifth_cannot_start_again_in_an_empty_directory(gate, tmp_path, capsys):
         )
     assert "already measured" in capsys.readouterr().err
     assert not list(tmp_path.iterdir())
+
+
+def test_a_complete_last_answer_without_lf_is_still_counted(gate, tmp_path):
+    journal = tmp_path / "journal"
+    row = {
+        "key": "key",
+        "result": dataclasses.asdict(gate.Result(defects=["wrong bond"])),
+    }
+    journal.write_bytes(json.dumps(row).encode())
+    assert gate._resume(journal)["key"].defects == ["wrong bond"]
+    assert journal.read_bytes().endswith(b"\n")
+
+
+@pytest.mark.parametrize("change", ["empty", "replace", "drop", "erase defect"])
+def test_sealed_resume_preserves_completed_work(
+    gate, sixth_inputs, monkeypatch, change
+):
+    _, _, out, args, calls = sixth_inputs
+    collect = gate.collect
+
+    def stop(jobs, *options):
+        collect(jobs[:2], *options)
+        raise KeyboardInterrupt
+
+    with monkeypatch.context() as m:
+        m.setattr(gate, "collect", stop)
+        with pytest.raises(KeyboardInterrupt):
+            gate.main(args)
+    journal = out / "crystals.jsonl"
+    lines = journal.read_bytes().splitlines(keepends=True)
+    assert len(lines) == len(calls) == 2
+    if change == "replace":
+        journal.rename(out / "other")
+        journal.touch()
+    elif change == "empty":
+        journal.write_bytes(b"")
+    elif change == "drop":
+        journal.write_bytes(lines[0])
+    else:
+        row = json.loads(lines[0])
+        row["result"] = {}
+        journal.write_bytes(json.dumps(row).encode() + b"\n" + lines[1])
+    with pytest.raises(SystemExit):
+        gate.main(args)
+    assert len(calls) == 2
+
+
+def test_retirement_stops_the_active_assessment_before_opening(
+    gate, sixth_inputs, monkeypatch
+):
+    data, _, _, args, calls = sixth_inputs
+    monkeypatch.setattr(
+        gate.limits, "RETIRED_SAMPLES", (gate.limits.SIXTH.identity,)
+    )
+    with pytest.raises(SystemExit):
+        gate.main(args)
+    assert not calls
+    assert not (data / "sixth.opened").exists()
+
+
+@pytest.mark.parametrize(
+    "bad",
+    [
+        {"kind": "unknown"},
+        {"crashed": True},
+        {"accurate": 1},
+        {"defects": "missing"},
+    ],
+)
+def test_incomplete_or_invalid_checkpoint_cannot_change_the_gap(gate, bad):
+    data = dataclasses.asdict(gate.Result())
+    with pytest.raises(ValueError):
+        gate._checkpoint({})
+    with pytest.raises(ValueError):
+        gate._checkpoint({**data, **bad})
+
+
+def test_sixth_checkpoint_includes_installed_libraries(gate, monkeypatch):
+    monkeypatch.setattr(
+        gate.record, "git", lambda *a: "fixed" if a[0] == "rev-parse" else ""
+    )
+    monkeypatch.setattr(gate.record, "hash_sources", lambda: "source")
+    monkeypatch.setattr(gate.metadata, "version", lambda package: "old")
+    signature = gate.signature("sixth")
+    monkeypatch.setattr(
+        gate.metadata,
+        "version",
+        lambda package: "new" if package == "ase" else "old",
+    )
+    assert gate.signature("sixth") != signature
+
+
+def test_sealed_resume_keeps_an_answer_flushed_before_the_receipt(
+    gate, sixth_inputs, monkeypatch
+):
+    """A signal can arrive between the data write and the receipt replacement."""
+    _, _, out, args, calls = sixth_inputs
+    cls = gate.sealed_sample.Journal
+    save = cls.remember
+
+    def stop(self, data):
+        if data:
+            raise KeyboardInterrupt
+        save(self, data)
+
+    with monkeypatch.context() as m:
+        m.setattr(cls, "remember", stop)
+        with pytest.raises(KeyboardInterrupt):
+            gate.main([*args, "--processes", "1"])
+    gate.main(args)
+    assert len(calls) == len(set(calls)) == 5
+    assert len((out / "crystals.jsonl").read_bytes().splitlines()) == 5
+
+
+def test_prefix_must_survive_verification_of_the_inputs(
+    gate, sixth_inputs, monkeypatch
+):
+    """An interruption cannot open a window to lose previously counted work."""
+    _, _, out, args, calls = sixth_inputs
+    collect = gate.collect
+
+    def stop(jobs, *options):
+        collect(jobs[:1], *options)
+        raise KeyboardInterrupt
+
+    with monkeypatch.context() as m:
+        m.setattr(gate, "collect", stop)
+        with pytest.raises(KeyboardInterrupt):
+            gate.main(args)
+    snapshot = gate.sealed_sample.snapshot
+
+    def lose_row(*args):
+        (out / "crystals.jsonl").write_bytes(b"")
+        return snapshot(*args)
+
+    monkeypatch.setattr(gate.sealed_sample, "snapshot", lose_row)
+    with pytest.raises(SystemExit):
+        gate.main(args)
+    assert len(calls) == 1
+
+
+def test_a_second_worker_cannot_record_a_prefix_with_a_hole(
+    gate, sixth_inputs, monkeypatch
+):
+    """Keep both completed results if the first sync fails after flush."""
+    import threading
+
+    _, _, out, args, calls = sixth_inputs
+    start = threading.Barrier(2, timeout=10)
+    run = gate.run
+
+    def together(path):
+        result = run(path)
+        if len(calls) <= 2:
+            start.wait()
+        return result
+
+    sync = gate.os.fsync
+    fail = True
+
+    def sync_once(fd):
+        nonlocal fail
+        if fail:
+            fail = False
+            raise OSError("sync failed")
+        sync(fd)
+
+    with monkeypatch.context() as m:
+        m.setattr(gate, "run", together)
+        m.setattr(gate.os, "fsync", sync_once)
+        with pytest.raises(SystemExit):
+            gate.main([*args, "--processes", "2"])
+    assert len((out / "crystals.jsonl").read_bytes().splitlines()) >= 2
+    gate.main(args)
+    assert len(calls) == len(set(calls)) == 5

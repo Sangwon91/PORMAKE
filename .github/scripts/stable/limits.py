@@ -1,7 +1,7 @@
 """What a stable version has to reach, fixed before anything is measured.
 
 ``docs/handbook/stable.md`` explains every limit, and ``tests/test_stable.py`` compares the
-numbers there with these. Decision 0017 fixes a separate count for the fifth sample only.
+numbers there with these. Decisions 0017 and 0018 bind each exception to one sample.
 
 ``release.py`` reads this on GitHub without the dependencies of PORMAKE, so this file and
 ``record.py`` need the standard library only.
@@ -150,8 +150,9 @@ class Exactly:
 
 @dataclass(frozen=True)
 class CrystalSample:
-    """Counts and SHA-256 digests agreed before measuring the fifth sample."""
+    """Counts and SHA-256 digests agreed before opening an independent sample."""
 
+    name: str
     mofs: int
     mof_digest: str
     cofs: int
@@ -163,12 +164,13 @@ class CrystalSample:
     def identity(self) -> str:
         """Bind both crystal outcomes to all three lists."""
         return (
-            f"fifth/{self.mofs}/{self.mof_digest}/{self.cofs}/{self.cof_digest}"
+            f"{self.name}/{self.mofs}/{self.mof_digest}/{self.cofs}/{self.cof_digest}"
             f"/{self.development}/{self.development_digest}"
         )
 
 
 FIFTH = CrystalSample(
+    "fifth",
     950,
     "a5bf3f903d0a1037daf9123c489ac6a49a0a3fc6c9df91797b611ea944898668",
     89,
@@ -179,3 +181,13 @@ FIFTH = CrystalSample(
 
 # Keep the original rules for reports, but never reuse this measured sample.
 RETIRED_SAMPLES = (FIFTH.identity,)
+
+SIXTH = CrystalSample(
+    "sixth",
+    950,
+    "af2b5d85efe61a1fb72c77b8628222da90566a51d7e9309024612cbec8397776",
+    58,
+    "76a3841b8596445c686eca20cc2f60d26d1b8874fa7b6d6cc7335525fbed6f91",
+    1000,
+    FIFTH.development_digest,
+)

@@ -27,7 +27,7 @@ function a name, a number, `None` and empty containers in place of each argument
 
 | | What | Limit | Why this number |
 | ---: | --- | --- | --- |
-| 1 | Unknown crystals: errors | Zero serious defects in 950 unseen MOFs and 250 unseen COFs, with [one fixed COF count for the fifth sample](#after-the-fourth-sample) | With no defects in 1,200 independent draws, the one-sided 95% upper bound is below 0.25%. Report the actual denominators for the fifth sample |
+| 1 | Unknown crystals: errors | Zero serious defects in 950 unseen MOFs and 250 unseen COFs, with [separate COF counts fixed for samples five and six](#after-the-fourth-sample) | With no defects in 1,200 independent draws, the one-sided 95% upper bound is below 0.25%. Report the actual denominators for each sample |
 | 2 | Unknown crystals: accuracy | The share that is built within 0.5 Å is at most 5 points below that of the MOFs of the development. 950 unknown ones and 1000 of the development are measured by the same program | The difference has an error of about 2 points by chance alone. A larger one means that the rules suit only the crystals they were made with |
 | 3 | Known materials | The cell lengths of the 10 materials that are [checked by hand](verification.md#check-a-build-by-hand) are off by at most 1.5 % | Quartz is the worst with 1.0 % |
 | 4 | Everything in the package | All 2404 nets, 903 building blocks, 1694 rods and 405 sheets are tried at least once, without a serious defect. At least 95 % of the nets and of the building blocks can be built. No build takes more than 10 minutes or 4 GB | Users choose any of them. A laptop has 8 GB |
@@ -231,6 +231,38 @@ uncertainty by material class. For COFs also report results by evidence type
 and the effect of grouping by paper. Keep the original journal, environment
 and commit after an interruption. Earlier results cannot qualify a new commit.
 
+## The sixth sample
+
+[Decision 0018](../adr/0018-sixth-sample.md) covers one assessment of
+1.0.0 with 950 MOFs and 58 COFs. The [curators](../../tests/data/samples/README.md#the-sixth-sample)
+checked the new materials for earlier use. The development list still
+contains 1,000 MOFs. These SHA-256 digests cover all three manifests.
+
+| Manifest | SHA-256 |
+| --- | --- |
+| Unknown MOFs | `af2b5d85efe61a1fb72c77b8628222da90566a51d7e9309024612cbec8397776` |
+| Unknown COFs | `76a3841b8596445c686eca20cc2f60d26d1b8874fa7b6d6cc7335525fbed6f91` |
+| Development MOFs | `711cffba10cb6bfb0de0fa600a730b7bbf89f525b24982692514c9f8de2f46f2` |
+
+The custodian first collects six passing records for limits 3–8 in
+`FOLDER` on the frozen commit. `DATA` contains the development collection.
+`SEALED` holds the two private manifests and their original files.
+
+```bash
+make stable ARGS="crystals --sample sixth --final --data DATA --sealed SEALED --out FOLDER"
+```
+
+The command checks every file before the first build. It never takes a
+subset. An interrupted run resumes only with the same directory, program,
+commit, installed library versions and journal. A receipt in the
+sealed folder protects the completed part of the journal against loss
+or replacement. Each pending row must match a unique expected crystal.
+A complete final row counts even if its last newline was lost.
+Completed runs stay closed. The release check needs
+both results from this sample and one commit for limits 1–8 and 10.
+The five-point gap and zero-defect rules still apply. Include every
+refusal and report the limits of the evidence at the actual sample sizes.
+
 ## The procedure
 
 1. **Freeze.** The programs are ready and were tried on crystals of the development only. From now on
@@ -249,8 +281,7 @@ and commit after an interruption. Earlier results cannot qualify a new commit.
 
 `make release-check`, which runs before anything goes to PyPI, refuses a version if a limit was not
 measured, was missed, or was measured with other files of the package than those in the tag. Keep each
-assessment's rules fixed from the first measurement. The fifth sample exception
-ended with that assessment.
+assessment's rules fixed from the first measurement. The fifth and sixth sample decisions each govern one assessment.
 
 | Version | Limits it needs |
 | --- | --- |
