@@ -1,0 +1,477 @@
+{
+  "origin": {
+    "commit": "286062c735e2c1f1cc23a853ec0d26827db43868",
+    "sources": "95261dfdc5baf14301bf92bb006247932dbbdc59bb21e542905e05842c2ab6bf",
+    "folders": [],
+    "program": [
+      "2fd32b3276b817df4b2eecf85d1a01985fa0a31efd9281c803b8170836bca578",
+      "ee7cbbf54ec439089ce2896e4185bdaebfa1042c19694904af800a2fd604dd58",
+      "8fca898a2eae9807d995d44d7acd49b77d741b3454434761fe1674ff2cadfd2d",
+      "d8878823a243be48a2d7eebffa2e9e078a7944d868f2e8bd2b284d3448712a8d"
+    ],
+    "python": "3.12.16 (main, Dec 15 2026, 20:41:48) [Clang 23.1.3 ]",
+    "coverage": "7.18.0",
+    "seed": 628020,
+    "errors": 200
+  },
+  "survivors": [
+    {
+      "id": "944bd9c06c07dd3ded7b6cb8b55fd8b00139cc59f8796670acb7acc3dfbb5117",
+      "file": "src/pormake/decomposer/comparison.py",
+      "line": 876,
+      "structure": {
+        "suite": "cbad6cc736f7be0e4c97e7d4489fe0ce71ad5d734f49fc8d48075efe4014f8df",
+        "result": "unreached"
+      }
+    },
+    {
+      "id": "0871f33dd1a730e5a7416398cc9aff58548931e30e93208c5c4aa3e90998547d",
+      "file": "src/pormake/decomposer/common_symmetry.py",
+      "line": 511,
+      "structure": {
+        "suite": "cbad6cc736f7be0e4c97e7d4489fe0ce71ad5d734f49fc8d48075efe4014f8df",
+        "result": "unreached"
+      }
+    },
+    {
+      "id": "64d9753e9a3ce9e6c66a9a38754787f715aeab193640223f685301bfb54b6d70",
+      "file": "src/pormake/nets/subgroups.py",
+      "line": 138,
+      "structure": {
+        "suite": "cbad6cc736f7be0e4c97e7d4489fe0ce71ad5d734f49fc8d48075efe4014f8df",
+        "result": "unreached"
+      }
+    },
+    {
+      "id": "259ca0bf6cb78cf245e53cfe23631737b59ac6250b70376d8b271c2a1fde06cb",
+      "file": "src/pormake/database/graph_placement.py",
+      "line": 299,
+      "structure": {
+        "suite": "cbad6cc736f7be0e4c97e7d4489fe0ce71ad5d734f49fc8d48075efe4014f8df",
+        "result": "unreached"
+      }
+    },
+    {
+      "id": "115ce93ab6d29af2d5e618c1c04c6865bf869763855b7e965c16caa1d977ea33",
+      "file": "src/pormake/rods_sheets/block_framework.py",
+      "line": 185,
+      "structure": {
+        "suite": "cbad6cc736f7be0e4c97e7d4489fe0ce71ad5d734f49fc8d48075efe4014f8df",
+        "result": "same",
+        "seconds": 262.394
+      }
+    },
+    {
+      "id": "41dd47d9e026f2d73acfd6c10e1d8c12ac2fe22fb5e26e6a37753807599577a3",
+      "file": "src/pormake/rods_sheets/poses.py",
+      "line": 273,
+      "structure": {
+        "suite": "cbad6cc736f7be0e4c97e7d4489fe0ce71ad5d734f49fc8d48075efe4014f8df",
+        "result": "unreached"
+      }
+    },
+    {
+      "id": "15faa5809e7b64cd1d365a085c25e15d90d454b829a98280cba5cfc26a67a78c",
+      "file": "src/pormake/assembly/moving_vectors.py",
+      "line": 139,
+      "structure": {
+        "suite": "cbad6cc736f7be0e4c97e7d4489fe0ce71ad5d734f49fc8d48075efe4014f8df",
+        "result": "same",
+        "seconds": 423.464
+      },
+      "reviewer": "Codex independent reviewer source_review_draw2",
+      "reason": "Table builds n + 1 cumulative boundaries for n parts. Consecutive pairs give exactly n slices in the same order, so zip cannot encounter unequal lengths."
+    },
+    {
+      "id": "341564ee280792e0c2d1b4beba3e2a82952e52da82ee3c02ee8f0c920fe168db",
+      "file": "src/pormake/nets/topology.py",
+      "line": 370,
+      "structure": {
+        "suite": "cbad6cc736f7be0e4c97e7d4489fe0ce71ad5d734f49fc8d48075efe4014f8df",
+        "result": "unreached"
+      }
+    },
+    {
+      "id": "dff2b5a2655ae45d3f4b613d4330cb688e6ca05eab8f37c1313a0b66fa14bdb7",
+      "file": "src/pormake/packing/interpenetration.py",
+      "line": 35,
+      "structure": {
+        "suite": "cbad6cc736f7be0e4c97e7d4489fe0ce71ad5d734f49fc8d48075efe4014f8df",
+        "result": "unreached"
+      }
+    },
+    {
+      "id": "11657f880bbdcef48d68f3ed2b3192a22ee5445ccd6ac9e4f3597d03d07193ef",
+      "file": "src/pormake/database/net_identity.py",
+      "line": 535,
+      "structure": {
+        "suite": "cbad6cc736f7be0e4c97e7d4489fe0ce71ad5d734f49fc8d48075efe4014f8df",
+        "result": "same",
+        "seconds": 154.956
+      }
+    },
+    {
+      "id": "bf0edf0d623b99652ab772d1fcf04863f7eed1f64b3b7adbce209789dffa01c1",
+      "file": "src/pormake/assembly/regular_nodes.py",
+      "line": 224,
+      "structure": {
+        "suite": "cbad6cc736f7be0e4c97e7d4489fe0ce71ad5d734f49fc8d48075efe4014f8df",
+        "result": "same",
+        "seconds": 331.069
+      },
+      "reviewer": "Codex independent reviewer source_review_draw2",
+      "reason": "Both tree queries use a 0.5 distance limit and discard indices. Different elements differ by at least 10 on the label axis in either version, and matching elements contribute exactly zero on that axis. All returned distances are unchanged."
+    },
+    {
+      "id": "ebe93a309d5f9672a101f8af54bf639f7ac5c4425f62d54f3f0b1b6aa58c177a",
+      "file": "src/pormake/assembly/methyl_symmetry.py",
+      "line": 595,
+      "structure": {
+        "suite": "cbad6cc736f7be0e4c97e7d4489fe0ce71ad5d734f49fc8d48075efe4014f8df",
+        "result": "same",
+        "seconds": 110.975
+      }
+    },
+    {
+      "id": "fd3737492781ae54938d333e33dcf0e9aca996f9841010517d4534ffba6c3327",
+      "file": "src/pormake/decomposer/cif_file.py",
+      "line": 197,
+      "structure": {
+        "suite": "cbad6cc736f7be0e4c97e7d4489fe0ce71ad5d734f49fc8d48075efe4014f8df",
+        "result": "same",
+        "seconds": 260.756
+      }
+    },
+    {
+      "id": "0eb1037ddf617b0b932efca05329b9abc687cc41dd191ab5ede9697ae51d547d",
+      "file": "src/pormake/nets/operations.py",
+      "line": 156,
+      "structure": {
+        "suite": "cbad6cc736f7be0e4c97e7d4489fe0ce71ad5d734f49fc8d48075efe4014f8df",
+        "result": "same",
+        "seconds": 424.856
+      },
+      "reviewer": "Codex independent reviewer source_review_draw2",
+      "reason": "Every caller transforms one n-by-3 table of nodes by one operation. The errors form an n-by-3 matrix, so axes -1 and 1 select the same three coordinates in every row."
+    },
+    {
+      "id": "b4e3c00474dcf5a35095817048aba730879a196614a9c5178238c3eec095908f",
+      "file": "src/pormake/decomposer/any_directions.py",
+      "line": 116,
+      "structure": {
+        "suite": "cbad6cc736f7be0e4c97e7d4489fe0ce71ad5d734f49fc8d48075efe4014f8df",
+        "result": "unreached"
+      }
+    },
+    {
+      "id": "cdeb10ed17468c4aba94d63e65146275a85708f5bafd59dd80df7d7479a2be62",
+      "file": "src/pormake/decomposer/connecting.py",
+      "line": 127,
+      "structure": {
+        "suite": "cbad6cc736f7be0e4c97e7d4489fe0ce71ad5d734f49fc8d48075efe4014f8df",
+        "result": "unreached"
+      }
+    },
+    {
+      "id": "7f70faaa03fd327861da65b687da0ab45a854c500bc98461ce113a838f5a66fe",
+      "file": "src/pormake/assembly/methyl_symmetry.py",
+      "line": 704,
+      "structure": {
+        "suite": "cbad6cc736f7be0e4c97e7d4489fe0ce71ad5d734f49fc8d48075efe4014f8df",
+        "result": "same",
+        "seconds": 110.423
+      },
+      "reviewer": "Codex independent reviewer source_review_draw2",
+      "reason": "The first axis of own has length three. The cost function returns a triple and the operation tuple also has length three. Both zips perform the same three updates."
+    },
+    {
+      "id": "90fb61befedbcd2418328d27793abb4c266833145ce4acd19fbfa1a737c54ded",
+      "file": "src/pormake/decomposer/extension.py",
+      "line": 388,
+      "structure": {
+        "suite": "cbad6cc736f7be0e4c97e7d4489fe0ce71ad5d734f49fc8d48075efe4014f8df",
+        "result": "unreached"
+      }
+    },
+    {
+      "id": "b4088bf177d21f9b07c56ff912e7448e99ae0677cb1298b61b8c02d2b7e095fa",
+      "file": "src/pormake/rods_sheets/rod_neighbors.py",
+      "line": 225,
+      "structure": {
+        "suite": "cbad6cc736f7be0e4c97e7d4489fe0ce71ad5d734f49fc8d48075efe4014f8df",
+        "result": "same",
+        "seconds": 8.12
+      },
+      "reviewer": "Codex independent reviewer source_review_draw2",
+      "reason": "The layer is the last two solution rows restricted to the first two coordinates. Its 2-by-2 SVD returns two singular values, so indices -1 and 1 select the same value."
+    },
+    {
+      "id": "bde09d33e9ec63940477f7a5d6294aab4a7ca673fa4d126a8c414e5f11a1f88b",
+      "file": "src/pormake/assembly/capping.py",
+      "line": 75,
+      "structure": {
+        "suite": "cbad6cc736f7be0e4c97e7d4489fe0ce71ad5d734f49fc8d48075efe4014f8df",
+        "result": "same",
+        "seconds": 461.95
+      },
+      "reviewer": "Codex independent reviewer source_review_draw2",
+      "reason": "find_stand_ins records one original for each slot, including empty slots. It zips this list with the unchanged slot sequence before filtering. The lengths always agree."
+    },
+    {
+      "id": "1c833bfdc000bed6a612f8e12d3bec687d0ccc3e1bf78ee49bc8dc20f5fcd51b",
+      "file": "src/pormake/web/blocks.py",
+      "line": 306,
+      "structure": {
+        "suite": "cbad6cc736f7be0e4c97e7d4489fe0ce71ad5d734f49fc8d48075efe4014f8df",
+        "result": "unreached"
+      }
+    },
+    {
+      "id": "c81f410bceae06a381fdde72bc92c644faa341283fac457ff43b3c9894827d67",
+      "file": "src/pormake/assembly/methyl_symmetry.py",
+      "line": 358,
+      "structure": {
+        "suite": "cbad6cc736f7be0e4c97e7d4489fe0ce71ad5d734f49fc8d48075efe4014f8df",
+        "result": "unreached"
+      }
+    },
+    {
+      "id": "362de616b155929346bdca3b544741f838c62d19e2ed03b2b26cab309692da08",
+      "file": "src/pormake/assembly/leaning_linkers.py",
+      "line": 541,
+      "structure": {
+        "suite": "cbad6cc736f7be0e4c97e7d4489fe0ce71ad5d734f49fc8d48075efe4014f8df",
+        "result": "same",
+        "seconds": 192.442
+      },
+      "reviewer": "Codex independent reviewer source_review_draw2",
+      "reason": "Each linker supplies a 3-by-3 frame. NumPy infers the one negative dimension for both -1 and -2, so both calls return one frame per linker in the same order, even for an empty list."
+    },
+    {
+      "id": "35c0942dc99d1315e7e633e9279102b3342c4cbe42934a75da958b0e24188fde",
+      "file": "src/pormake/assembly/leaning_linkers.py",
+      "line": 250,
+      "structure": {
+        "suite": "cbad6cc736f7be0e4c97e7d4489fe0ce71ad5d734f49fc8d48075efe4014f8df",
+        "result": "same",
+        "seconds": 192.685
+      },
+      "reviewer": "Codex independent reviewer source_review_draw2",
+      "reason": "Both endpoint arrays and the vector array have one row per joint from the same table. Normalization and the sign preserve that count in both directions, so strict zip cannot find a mismatch."
+    },
+    {
+      "id": "5708f60ee680e792325d856f31e9d5d613491665cee04c76f1151bba2acc6d42",
+      "file": "src/pormake/web/builds.py",
+      "line": 494,
+      "structure": {
+        "suite": "cbad6cc736f7be0e4c97e7d4489fe0ce71ad5d734f49fc8d48075efe4014f8df",
+        "result": "unreached"
+      }
+    },
+    {
+      "id": "944bded21bb2246972b475beecb68b136fc55272256b860d3e81a345c412935f",
+      "file": "src/pormake/decomposer/matching.py",
+      "line": 256,
+      "structure": {
+        "suite": "cbad6cc736f7be0e4c97e7d4489fe0ce71ad5d734f49fc8d48075efe4014f8df",
+        "result": "same",
+        "seconds": 8.323
+      }
+    },
+    {
+      "id": "62ce3e4da489c2b01df458ba57f8c0da0b5778e5711f9d1da8c07558832877f8",
+      "file": "src/pormake/web/batches.py",
+      "line": 225,
+      "structure": {
+        "suite": "cbad6cc736f7be0e4c97e7d4489fe0ce71ad5d734f49fc8d48075efe4014f8df",
+        "result": "unreached"
+      }
+    },
+    {
+      "id": "09d4e22c827bb333a77bebce7edcd930dde11633e2ba55f6471fcf3f428f71d3",
+      "file": "src/pormake/database/graph_placement.py",
+      "line": 274,
+      "structure": {
+        "suite": "cbad6cc736f7be0e4c97e7d4489fe0ce71ad5d734f49fc8d48075efe4014f8df",
+        "result": "unreached"
+      }
+    },
+    {
+      "id": "c715d2120a8b75fd25bae0e96c9e5a14fdfb36efeb6b270c9ab562baea34e407",
+      "file": "src/pormake/rods_sheets/mixed_arrangement.py",
+      "line": 272,
+      "structure": {
+        "suite": "cbad6cc736f7be0e4c97e7d4489fe0ce71ad5d734f49fc8d48075efe4014f8df",
+        "result": "unreached"
+      }
+    },
+    {
+      "id": "b7440d2ce1c1b9dc3751ac429a98cb8601139e79f1b558d9be41e13dbc8ef31a",
+      "file": "src/pormake/decomposer/matching.py",
+      "line": 469,
+      "structure": {
+        "suite": "cbad6cc736f7be0e4c97e7d4489fe0ce71ad5d734f49fc8d48075efe4014f8df",
+        "result": "same",
+        "seconds": 257.061
+      },
+      "reviewer": "Codex independent reviewer source_review_draw2",
+      "reason": "On attempt zero the comparison short-circuits. Every path that continues assigns order from pairs before its first read. The initial array is never observed."
+    },
+    {
+      "id": "900678f2ea8dbbf5c4e701c58528c335f1a415d23413c96714970e83a8367b35",
+      "file": "src/pormake/decomposer/disorder.py",
+      "line": 451,
+      "structure": {
+        "suite": "cbad6cc736f7be0e4c97e7d4489fe0ce71ad5d734f49fc8d48075efe4014f8df",
+        "result": "unreached"
+      }
+    },
+    {
+      "id": "88b640ae9f01113bc922a273fde93bbf2364c6c86491d301c719d6b46d25084f",
+      "file": "src/pormake/decomposer/units.py",
+      "line": 721,
+      "structure": {
+        "suite": "cbad6cc736f7be0e4c97e7d4489fe0ce71ad5d734f49fc8d48075efe4014f8df",
+        "result": "same",
+        "seconds": 257.853
+      }
+    },
+    {
+      "id": "5ac7636c0759b5ed5745edb3cef8209ba53ccae8cf6bc1029fae9e640b37ee87",
+      "file": "src/pormake/decomposer/rods.py",
+      "line": 76,
+      "structure": {
+        "suite": "cbad6cc736f7be0e4c97e7d4489fe0ce71ad5d734f49fc8d48075efe4014f8df",
+        "result": "same",
+        "seconds": 8.1
+      },
+      "reviewer": "Codex independent reviewer source_review_draw2",
+      "reason": "Each projected edge supplies exactly two endpoint indices. NumPy infers the sole negative dimension for both -1 and -2, yielding the same two-column array in edge order, even with no edges."
+    },
+    {
+      "id": "8bad611e1d4d62fe78aaedb939ebdcc2ff0d85efaee35f598d486d5419b0062e",
+      "file": "src/pormake/blocks/periodic_block.py",
+      "line": 990,
+      "structure": {
+        "suite": "cbad6cc736f7be0e4c97e7d4489fe0ce71ad5d734f49fc8d48075efe4014f8df",
+        "result": "unreached"
+      }
+    },
+    {
+      "id": "67292f71b2493535dc705098efee313dc9abc23e36a870342c99a837ee62fd2b",
+      "file": "src/pormake/assembly/equivalence.py",
+      "line": 643,
+      "structure": {
+        "suite": "cbad6cc736f7be0e4c97e7d4489fe0ce71ad5d734f49fc8d48075efe4014f8df",
+        "result": "same",
+        "seconds": 33.95
+      }
+    },
+    {
+      "id": "5bcc58c9d046aea98d7c2a51f7516d12ae37e74f51c1938985710e213b78ad53",
+      "file": "src/pormake/assembly/linker_states.py",
+      "line": 291,
+      "structure": {
+        "suite": "cbad6cc736f7be0e4c97e7d4489fe0ce71ad5d734f49fc8d48075efe4014f8df",
+        "result": "same",
+        "seconds": 12.884
+      }
+    },
+    {
+      "id": "dff18da69ecaa6ce9c427e00b03c09b2064f17be2790e2cd5fa2e21573fa5204",
+      "file": "src/pormake/web/blocks.py",
+      "line": 176,
+      "structure": {
+        "suite": "cbad6cc736f7be0e4c97e7d4489fe0ce71ad5d734f49fc8d48075efe4014f8df",
+        "result": "unreached"
+      }
+    },
+    {
+      "id": "3f61e96ec6b7ba5748fca6dba81461bdc46d0e6a6aab7cf9dcf57d8f3b81930d",
+      "file": "src/pormake/assembly/orientation.py",
+      "line": 734,
+      "structure": {
+        "suite": "cbad6cc736f7be0e4c97e7d4489fe0ce71ad5d734f49fc8d48075efe4014f8df",
+        "result": "same",
+        "seconds": 170.715
+      }
+    },
+    {
+      "id": "aefbaeb6435375f00f013a6848d8ff90c61a83e1f9a601b453ef48e914bdadd1",
+      "file": "src/pormake/decomposer/framework_net.py",
+      "line": 400,
+      "structure": {
+        "suite": "cbad6cc736f7be0e4c97e7d4489fe0ce71ad5d734f49fc8d48075efe4014f8df",
+        "result": "same",
+        "seconds": 95.024
+      }
+    },
+    {
+      "id": "19189f17146933240c54c26434d2f21c241b0fc3173adcd38873afe56e8f6ab2",
+      "file": "src/pormake/database/net_search.py",
+      "line": 169,
+      "structure": {
+        "suite": "cbad6cc736f7be0e4c97e7d4489fe0ce71ad5d734f49fc8d48075efe4014f8df",
+        "result": "same",
+        "seconds": 408.939
+      }
+    },
+    {
+      "id": "3cea8abda6376b4a91dbe1d4458bfb836dc4bd80df0c46bf783fd21ab91ad283",
+      "file": "src/pormake/decomposer/crystal_scaler.py",
+      "line": 77,
+      "structure": {
+        "suite": "cbad6cc736f7be0e4c97e7d4489fe0ce71ad5d734f49fc8d48075efe4014f8df",
+        "result": "unreached"
+      }
+    },
+    {
+      "id": "b9bae70422d88626303720028895b27073bb85915ea065042af83cfe73455c00",
+      "file": "src/pormake/packing/copying.py",
+      "line": 265,
+      "structure": {
+        "suite": "cbad6cc736f7be0e4c97e7d4489fe0ce71ad5d734f49fc8d48075efe4014f8df",
+        "result": "unreached"
+      }
+    },
+    {
+      "id": "90846088f2e8b4ac5d5befc42915cce580423956935df44834880381679aa178",
+      "file": "src/pormake/nets/missing_edges.py",
+      "line": 497,
+      "structure": {
+        "suite": "cbad6cc736f7be0e4c97e7d4489fe0ce71ad5d734f49fc8d48075efe4014f8df",
+        "result": "same",
+        "seconds": 40.03
+      },
+      "reviewer": "OpenAI Codex (draw2_review_replacements)",
+      "reason": "edge_orbit selects both arrays with the same row indices (src/pormake/nets/unit_cell.py:331-334). The first seen.update exhausts a strict zip over ends and images.tolist() before the reverse pass (src/pormake/nets/missing_edges.py:489-498). Any mismatch would already have raised. Negation preserves the image array's shape and neither input is resized. Both settings therefore yield the same reversed edges in the same order and finish together."
+    },
+    {
+      "id": "77c776f2ba2f810a0ae4d047ec525dfec1a8173cf73c59d8d0e0e646564d40d9",
+      "file": "src/pormake/rods_sheets/changed_net.py",
+      "line": 147,
+      "structure": {
+        "suite": "cbad6cc736f7be0e4c97e7d4489fe0ce71ad5d734f49fc8d48075efe4014f8df",
+        "result": "unreached"
+      }
+    },
+    {
+      "id": "e6813e0462bb8d8ea09a5d6a454821d02563476a1828f409dd05f1e0ce3807f3",
+      "file": "src/pormake/decomposer/contents.py",
+      "line": 724,
+      "structure": {
+        "suite": "cbad6cc736f7be0e4c97e7d4489fe0ce71ad5d734f49fc8d48075efe4014f8df",
+        "result": "unreached"
+      }
+    }
+  ],
+  "structure_notes": [
+    "Left out IZIHIK_clean.cif: over 20 seconds",
+    "Left out nets abb: over 20 seconds",
+    "Left out nets baw: over 20 seconds",
+    "Left out nets odk: over 20 seconds",
+    "Left out nets dnn-a: over 20 seconds",
+    "Left out nets ecc: over 20 seconds",
+    "Left out nets isw: over 20 seconds"
+  ]
+}
