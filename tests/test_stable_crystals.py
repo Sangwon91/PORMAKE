@@ -150,9 +150,11 @@ def test_the_rehearsal_holds_no_crystal_of_a_sample(gate):
 
 
 @pytest.mark.parametrize("sample", ["third", "fourth"])
-def test_sealed_lists_stay_closed(gate, sample, tmp_path, monkeypatch):
-    """Stop before even looking up the names."""
-    monkeypatch.setattr(gate, "cases", lambda _: pytest.fail("opened a sample"))
+@pytest.mark.parametrize("flags", [[], ["--final"]])
+def test_used_samples_cannot_qualify_again(
+    gate, sample, flags, tmp_path, capsys
+):
+    """Even a formerly valid final command must stop before reading any CIF."""
     with pytest.raises(SystemExit, match="2"):
         gate.main(
             [
@@ -162,8 +164,11 @@ def test_sealed_lists_stay_closed(gate, sample, tmp_path, monkeypatch):
                 str(tmp_path),
                 "--data",
                 str(tmp_path),
+                *flags,
             ]
         )
+    assert "already measured" in capsys.readouterr().err
+    assert not list(tmp_path.iterdir())
 
 
 def test_documented_refusal_and_retry(gate, monkeypatch):

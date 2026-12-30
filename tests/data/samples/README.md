@@ -24,8 +24,8 @@ something because of one of them all the same, add it to this table:
 | --- | --- | --- |
 | First | 4 of the MOFs were in the half of the rods and sheets that served the development. 4 others have a name that begins like that of a crystal of the development | `BIBBUL`: symmetry that is hidden by the turns of the linkers (#115). `22351N2`: a start that was left out too early (#117) |
 | Second | 15 of the MOFs were in the half of the rods and sheets that served the development, and 9 are in `rods-test.txt`. 5 others have a name that begins like that of a crystal of the development | Nothing |
-| Third | Nothing | Not measured yet |
-| Fourth | Nothing | Not measured yet. It is only opened if the third one leads to a correction |
+| Third | Nothing | Measured on `9818ca0a`. Reports on 18 MOFs and 3 COFs led to corrections in [#221](https://github.com/Sangwon91/PORMAKE/pull/221). |
+| Fourth | Nothing | Measured on `aca2c84b`. Reports on 15 MOFs prompted an investigation. |
 | Rods | 10 were among the 300 MOFs that served the development of `decompose`. 28 have a name that begins like that of a crystal of the development | `YOMVIG`: an internal error where two rods have the same middle (#96) |
 
 Programs read all crystals of both sets during the development, and what failed was counted by
@@ -33,7 +33,11 @@ kind. No other crystal of the samples than those in the table led to a change.
 
 ## The third and the fourth sample
 
-They tell [whether a version is stable](../../../docs/handbook/stable.md). The MOFs were drawn from the
+Both samples failed [limit 1](../../../docs/handbook/stable.md#the-limits). Keep the original counts
+even when the fault lies in the check. Both lists are now for diagnosis only. The 18 reports in
+the fourth measurement concern 15 distinct crystals. Ten of those still met the distance target.
+
+The MOFs were drawn from the
 1,941 compounds of CoRE MOF 2019 that are in no other sample, in no list of the development and in
 no record of a measurement, and that no note or program names. Files whose names begin with the same six letters are one
 compound, and one of them was taken. For the COFs, 711 were left that no sample has and no note or
@@ -44,3 +48,7 @@ What is left differs from the whole collection. Crystals that were hard for PORM
 during the development, so there are fewer of them here, and none from the folder for disordered structures.
 The [lengths of metal bonds](../../../docs/handbook/data-sources.md#nodes-of-one-atom) and the bundled rods and
 sheets come from the whole collection, these crystals included.
+
+At most 41 of the original 1,941 MOFs and 211 of the 711 COFs remained after both draws.
+All 984 COFs have since served in a sample or a rehearsal. Changing the seed cannot give
+another independent set of 950 MOFs and 250 COFs.

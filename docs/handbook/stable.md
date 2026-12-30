@@ -174,6 +174,26 @@ changes that are in no commit.
   A round with a serious defect never counts, and none counts as long as one is not solved. After any
   change of the package or the documents, two new rounds are needed.
 
+## After the fourth sample
+
+The [third and fourth samples](../../tests/data/samples/README.md#the-third-and-the-fourth-sample)
+both failed limit 1. The assessment of 1.0.0 stopped at step 4 below. The crystal command
+now writes trials only. Neither a corrected checker nor a repair to PORMAKE changes the
+original counts. Use the affected files for diagnosis and regression checks only.
+
+A new assessment needs an independent curator to find at least 950 unseen experimental
+MOFs and 250 unseen experimental COFs. Keep the paper sample separate. Exclude compounds
+and equivalent structures already used in samples, development, tests or investigations,
+even under other names. Record provenance, access, exclusions and counts. Compare the
+collections for differences in disorder, size and chemistry that could affect limit 2.
+Before any new result is seen, review the rules and fix the selection method and the
+digest of the manifest. If there are too few eligible structures, the release stays on hold.
+
+With a reviewed protocol and a new sample, freeze one commit and repeat limits 3–8 first.
+Only if they pass, open the sample once for limits 1 and 2. Report raw and adjusted rates,
+group sizes, uncertainty, refusals and exclusions. Stop on failure. No earlier result
+carries over. The limits, tester rounds and publication requirements remain in force.
+
 ## The procedure
 
 1. **Freeze.** The programs are ready and were tried on crystals of the development only. From now on

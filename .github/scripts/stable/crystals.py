@@ -267,7 +267,7 @@ def _files(data, name, group):
 
 
 def cases(options):
-    """Keep the sealed lists closed for every trial."""
+    """Read only test fixtures or development files for a rehearsal."""
     if options.sample == "tests":
         return [
             ("tests", p)
@@ -276,17 +276,10 @@ def cases(options):
     if options.sample == COF:
         files = _files(options.data, "cofs-development", COF)
         return list(islice(files, options.limit))
-    files = _files(options.data, "mofs-development", DEVELOPMENT)
     if options.sample == DEVELOPMENT:
+        files = _files(options.data, "mofs-development", DEVELOPMENT)
         return list(islice(files, options.limit))
-    if not options.final:
-        raise ValueError("the sealed samples require --final")
-    development = list(files)
-    unknown = list(_files(options.data, f"mofs-{options.sample}", MOF))
-    cofs = list(_files(options.data, f"cofs-{options.sample}", COF))
-    if {p for _, p in unknown} & {p for _, p in development}:
-        raise ValueError("development and unknown MOFs overlap")
-    return unknown + cofs + development
+    raise ValueError("expected a development or test sample")
 
 
 def signature(sample):
@@ -569,7 +562,7 @@ def summarize(rows, final, sample=None):
 
 
 def main(arguments: Sequence[str]) -> None:
-    """Measure development or test crystals, or open one sealed sample."""
+    """Write trial results only. Both original release samples are spent."""
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--out", type=Path, required=True)
     parser.add_argument("--data", type=Path)
@@ -582,10 +575,12 @@ def main(arguments: Sequence[str]) -> None:
     parser.add_argument("--limit", type=int)
     parser.add_argument("--processes", type=int, default=2)
     options = parser.parse_args(arguments)
-    if options.final != (options.sample in ("third", "fourth")):
-        parser.error("--sample third or fourth requires --final and vice versa")
-    if options.final and options.limit is not None:
-        parser.error("a final measurement cannot use --limit")
+    if options.sample in ("third", "fourth"):
+        parser.error(
+            f"{options.sample} was already measured. See the sample history."
+        )
+    if options.final:
+        parser.error("no unused release sample is available")
     if options.sample != "tests" and not options.data:
         parser.error("--data is required for the MOF and COF collections")
     if options.processes < 1 or (
@@ -599,10 +594,8 @@ def main(arguments: Sequence[str]) -> None:
     rows = collect(
         jobs[: options.limit], out, options.sample, options.processes
     )
-    for number, values, notes in summarize(rows, options.final, options.sample):
-        record.write_outcome(
-            out, number, values, notes, is_trial=not options.final
-        )
+    for number, values, notes in summarize(rows, False, options.sample):
+        record.write_outcome(out, number, values, notes, is_trial=True)
 
 
 if __name__ == "__main__":
