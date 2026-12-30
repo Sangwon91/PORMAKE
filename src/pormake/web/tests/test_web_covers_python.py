@@ -409,6 +409,7 @@ NOT_NEEDED = {
     "PeriodicBlock.find_anchors": _PART_OF_BUILD,
     "PeriodicBlock.fitted": _PART_OF_BUILD,
     "PeriodicBlock.from_atoms": "an added file gives the same block",
+    "PeriodicBlock.from_atoms(bond_images)": "XYZ files use the nearest images. Decomposition keeps the crystal images automatically.",
     "PeriodicBlock.from_atoms(bond_types)": "an added file lists them",
     "PeriodicBlock.from_atoms(bonds)": "an added file lists them",
     "PeriodicBlock.from_atoms(may_be_open)": _PART_OF_BUILD,

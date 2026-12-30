@@ -572,7 +572,9 @@ the older decomposer. Please check these points:
   and use them when warning about long bonds. `PeriodicBlock.from_atoms` accepts
   these translations as `bond_images`. Unit names could swap when atom ordering
   changed the last digits of a size calculation. Ties now take the metal
-  groups and individual bonds into account.
+  groups and individual bonds into account. The two conformations of the rods
+  in MIL-68-In keep their names `node1a` and `node1b` because their bonds
+  match across periods.
 
 - The [Handbook](docs/handbook/stable.md#how-they-are-measured) incorrectly
   said the development sample included files from `disorder_360`. The source

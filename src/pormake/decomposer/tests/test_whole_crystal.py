@@ -425,6 +425,16 @@ def test_the_origin_of_a_rod_does_not_choose_its_period(fraction):
     np.testing.assert_allclose(rod.atoms.positions[0], expected, atol=1e-8)
 
 
+def test_different_conformations_of_the_same_rod_keep_their_names():
+    """The indium rods of MIL-68-In have the same bonds in both conformations."""
+    parts = taken_apart("MIL-68-In")
+    assert [(u.name, u.count) for u in parts.find("node1")] == [
+        ("node1a", 4),
+        ("node1b", 2),
+    ]
+    assert_same_bonds(parts.crystal, parts.build())
+
+
 def layer_of_rods():
     """Without the linkers of one direction, the rods of MIL-47 make up layers."""
     framework = taken_apart("MIL-47-V").frameworks[0]

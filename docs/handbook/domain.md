@@ -289,8 +289,10 @@ metal–metal bonds and repeated pairs. A tie that keeps two parts of a unit
 together cannot take the place of a bond. Bond labels can differ between copies.
 For a rod or sheet the placement must also match the images of the bonds in
 the two lattices. The length check uses these images after the block turns
-into its standard orientation. Separate shapes of periodic units therefore
-keep separate families. To order families of the same size, the decomposer
+into its standard orientation. Different conformations of a rod or sheet
+can share a family if the placement preserves every bond image, as for the
+indium rods in MIL-68-In. Without such a match they stay separate.
+To order families of the same size, the decomposer
 compares the bond counts, the sizes of connected groups of metals and the
 elements, common neighbors and lengths of the bonds. These comparisons help
 assign names. They do not establish that two graphs are equal. Looking up a

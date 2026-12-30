@@ -735,11 +735,18 @@ def _families(
 def _same_graph(a: Shape, b: Shape) -> bool:
     """Check real bonds as well as the neighbors used for recognition.
 
-    For different shapes of rods and sheets a graph on one period cannot
-    establish correspondence of the images. Keep those shapes separate.
+    A graph on one period cannot establish correspondence of the images.
+    For rods and sheets try the placements found by superposition, allowing
+    different conformations but still requiring every bond image to match.
     """
-    if len(a.lattice) or len(b.lattice) or len(a.bonds) != len(b.bonds):
+    if len(a.lattice) != len(b.lattice) or len(a.bonds) != len(b.bonds):
         return False
+    if len(a.lattice):
+        return (
+            a.images is not None
+            and b.images is not None
+            and lay_on(a, b, within=np.inf, for_rebuild=True) is not None
+        )
 
     def counts(shape: Shape) -> list[Counter[int]]:
         near = [Counter[int]() for _ in shape.numbers]
