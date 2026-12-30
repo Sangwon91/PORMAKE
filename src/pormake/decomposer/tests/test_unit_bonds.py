@@ -1,5 +1,6 @@
 """A hand-drawn square net with alternating paddlewheels and linear linkers."""
 
+import logging
 from collections import Counter
 from itertools import pairwise
 
@@ -132,6 +133,26 @@ def test_one_pcu_type_cannot_replace_two_graphs(bonds, reverse):
     assert choice.is_own == (len(set(bonds)) > 1)
 
 
+def test_a_name_stays_with_its_bonds_when_atoms_are_reordered():
+    """Roundoff in the size of identical paddlewheels cannot choose node1."""
+    src = sheet((2.7, 2.7), (True, False))
+    for seed in range(6):
+        order = np.random.default_rng(seed).permutation(len(src.atoms))
+        shuffled = pm.Framework(
+            src.atoms[order],
+            np.argsort(order)[src.bonds],
+            src.bond_types,
+            {},
+            bond_images=src.bond_images,
+        )
+        assert {
+            u.name: len(u.block.bonds) for u in pm.decompose(shuffled).nodes
+        } == {
+            "node1": 20,
+            "node2": 21,
+        }
+
+
 def test_same_bond_counts_can_hide_different_graphs():
     """Six equivalent Co sites around O, joined in one ring or two triangles."""
     sites = np.vstack([np.eye(3), -np.eye(3), np.zeros(3)])
@@ -147,11 +168,20 @@ def test_same_bond_counts_can_hide_different_graphs():
     cuts = Cuts(
         frozenset([len(bonds), len(bonds) + 1]), frozenset(), "blocks", ()
     )
-    crystal = Crystal(
-        "rings", atoms, np.array([*bonds, (6, 13), (13, 6)]), images
-    )
-    units = find_units(crystal, take_apart(crystal, cuts))
-    assert len({u.family for u in units}) == 2
+    edges = np.array([*bonds, (6, 13), (13, 6)])
+    for seed in (0, 4):
+        order = np.random.default_rng(seed).permutation(len(atoms))
+        crystal = Crystal(
+            "rings", atoms[order], np.argsort(order)[edges], images
+        )
+        units = find_units(crystal, take_apart(crystal, cuts))
+        assert len({u.family for u in units}) == 2
+        # In the six-membered ring the two ends of a Co-Co bond share
+        # only O. In the triangles they also share a third Co.
+        assert {u.name: order[u.members[0].atoms[0]] < 7 for u in units} == {
+            "node1": True,
+            "node2": False,
+        }
 
 
 @pytest.mark.parametrize(
@@ -183,8 +213,9 @@ def test_a_tie_or_repeated_pair_cannot_stand_for_another_bond(
 
 
 @pytest.mark.parametrize("image", [0, 1])
-def test_a_rod_keeps_the_image_of_each_bond(image):
+def test_a_rod_keeps_the_image_of_each_bond(image, caplog, monkeypatch):
     """Two rods with the same pairs. Only a shift of the Co-N bond opens the triangle."""
+    monkeypatch.setattr(logging.getLogger("pormake"), "propagate", True)
     sites = np.array([[0, 0, 0], [0, 0, 1.5], [1, 0, 0.5]])
     atoms = Atoms(
         "CoON" * 2,
@@ -210,3 +241,12 @@ def test_a_rod_keeps_the_image_of_each_bond(image):
     assert sorted(u.block.bond_vectors[-1, 2] for u in units) == pytest.approx(
         expected
     )
+    # The longer Co-N bond reaches past the nearest nitrogen.
+    warnings = [
+        r.getMessage()
+        for r in caplog.records
+        if "much longer" in r.getMessage()
+    ]
+    assert len(warnings) == image
+    if image:
+        assert "3.64 angstrom" in warnings[0]

@@ -7,7 +7,7 @@ wrong place of every structure, and nothing else would say so.
 import ase
 import numpy as np
 from ase.data import covalent_radii
-from numpy.typing import NDArray
+from numpy.typing import ArrayLike, NDArray
 
 from ..platform.input_checks import refuse_two_types
 from ..platform.log import logger
@@ -54,6 +54,26 @@ def drop_repeated_bonds(
             kept.append(k)
         seen.add((i, j))
     return bonds[kept], [types[k] for k in kept]
+
+
+def given_vectors(
+    atoms: ase.Atoms, bonds: NDArray[np.int64], images: ArrayLike
+) -> NDArray[np.float64]:
+    """Use translations in the periodic directions after aligning a rod or sheet."""
+    lattice = atoms.cell.array[atoms.pbc]
+    shifts = np.asarray(images)
+    if shifts.shape != (len(bonds), len(lattice)) or not np.issubdtype(
+        shifts.dtype, np.integer
+    ):
+        raise ValueError(
+            f"bond images need {len(lattice)} integer columns and "
+            f"{len(bonds)} rows, one per bond"
+        )
+    i, j = bonds.T
+    vectors: NDArray[np.float64] = (
+        atoms.positions[j] - atoms.positions[i] + shifts @ lattice
+    )
+    return vectors
 
 
 def warn_about_long_bonds(

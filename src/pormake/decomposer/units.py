@@ -543,16 +543,9 @@ def block_of(
     cell[pbc] = shape.lattice
     atoms.set_cell(cell)
     atoms.set_pbc(pbc)
-    block = PeriodicBlock.from_atoms(atoms, name, bonds, shape.types)
-    if shape.images is not None:
-        # The nearest image chosen for an XYZ file need not be the one given
-        # in the crystal. The block has turned into its standard orientation.
-        i, j = block.bonds.T
-        positions = block.atoms.positions
-        block.bond_vectors = (
-            positions[j] - positions[i] + shape.images @ block.lattice
-        )
-    return block
+    return PeriodicBlock.from_atoms(
+        atoms, name, bonds, shape.types, bond_images=shape.images
+    )
 
 
 def _partners(
@@ -641,8 +634,10 @@ def find_units(
             # What is left must not depend on the order of the atoms.
             formula(entry[1].numbers),
             -sum(len(members) for _, members in entry[2]),
-            entry[1].extent,
+            # Do not let roundoff in the sum of distances decide a tie.
+            round(entry[1].extent, 7),
             len(entry[1].bonds),
+            _bond_order_key(entry[1]),
         )
     )
     cut = {end.bond for part in parts for f in part.fragments for end in f.ends}
@@ -681,6 +676,29 @@ def find_units(
 
 
 type _Conformation = tuple[Shape, list[Member]]
+
+
+def _bond_order_key(shape: Shape) -> list[tuple[int, int, int, float]]:
+    """Break ties in size by the elements, common neighbors and lengths of bonds."""
+    near: list[set[int]] = [set() for _ in shape.numbers]
+    for i, j in shape.bonds:
+        near[i].add(j)
+        near[j].add(i)
+    first, second = np.array(shape.bonds, dtype=int).reshape(-1, 2).T
+    vectors = shape.positions[second] - shape.positions[first]
+    if shape.images is not None:
+        vectors += shape.images @ shape.lattice
+    lengths = np.linalg.norm(vectors, axis=1).round(7).tolist()
+    numbers = shape.numbers.tolist()
+    return sorted(
+        (
+            min(numbers[i], numbers[j]),
+            max(numbers[i], numbers[j]),
+            len(near[i] & near[j]),
+            length,
+        )
+        for (i, j), length in zip(shape.bonds, lengths, strict=True)
+    )
 
 
 def _families(

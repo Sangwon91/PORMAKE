@@ -168,6 +168,22 @@ def test_an_atom_out_of_place_gives_a_warning(
     assert said in record.getMessage()
 
 
+def test_given_images_turn_with_the_rod():
+    atoms = ase.Atoms(
+        "CN",
+        positions=[[0, 0, 0], [1, 0, 0]],
+        cell=[[0, 0, 0], [0, 0, 0], [3, 0, 0]],
+        pbc=[False, False, True],
+    )
+    block = PeriodicBlock.from_atoms(atoms, "rod", [(0, 1)], bond_images=[[-1]])
+    np.testing.assert_allclose(block.bond_vectors, [[0, 0, -2]], atol=1e-12)
+    with pytest.raises(ValueError, match="explicit list"):
+        PeriodicBlock.from_atoms(atoms, "rod", bond_images=[[-1]])
+    for images in ([-1], [[1.5]], [[0, 1]], [[0], [1]]):
+        with pytest.raises(ValueError, match="integer columns"):
+            PeriodicBlock.from_atoms(atoms, "rod", [(0, 1)], bond_images=images)
+
+
 def test_two_periods_of_a_block_are_the_same_infinite_rod(chain):
     """Repeating multiplies atoms and bonds and keeps all distances."""
     double = chain.fitted((2,), 2 * chain.lattice)

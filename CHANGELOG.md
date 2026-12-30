@@ -557,7 +557,8 @@ the older decomposer. Please check these points:
 - `Decomposition.verify()` can now rebuild a layer of rods and compare it
   with the crystal. It reports that it started from the positions of the
   blocks and the cell in the plane. The search determines the turns of
-  the blocks independently.
+  the blocks independently. The conclusion mentions this starting point even
+  when another framework has the largest displacement.
 
 - Settling could run out of memory while checking whether two nets passed
   through each other, especially in a skew cell. The check now examines
@@ -567,7 +568,10 @@ the older decomposer. Please check these points:
   could then drop or add bonds, or raise `KeyError` when copying bond labels.
   Such clusters now have separate [unit families](docs/handbook/domain.md#taking-a-crystal-apart).
   If a known net has only one type for them, `blocks_by_type` uses the crystal's
-  own net. Rods and sheets also keep the bond images of the crystal in memory.
+  own net. Rods and sheets also keep the bond images of the crystal in memory
+  and use them when warning about long bonds. `PeriodicBlock.from_atoms` accepts
+  these translations as `bond_images`. Reordering atoms in otherwise
+  identical clusters with different metal bonds no longer swaps their names.
 
 - The [Handbook](docs/handbook/stable.md#how-they-are-measured) incorrectly
   said the development sample included files from `disorder_360`. The source

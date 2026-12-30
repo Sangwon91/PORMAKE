@@ -415,11 +415,12 @@ class Proof:
                 ", and PORMAKE builds the crystal from them, with all "
                 f"atoms except hydrogen within {REPRODUCED} Å."
             )
-            match own.start:
-                case "places":
-                    text += " It had to start from the places in the crystal."
-                case "" | "bonds" | "net":
-                    pass
+            if any(
+                c.kind == "own net" and c.start == "places"
+                for checks in self.checks
+                for c in checks
+            ):
+                text += " It had to start from the places in the crystal."
         elif own.is_mirrored:
             text += (
                 ". What PORMAKE builds from them is the mirror image of the "

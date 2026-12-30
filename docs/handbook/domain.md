@@ -288,8 +288,9 @@ atoms and connection points must correspond with every bond counted, including
 metal–metal bonds and repeated pairs. A tie that keeps two parts of a unit
 together cannot take the place of a bond. Bond labels can differ between copies.
 For a rod or sheet the placement must also match the images of the bonds in
-the two lattices. Separate shapes of periodic units therefore keep separate
-families. Looking up a name in the catalogue ignores metal–metal bonds because
+the two lattices. The length check uses these images after the block turns
+into its standard orientation. Separate shapes of periodic units therefore
+keep separate families. Looking up a name in the catalogue ignores metal–metal bonds because
 sources use different radii.
 
 A metal atom that holds nothing but one ligand is a part of this ligand, for example the
