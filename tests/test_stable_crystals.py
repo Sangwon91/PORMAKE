@@ -1264,3 +1264,48 @@ def test_a_cyanide_still_needs_the_metal_carbon_bond(gate):
         checks.Difference, match=r"missing bond (Cd0-C1|C1-Cd0)"
     ):
         checks.distances(s, answer)
+
+
+@pytest.mark.parametrize(
+    "cc,mo,allowed",
+    [
+        (1.58, 2.06, False),
+        (1.57999, 2.06, True),
+        (1.5, 2.49, False),
+        (1.5, 2.48999, True),
+        (1.5, 1.446, True),
+        (1.5, 1.44599, False),
+    ],
+)
+def test_bridge_evidence_at_distance_boundaries(gate, cc, mo, allowed):
+    """An inclusive lower limit and strict upper limits hold across images."""
+    import crystal_checks as checks
+
+    theta = np.sqrt(0.75)
+    xyz = np.array(
+        [
+            [1.35, 0, -np.sqrt(2.06**2 - 0.1**2)],
+            [1.25, 0, 0],
+            [0, 0, 0],
+            [-0.625, 1.25 * theta, 0],
+            [-0.675, 1.35 * theta, np.sqrt(mo**2 - 0.1**2)],
+            [-0.5 * cc, -theta * cc, 0],
+        ]
+    )
+    xyz = xyz @ np.array([[0.5, -theta, 0], [theta, 0.5, 0], [0, 0, 1]])
+    xyz[5] = [-cc, 0, 0]
+    edges = np.array([(0, 1), (1, 2), (2, 3), (3, 4), (2, 5)])
+    for k in [0, 1, -1, 2]:
+        shifts = np.zeros_like(xyz, dtype=int)
+        shifts[4, 2] = shifts[5, 0] = k
+        s = checks.Structure(
+            np.eye(3) * 16, ["Zr", "O", "C", "O", "Zr", "C"], xyz / 16 + shifts
+        )
+        result = SimpleNamespace(
+            bonds=edges, bond_images=shifts[edges[:, 0]] - shifts[edges[:, 1]]
+        )
+        if allowed:
+            checks.distances(s, result)
+        else:
+            with pytest.raises(checks.Difference, match="missing bond"):
+                checks.distances(s, result)

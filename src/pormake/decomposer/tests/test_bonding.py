@@ -538,3 +538,61 @@ _ccdc_geom_bond_type""",
         }
         assert (frozenset([atoms.symbols[0], "O"]) in pairs) == want
         assert any("competing" in w for w in crystal.warnings) == want
+
+
+@pytest.mark.parametrize(
+    "y,keep", [(2.37599, False), (2.376, False), (2.37601, True)]
+)
+def test_a_carbon_at_the_shell_boundary_is_inside(y, keep):
+    """Image roundoff cannot move the anchor outside the candidate shell."""
+    for shift in [0, 1, -1, 2]:
+        points = [
+            [0, 0, 0],
+            [1.45, 0, 0],
+            [1.2, 1.4, 0],
+            [0, y + 15 * shift, 0],
+        ]
+        pairs, _ = bonded("ZnCOC", points)
+        assert (("Zn0", "O2") in pairs) == keep
+
+
+def test_rejected_oxygen_cannot_separate_metals(tmp_path):
+    """A rejected bridge leaves the two zinc atoms close enough to bind."""
+    path = tmp_path / "bridge.cif"
+    path.write_text("""data_ligand
+_cell_length_a 15
+_cell_length_b 15
+_cell_length_c 15
+_cell_angle_alpha 90
+_cell_angle_beta 90
+_cell_angle_gamma 90
+_space_group_name_H-M_alt 'P 1'
+loop_
+_atom_site_label
+_atom_site_type_symbol
+_atom_site_fract_x
+_atom_site_fract_y
+_atom_site_fract_z
+Zn8 Zn 0 0 0
+C15 C 0.0966666667 0 0
+O7 O 0.0966666667 0.0933333333 0
+C28 C 0.1833333333 0.024 0
+Zn2 Zn 0.03 0.15466666666667 0.06666666666667
+loop_
+_geom_bond_atom_site_label_1
+_geom_bond_atom_site_label_2
+_geom_bond_distance
+_geom_bond_site_symmetry_2
+_ccdc_geom_bond_type
+Zn8 C15 1.450000 . S
+C15 O7 1.400000 . S
+C15 C28 1.34892550 . S
+Zn2 O7 1.687128 . S
+""")
+    crystal = read_crystal(path)
+    pairs = {
+        frozenset((crystal.labels[i], crystal.labels[j]))
+        for i, j in crystal.bonds
+    }
+    assert frozenset(["Zn8", "O7"]) not in pairs
+    assert frozenset(["Zn8", "Zn2"]) in pairs

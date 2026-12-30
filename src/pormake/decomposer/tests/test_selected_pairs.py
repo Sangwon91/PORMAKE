@@ -215,3 +215,12 @@ def test_unrelated_contacts_are_not_new_bonds(tmp_path, model):
         "O1" if model == "short_CO" else "N1",
     )
     assert not images
+
+
+@pytest.mark.parametrize("length,n", [(1.10249, 0), (1.1025, 2), (1.10251, 2)])
+def test_equivalent_selected_pairs_share_a_lower_bound(tmp_path, length, n):
+    """At the shortest admitted length both copies still agree."""
+    for wrap in (True, False):
+        text = fragment(ligand(length), True, wrap)
+        _, images = bonds(tmp_path / "pair.cif", text, "C1", "N1")
+        assert len(images) == n

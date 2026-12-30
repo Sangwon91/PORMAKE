@@ -558,21 +558,27 @@ def distances(structure, crystal):
     first, second, images, lengths = structure.get_neighbor_list(
         2 * radii.max() + 0.12
     )
-    close = lengths < radii[first] + radii[second] + np.where(
-        metals[first] | metals[second], 0.08, 0.12
+    limits = (
+        radii[first]
+        + radii[second]
+        + np.where(metals[first] | metals[second], 0.08, 0.12)
     )
+    close = lengths < limits
+    # Only strictly short edges can excuse a missing diagonal. Preserve
+    # the ordinary distance obligations even at rounded boundaries.
+    support = lengths < limits - LENGTH_ROUNDOFF
     near = defaultdict(dict)
     bound = defaultdict(set)
     degree = Counter(k for i, j, *_ in actual for k in (i, j))
     xyz = structure.cart_coords
-    for k in np.flatnonzero(close & ~metals[second]):
+    for k in np.flatnonzero(support & ~metals[second]):
         i, j = int(first[k]), int(second[k])
         step = images[k].astype(int)
         if bond(i, j, step) in actual:
             if (
                 metals[i]
                 and symbols[j] == "O"
-                and lengths[k] >= 0.60 * (radii[i] + radii[j])
+                and lengths[k] + LENGTH_ROUNDOFF >= 0.60 * (radii[i] + radii[j])
             ):
                 bound[j].add((i, *-step))
             near[i][j, *step] = (

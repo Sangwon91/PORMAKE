@@ -423,6 +423,9 @@ class Positions:
         cost : float
             How much is wrong with having both, from 0 to 1.
         """
+        # Inversion and cell translations can round an inclusive limit
+        # differently in two copies of the same selected pair.
+        ratio = round(ratio, 12)
         pair = {int(self.numbers[i]), int(self.numbers[j])}
         metals = sum(is_metal(int(self.numbers[k])) for k in (i, j))
         if pair == {HYDROGEN}:

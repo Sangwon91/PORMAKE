@@ -22,6 +22,7 @@ from .bonding import (
     OxygenChoice,
     find_bonds,
 )
+from .bonding import Bonds as InferredBonds
 from .cif_file import CifStructure
 from .elements import CARBON, HYDROGEN, is_metal
 from .errors import DecompositionError
@@ -92,11 +93,7 @@ def choose_bonds(
         warnings.extend(found.competition_warnings(labels))
         return by_distance
 
-    lacking = [
-        bond
-        for i, j, image in zip(*found.ends.T, found.images, strict=True)
-        if (bond := _one_way(i, j, image)) not in listed
-    ]
+    lacking = _unlisted(found, listed)
     too_long = [
         bond
         for bond in listed
@@ -109,13 +106,27 @@ def choose_bonds(
             added = []
             decision = ". Its list was used as it is."
         case "auto":
-            if lacking:
-                colliding = _find_collisions(atoms, listed, lacking)
-            lacking = [bond for bond in lacking if bond not in colliding]
+            lacking, colliding = _separate_collisions(atoms, listed, lacking)
             if found.competing:
-                lacking, kept = _supported_additions(
-                    listed, lacking, found.competing
-                )
+                rejected = _unsupported(listed, lacking, found.competing)
+                if rejected:
+                    # A discarded oxygen cannot separate two metals. Repeat
+                    # inference without it before filling gaps in the file.
+                    found = find_bonds(
+                        atoms.numbers,
+                        atoms.positions,
+                        atoms.cell.array,
+                        excluded=rejected,
+                    )
+                    missing = _unlisted(found, listed)
+                    lacking, colliding = _separate_collisions(
+                        atoms, listed, missing
+                    )
+                kept = {
+                    c.bond
+                    for c in found.competing
+                    if _one_way(*c.bond) in lacking
+                }
                 warnings.extend(found.competition_warnings(labels, added=kept))
             added = lacking
             decision = (
@@ -147,29 +158,47 @@ def choose_bonds(
     )
 
 
-def _supported_additions(
+def _unlisted(found: InferredBonds, listed: Collection[Bond]) -> list[Bond]:
+    """Return inferred bonds absent from the file."""
+    return [
+        bond
+        for i, j, image in zip(*found.ends.T, found.images, strict=True)
+        if (bond := _one_way(i, j, image)) not in listed
+    ]
+
+
+def _separate_collisions(
+    atoms: ase.Atoms, listed: Collection[Bond], missing: list[Bond]
+) -> tuple[list[Bond], list[Bond]]:
+    """Separate possible additions from contacts that already have partners."""
+    if not missing:
+        return [], []
+    colliding = _find_collisions(atoms, listed, missing)
+    return [bond for bond in missing if bond not in colliding], colliding
+
+
+def _unsupported(
     listed: Collection[Bond], lacking: list[Bond], choices: list[OxygenChoice]
-) -> tuple[list[Bond], set[Bond]]:
-    """Recheck the evidence after taking the file's bonds and excluding clashes."""
+) -> set[Bond]:
+    """Exclude an inferred oxygen when it or its evidence failed to survive."""
     merged = set(listed).union(lacking)
     rejected = set()
-    kept = set()
     for choice in choices:
         m, o, cell = choice.bond
         bond = _one_way(m, o, cell)
-        if bond not in lacking:
+        if bond in listed:
             continue
-        if any(
-            _one_way(m, *key) in merged for key in choice.screened
-        ) or not any(
-            _one_way(o, c, step) in merged
-            and _one_way(m, c, add(cell, step)) not in merged
-            for c, step in choice.anchors
+        if (
+            bond not in merged
+            or any(_one_way(m, *key) in merged for key in choice.screened)
+            or not any(
+                _one_way(o, c, step) in merged
+                and _one_way(m, c, add(cell, step)) not in merged
+                for c, step in choice.anchors
+            )
         ):
-            rejected.add(bond)
-        else:
-            kept.add(choice.bond)
-    return [bond for bond in lacking if bond not in rejected], kept
+            rejected.add(choice.bond)
+    return rejected
 
 
 def _find_collisions(

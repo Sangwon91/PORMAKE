@@ -132,6 +132,8 @@ def find_bonds(
     numbers: NDArray[np.integer],
     positions: NDArray[np.float64],
     cell: NDArray[np.float64],
+    *,
+    excluded: set[Bond] | None = None,
 ) -> Bonds:
     """Return the bonds of a periodic structure.
 
@@ -143,6 +145,8 @@ def find_bonds(
         Cartesian coordinates in angstrom, in any unit cell.
     cell : numpy.ndarray of shape (3, 3)
         Lattice vectors as rows.
+    excluded : set of bonds, optional
+        Inferred metal–oxygen bonds whose support the file contradicts.
 
     Returns
     -------
@@ -155,7 +159,8 @@ def find_bonds(
     first, second, distances, images = touching_pairs(
         np.asarray(positions, dtype=float), cell, CONTACT_SCALE * radii
     )
-    ratios = distances / (radii[first] + radii[second])
+    # A cell translation must not move an anchor across a shell boundary.
+    ratios = np.round(distances / (radii[first] + radii[second]), 12)
     near: defaultdict[int, dict[Copy, float]] = defaultdict(dict)
     contacts: list[Contact] = []
     metal = [is_metal(n) for n in numbers.tolist()]
@@ -194,6 +199,11 @@ def find_bonds(
     _keep_one_bond_per_hydrogen(numbers, near, metal)
     _part_bridged_phosphorus(numbers, near, metal)
     competing = _drop_atoms_behind_others(numbers, near, metal)
+    if excluded:
+        for entry in competing:
+            if entry.bond in excluded:
+                _remove(near, *entry.bond)
+        competing = [entry for entry in competing if entry.bond not in excluded]
     _part_bridged_metals(numbers, near, metal)
     bonds = sorted(
         (i, j, image)
@@ -332,20 +342,19 @@ def _oxygen_choice(
 
     Every screening atom must be a carbon that was itself screened or
     lies closer than the lower limit for a normal metal–carbon joint.
-    Round ratios only to remove noise from equivalent cell images.
     """
     o, cell = oxygen
     shell = near[metal]
     if (
         numbers[o] != OXYGEN
-        or not METAL_RANGE[0] <= round(shell[oxygen], 12) <= BOND_SCALE
+        or not METAL_RANGE[0] <= shell[oxygen] <= BOND_SCALE
     ):
         return None
     screened = []
     for key in behind[oxygen]:
         if numbers[key[0]] != CARBON:
             return None
-        if round(shell[key], 12) >= METAL_RANGE[0]:
+        if shell[key] >= METAL_RANGE[0]:
             if key not in behind:
                 return None
             screened.append(key)
@@ -353,7 +362,7 @@ def _oxygen_choice(
         (c, step)
         for (c, step), ratio in near[o].items()
         if numbers[c] == CARBON
-        and SOUND_RANGE[0] <= round(ratio, 12) <= SOUND_RANGE[1]
+        and SOUND_RANGE[0] <= ratio <= SOUND_RANGE[1]
         and (c, add(cell, step)) not in shell
     ]
     if not anchors:
