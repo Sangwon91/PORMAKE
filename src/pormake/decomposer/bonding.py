@@ -29,7 +29,7 @@ from .elements import (
     PHOSPHORUS,
     is_metal,
 )
-from .graph import Cell, Copy, add, subtract
+from .graph import Bond, Cell, Copy, add, subtract
 
 # Atoms closer than this multiple of the sum of their radii are bonded.
 BOND_SCALE = 1.2
@@ -72,6 +72,20 @@ type _Near = Mapping[int, dict[Copy, float]]
 
 
 @dataclass(frozen=True)
+class OxygenChoice:
+    """Evidence needed if the file changes the inferred bonds.
+
+    The oxygen and competing carbons are relative to the metal. The
+    supporting carbons lie in the cells seen from the oxygen.
+    """
+
+    bond: Bond
+    carbon: int
+    screened: list[Copy]
+    anchors: list[Copy]
+
+
+@dataclass(frozen=True)
 class Bonds:
     """Bonded pairs of atoms with the image of the second one.
 
@@ -85,7 +99,7 @@ class Bonds:
         Pairs of atoms except hydrogen that are a little too far apart for a
         bond, with the image of the second atom and the distance. Metal atoms
         count together with donors and with each other.
-    competing : list of tuples
+    competing : list of OxygenChoice
         Metal, oxygen and carbon indices where the oxygen has an independent
         ligand bond but a questionable metal–carbon contact lies closer.
     """
@@ -93,13 +107,20 @@ class Bonds:
     ends: NDArray[np.int64]
     images: NDArray[np.int64]
     contacts: list[Contact]
-    competing: list[tuple[int, int, int]]
+    competing: list[OxygenChoice]
 
-    def competition_warnings(self, labels: Sequence[str]) -> list[str]:
+    def competition_warnings(
+        self, labels: Sequence[str], *, added: set[Bond] | None = None
+    ) -> list[str]:
         """Name an inferred donor that depends on a doubtful carbon site."""
-        if not self.competing:
+        choices = [
+            (item.bond[0], item.bond[1], item.carbon)
+            for item in self.competing
+            if added is None or item.bond in added
+        ]
+        if not choices:
             return []
-        i, o, c = min(self.competing)
+        i, o, c = min(choices)
         return [
             f"The inferred {labels[i]}–{labels[o]} bond has a competing "
             f"contact with {labels[c]}. Check the carbon positions and "
@@ -250,7 +271,7 @@ def _part_bridged_phosphorus(
 
 def _drop_atoms_behind_others(
     numbers: NDArray[np.integer], near: _Near, metal: Sequence[bool]
-) -> list[tuple[int, int, int]]:
+) -> list[OxygenChoice]:
     """Remove screened neighbors in both directions after testing each metal.
 
     For two like donors in ordinary bonding range, a metal above their bond
@@ -288,48 +309,57 @@ def _drop_atoms_behind_others(
 
         # Evaluate all competing sites before removing anything. A discarded
         # carbon cannot in turn decide which ligand oxygen the metal loses.
-        keep = {
-            key
-            for key in behind
-            if numbers[key[0]] == OXYGEN
-            and _supported_oxygen(numbers, near, i, key, behind)
-        }
-        for key, blockers in behind.items():
-            if key in keep:
-                competing.extend((i, key[0], a) for a, _ in blockers)
+        remove = []
+        for key in behind:
+            choice = _oxygen_choice(numbers, near, i, key, behind)
+            if choice is None:
+                remove.append(key)
             else:
-                _remove(near, i, *key)
+                competing.append(choice)
+        for key in remove:
+            _remove(near, i, *key)
     return competing
 
 
-def _supported_oxygen(
+def _oxygen_choice(
     numbers: NDArray[np.integer],
     near: _Near,
     metal: int,
     oxygen: Copy,
     behind: Mapping[Copy, list[Copy]],
-) -> bool:
+) -> OxygenChoice | None:
     """Keep an ordinary metal–O bond to a separately attached ligand.
 
     Every screening atom must be a carbon that was itself screened or
     lies closer than the lower limit for a normal metal–carbon joint.
-    The other C–O bond must lead outside the metal's candidate shell.
+    Round ratios only to remove noise from equivalent cell images.
     """
-    shell = near[metal]
-    if not METAL_RANGE[0] <= shell[oxygen] <= BOND_SCALE:
-        return False
-    if any(
-        numbers[key[0]] != CARBON
-        or (key not in behind and shell[key] >= METAL_RANGE[0])
-        for key in behind[oxygen]
-    ):
-        return False
     o, cell = oxygen
-    return any(
-        numbers[c] == CARBON
-        and SOUND_RANGE[0] <= ratio <= SOUND_RANGE[1]
-        and (c, add(cell, step)) not in shell
+    shell = near[metal]
+    if (
+        numbers[o] != OXYGEN
+        or not METAL_RANGE[0] <= round(shell[oxygen], 12) <= BOND_SCALE
+    ):
+        return None
+    screened = []
+    for key in behind[oxygen]:
+        if numbers[key[0]] != CARBON:
+            return None
+        if round(shell[key], 12) >= METAL_RANGE[0]:
+            if key not in behind:
+                return None
+            screened.append(key)
+    anchors = [
+        (c, step)
         for (c, step), ratio in near[o].items()
+        if numbers[c] == CARBON
+        and SOUND_RANGE[0] <= round(ratio, 12) <= SOUND_RANGE[1]
+        and (c, add(cell, step)) not in shell
+    ]
+    if not anchors:
+        return None
+    return OxygenChoice(
+        (metal, o, cell), min(behind[oxygen])[0], screened, anchors
     )
 
 

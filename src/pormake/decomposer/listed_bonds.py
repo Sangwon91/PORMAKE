@@ -15,7 +15,13 @@ import numpy as np
 from ase.data import covalent_radii
 from numpy.typing import NDArray
 
-from .bonding import BOND_SCALE, CONTACT_SCALE, Contact, find_bonds
+from .bonding import (
+    BOND_SCALE,
+    CONTACT_SCALE,
+    Contact,
+    OxygenChoice,
+    find_bonds,
+)
 from .cif_file import CifStructure
 from .elements import CARBON, HYDROGEN, is_metal
 from .errors import DecompositionError
@@ -106,6 +112,11 @@ def choose_bonds(
             if lacking:
                 colliding = _find_collisions(atoms, listed, lacking)
             lacking = [bond for bond in lacking if bond not in colliding]
+            if found.competing:
+                lacking, kept = _supported_additions(
+                    listed, lacking, found.competing
+                )
+                warnings.extend(found.competition_warnings(labels, added=kept))
             added = lacking
             decision = (
                 ". The bond list seems to be incomplete, so they were treated "
@@ -134,6 +145,31 @@ def choose_bonds(
         list(listed.values()),
         [],
     )
+
+
+def _supported_additions(
+    listed: Collection[Bond], lacking: list[Bond], choices: list[OxygenChoice]
+) -> tuple[list[Bond], set[Bond]]:
+    """Recheck the evidence after taking the file's bonds and excluding clashes."""
+    merged = set(listed).union(lacking)
+    rejected = set()
+    kept = set()
+    for choice in choices:
+        m, o, cell = choice.bond
+        bond = _one_way(m, o, cell)
+        if bond not in lacking:
+            continue
+        if any(
+            _one_way(m, *key) in merged for key in choice.screened
+        ) or not any(
+            _one_way(o, c, step) in merged
+            and _one_way(m, c, add(cell, step)) not in merged
+            for c, step in choice.anchors
+        ):
+            rejected.add(bond)
+        else:
+            kept.add(choice.bond)
+    return [bond for bond in lacking if bond not in rejected], kept
 
 
 def _find_collisions(

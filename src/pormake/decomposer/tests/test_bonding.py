@@ -453,3 +453,88 @@ C28 C 0.09667 0.17667 0
         all(word in w for word in ("Zn8", "O7", "C15", "competing"))
         for w in crystal.warnings
     )
+
+
+def test_competition_names_the_retained_sites():
+    """Duplicate sites can change the indices of all following atoms."""
+    atoms = ase.Atoms(
+        "ZnZnCOC",
+        [[0, 0, 0], [0, 0, 0], [1.45, 0, 0], [1.45, 1.4, 0], [1.45, 2.65, 0]],
+        cell=CELL,
+        pbc=True,
+    )
+    crystal = read_crystal(atoms)
+    warning = next(s for s in crystal.warnings if "competing" in s)
+    assert "O3" in warning and "C2" in warning
+
+
+@pytest.mark.parametrize(
+    "x,dy,keep",
+    [
+        (1.584, 1.25, False),
+        (1.58399, 1.25, True),
+        (1.58401, 1.25, False),
+        (1.45, 1.6756, True),
+        (1.45, 1.67561, False),
+        (1.45, 1.67559, True),
+    ],
+)
+def test_oxygen_screening_is_periodic_at_a_cutoff(x, dy, keep):
+    """An image change must not flip either inclusive distance boundary."""
+    for shift in [0, 1, -1]:
+        points = np.array([[0, 0, 0], [x, 0, 0], [x, 1.4, 0], [x, 1.4 + dy, 0]])
+        points[1] += shift * CELL[0]
+        points[3] += shift * CELL[1]
+        pairs, _ = bonded("ZnCOC", points)
+        assert (("Zn0", "O2") in pairs) == keep
+
+
+@pytest.mark.parametrize("case", ["supported", "collision", "listed"])
+def test_a_listed_graph_must_also_support_the_added_donor(tmp_path, case):
+    """Check both the carbon that blocks and the one that supports oxygen."""
+    if case == "listed":
+        points = [
+            [0, 0, 0],
+            [1.47, 0, 0],
+            [0.90, 1.55, 0],
+            [-0.55, 1.8, 0],
+            [-1.7, 2.57, 0],
+        ]
+        atoms = ase.Atoms("MnCCOC", points, cell=CELL, pbc=True)
+        edges = [(0, 1), (0, 2), (1, 2), (2, 3), (3, 4)]
+    else:
+        last = [2.75, 0.75, 0] if case == "collision" else [1.45, 2.65, 0]
+        points = [[0, 0, 0], [1.45, 0, 0], [1.45, 1.4, 0], last]
+        atoms = ase.Atoms("ZnCOC", points, cell=CELL, pbc=True)
+        edges = [(0, 1), (1, 2), (1 if case == "collision" else 2, 3)]
+    atoms.positions += 4
+    path = tmp_path / "typed.cif"
+    labels = [f"{s}{i}" for i, s in enumerate(atoms.symbols)]
+    atoms.write(path, labels=[labels])
+    with path.open("a") as output:
+        print(
+            """
+loop_
+_geom_bond_atom_site_label_1
+_geom_bond_atom_site_label_2
+_geom_bond_distance
+_geom_bond_site_symmetry_2
+_ccdc_geom_bond_type""",
+            file=output,
+        )
+        for i, j in edges:
+            print(
+                labels[i],
+                labels[j],
+                atoms.get_distance(i, j),
+                ". S",
+                file=output,
+            )
+    for mode in ("file", "auto"):
+        crystal = read_crystal(path, bonds=mode)
+        want = mode == "auto" and case == "supported"
+        pairs = {
+            frozenset(crystal.atoms.symbols[[i, j]]) for i, j in crystal.bonds
+        }
+        assert (frozenset([atoms.symbols[0], "O"]) in pairs) == want
+        assert any("competing" in w for w in crystal.warnings) == want
