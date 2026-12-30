@@ -549,6 +549,9 @@ the older decomposer. Please check these points:
 
 ### Fixed
 
+- The independent crystal check no longer reports a fifth Ge–O contact as impossible
+  when it closes a five-membered ring with the [geometry of FJ-19](docs/handbook/stable.md#how-they-are-measured).
+
 - Building a net with nearly repeating nodes could raise an `IndexError`.
   The symmetry search now keeps only shifts and turns that still map the
   slots onto one another when combined.

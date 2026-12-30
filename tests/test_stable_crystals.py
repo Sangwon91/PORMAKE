@@ -1046,3 +1046,59 @@ def test_a_five_membered_chelate_needs_both_metal_oxygen_bonds(gate):
         checks.Difference, match=r"missing bond (V0-C|C[34]-V0)"
     ):
         checks.distances(structure, built)
+
+
+@pytest.mark.parametrize("output", [False, True])
+@pytest.mark.parametrize(
+    "fault", [None, "long", "bent", "open", "image", "extra"]
+)
+def test_an_axial_oxygen_can_close_a_germanium_chelate(gate, output, fault):
+    """Only the fifth, opposing donor in an intact Ge–C–C–C–O ring qualifies."""
+    import crystal_checks as checks
+
+    symbols = "GeO4C3"
+    positions = [
+        [0, 0, 0],
+        [0, 0, 2.4 if fault == "long" else 2.32],
+        [-1.5, 0, -1] if fault == "bent" else [0, 0, -1.8],
+        [-0.9, 1.55, 0],
+        [-0.9, -1.55, 0],
+        [1.9, 0, 0.3],
+        [2.55, 0, 1.67],
+        [1.25, 0, 2.52],
+    ]
+    bonds = [[1, 0], [0, 2], [0, 3], [0, 4], [0, 5], [5, 6], [6, 7]]
+    if fault == "extra":
+        symbols += "O"
+        positions.append([0, 1.4, 1.2])
+        bonds.append([0, 8])
+    if fault != "open":
+        bonds.append([7, 1])
+    built = example(symbols, positions, bonds)
+    atoms = built.atoms
+    atoms.positions[1, 0] += 16
+    if fault == "image":
+        images = built.bond_images
+        images[-1, 0] = 0
+        built.bond_images = images
+
+    def compare():
+        """Check the same images before and after a build."""
+        if output:
+            edges = [
+                checks.bond(i, j, step) for (i, j), step in checks.pairs(built)
+            ]
+            checks._lengths(atoms, edges, [])
+        else:
+            structure = checks.Structure(
+                atoms.cell.array,
+                list(atoms.symbols),
+                atoms.get_scaled_positions(wrap=False),
+            )
+            checks.distances(structure, built)
+
+    if fault:
+        with pytest.raises(checks.Difference, match=r"bond.*2\.3|bond.*2\.4"):
+            compare()
+    else:
+        compare()

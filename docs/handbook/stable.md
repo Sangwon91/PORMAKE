@@ -60,6 +60,14 @@ changes that are in no commit.
   be short by the independent distance check and present in the correct
   cell image. Only then can the diagonal itself be absent. The separate
   test for two shared donors still applies.
+  The [deposited structure of FJ-19](https://doi.org/10.1021/ja906735v.s002)
+  lists a fifth Ge–O contact of 2.320(10) Å. A contact of up to 2.34 Å
+  (two standard uncertainties above that distance) can close a Ge–C–C–C–O
+  ring if the four other bonds at Ge lead to one carbon and three oxygens.
+  Require one of those oxygens to be within 20° of the opposite direction.
+  All four bonds and the rest of the ring must be short and present in
+  the right images. Neither the input nor the output check requires this
+  long contact or assigns it a bond order.
   A crystal counts as
   accurate if one of the three builds in [the comparison](verification.md#how-many-crystals-come-out-right)
   puts every atom except hydrogen within 0.5 Å in all its frameworks. The cells are
