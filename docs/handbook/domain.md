@@ -283,6 +283,15 @@ A **unit** is a part of a crystal between cuts, for example one of its clusters.
 units become one building block, made from the copy that is closest to all the others.
 Units with three or more connection points are nodes, those with two are linkers.
 
+A **family** groups conformations that can share a type on a known net. The
+atoms and connection points must correspond with every bond counted, including
+metal–metal bonds and repeated pairs. A tie that keeps two parts of a unit
+together cannot take the place of a bond. Bond labels can differ between copies.
+For a rod or sheet the placement must also match the images of the bonds in
+the two lattices. Separate shapes of periodic units therefore keep separate
+families. Looking up a name in the catalogue ignores metal–metal bonds because
+sources use different radii.
+
 A metal atom that holds nothing but one ligand is a part of this ligand, for example the
 one in the middle of a porphyrin. It joins nothing, so the net is the same with and
 without it.

@@ -63,6 +63,9 @@ class Shape:
     types : list of str or None
         The type of each bond if they are known. Units with other types are not told
         apart, because a program may write a ring in several ways.
+    images : numpy.ndarray of int, shape (m, k), or None
+        For a rod or sheet cut from a crystal, the image of the second atom of
+        each bond in periods of this unit.
     """
 
     numbers: NDArray[np.int64]
@@ -72,6 +75,7 @@ class Shape:
     colors: tuple[int, ...] = ()
     ties: list[tuple[int, int]] = field(default_factory=list)
     types: list[str] | None = None
+    images: NDArray[np.int64] | None = None
 
     @cached_property
     def neighbors(self) -> list[list[int]]:
@@ -79,8 +83,8 @@ class Shape:
 
         Bonds between metal atoms are missing.
 
-        Whether two metal atoms count as bonded depends on the radius that one
-        gives them, so this must not make a difference.
+        Catalogues can use different radii. When rebuilding a crystal, units.py
+        also checks the actual bonds under the correspondence.
         """
         neighbors: list[list[int]] = [[] for _ in self.numbers]
         metal = [is_metal(n) for n in self.numbers.tolist()]
@@ -407,7 +411,11 @@ class Placement:
 
 
 def superpose(
-    a: Shape, b: Shape, *, tolerance: float = 1.0
+    a: Shape,
+    b: Shape,
+    *,
+    tolerance: float = 1.0,
+    accepts: Callable[[Placement], bool] | None = None,
 ) -> tuple[Placement | None, Placement | None]:
     """Lay a unit on another one with the same signature.
 
@@ -419,6 +427,8 @@ def superpose(
         The unit that stays.
     tolerance : float, optional
         Largest distance (angstrom) of corresponding atoms.
+    accepts : callable, optional
+        Check a correspondence before it can displace another of the same hand.
 
     Returns
     -------
@@ -438,7 +448,9 @@ def superpose(
                 break
             continue
         placement = _refine(a, b, matrix, shift, masks, tolerance)
-        if placement is None:
+        if placement is None or (
+            accepts is not None and not accepts(placement)
+        ):
             continue
         if known is None or placement.rmsd < known.rmsd - 1e-6:
             best[hand] = placement

@@ -132,7 +132,7 @@ def test_chiral_unit_fits_its_mirror_image_only_when_mirrored():
     assert turned is None or turned.rmsd > 0.3
 
 
-def test_bonds_between_metal_atoms_do_not_count(database):
+def test_catalogue_lookup_ignores_bonds_between_metal_atoms(database):
     shape = shape_of_block(database.get_bb("N409"))
     metal = np.flatnonzero(shape.numbers == 29).tolist()
     without = [b for b in shape.bonds if set(b) != set(metal)]
@@ -141,6 +141,9 @@ def test_bonds_between_metal_atoms_do_not_count(database):
 
     assert len(without) < len(shape.bonds)
     assert colors.paint(shape).signature == colors.paint(other).signature
+    assert recognize(other, colors)[0].name == "N409"
+    assert lay_on(shape, other) is not None
+    assert lay_on(shape, other, for_rebuild=True) is None
 
 
 # The cluster of UiO-66, a cage of 12 paddle wheels, a rod with zinc and gadolinium, and

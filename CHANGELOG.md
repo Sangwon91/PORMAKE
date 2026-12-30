@@ -563,6 +563,12 @@ the older decomposer. Please check these points:
   through each other, especially in a skew cell. The check now examines
   periodic images and pairs of strands in batches.
 
+- `decompose` could group clusters with different metal–metal bonds. Rebuilding
+  could then drop or add bonds, or raise `KeyError` when copying bond labels.
+  Such clusters now have separate [unit families](docs/handbook/domain.md#taking-a-crystal-apart).
+  If a known net has only one type for them, `blocks_by_type` uses the crystal's
+  own net. Rods and sheets also keep the bond images of the crystal in memory.
+
 - The [Handbook](docs/handbook/stable.md#how-they-are-measured) incorrectly
   said the development sample included files from `disorder_360`. The source
   correction leaves the recorded accuracy differences unchanged.
