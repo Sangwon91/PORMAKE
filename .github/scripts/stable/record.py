@@ -45,9 +45,10 @@ class Outcome:
     sample: str = ""
 
     def rules(self):
-        """The owner approved a different COF count for one assessment."""
-        sample = limits.FIFTH
-        if self.sample == sample.identity and sample.cofs > 0:
+        """Apply each fixed count to its own assessment, including past reports."""
+        for sample in (limits.FIFTH, limits.SIXTH):
+            if self.sample != sample.identity or sample.cofs < 1:
+                continue
             if self.limit == 1:
                 return {
                     **LIMITS[1],

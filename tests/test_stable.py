@@ -54,7 +54,7 @@ def reasons(outcomes):
     return lambda tag, sources="abc": find_reasons(tag, outcomes, sources)
 
 
-@pytest.mark.parametrize("tag", ["v1.0.0", "v1.0.0rc1", "v1.0.1", "v2.3.0"])
+@pytest.mark.parametrize("tag", ["v1.1.0", "v1.1.0rc1", "v1.0.1", "v2.3.0"])
 def test_a_version_that_reaches_its_limits_exactly_is_stable(reasons, tag):
     assert not reasons(tag)
 
@@ -76,14 +76,14 @@ def test_every_value_that_misses_its_limit_stops_a_release(outcomes, reasons):
             ):
                 values = {**right.values, name: bad}
                 outcomes[number] = dataclasses.replace(right, values=values)
-                (reason,) = reasons("v1.0.0")
+                (reason,) = reasons("v1.1.0")
                 assert f"limit {number}: {name}" in reason
             outcomes[number] = right
 
 
 def test_a_value_that_is_missing_stops_a_release(outcomes, reasons):
     del outcomes[4].values["nets"]
-    assert len(reasons("v1.0.0")) == 1
+    assert len(reasons("v1.1.0")) == 1
 
 
 @pytest.mark.parametrize(
@@ -100,6 +100,15 @@ def test_a_limit_that_was_not_measured_stops_a_release(outcomes, tag, needed):
     """The kind of the version decides which limits it needs."""
     from release import find_reasons
 
+    if tag.startswith("v1.0.0"):
+        from limits import SIXTH
+
+        for n in (1, 2):
+            outcomes[n] = dataclasses.replace(
+                outcomes[n], sample=SIXTH.identity
+            )
+        outcomes[1].values["COFs"] = SIXTH.cofs
+    assert not find_reasons(tag, outcomes, "abc")
     missing = {
         number
         for number in outcomes
@@ -112,7 +121,7 @@ def test_a_limit_that_was_not_measured_stops_a_release(outcomes, tag, needed):
 
 def test_other_files_of_the_package_stop_a_release(reasons):
     """What was measured says nothing about another package."""
-    assert len(reasons("v1.0.0", sources="other")) == 10
+    assert len(reasons("v1.1.0", sources="other")) == 10
 
 
 @pytest.mark.parametrize("tag", ["1.0", "v1.0.0.dev0", "v1.0.0-final", ""])
@@ -230,7 +239,7 @@ def test_the_check_needs_no_library():
 
 
 def test_reduced_cof_count_is_only_for_the_sealed_pair(outcomes, monkeypatch):
-    """A short ordinary run and a mixed pair cannot use the fifth count."""
+    """A short ordinary run and a mixed pair cannot use the sixth count."""
     import limits
     from release import find_reasons, write_page
 
@@ -238,16 +247,16 @@ def test_reduced_cof_count_is_only_for_the_sealed_pair(outcomes, monkeypatch):
         return find_reasons(tag, data, "abc")
 
     monkeypatch.setattr(
-        limits, "FIFTH", dataclasses.replace(limits.FIFTH, cofs=3)
+        limits, "SIXTH", dataclasses.replace(limits.SIXTH, cofs=3)
     )
     rows = dict(outcomes)
     rows[1] = dataclasses.replace(
-        rows[1], values={**rows[1].values, "COFs": limits.FIFTH.cofs}
+        rows[1], values={**rows[1].values, "COFs": limits.SIXTH.cofs}
     )
     assert reasons("v1.0.0", rows)
     for number in (1, 2):
         rows[number] = dataclasses.replace(
-            rows[number], sample=limits.FIFTH.identity
+            rows[number], sample=limits.SIXTH.identity
         )
     assert "| COFs | exactly 3 | 3 | yes |" in write_page("1.0.0", rows)
     assert not reasons("v1.0.0rc1", rows)
@@ -255,6 +264,7 @@ def test_reduced_cof_count_is_only_for_the_sealed_pair(outcomes, monkeypatch):
     assert reasons("v1.1.0", rows)
     for number, field, value in [
         (1, "sample", "other"),
+        (2, "sample", limits.FIFTH.identity),
         (2, "sample", ""),
         (3, "commit", "other"),
         (10, "commit", "other"),
@@ -265,8 +275,8 @@ def test_reduced_cof_count_is_only_for_the_sealed_pair(outcomes, monkeypatch):
         }
         assert reasons("v1.0.0rc1", mixed)
     for name, value in [
-        ("COFs", limits.FIFTH.cofs - 1),
-        ("COFs", limits.FIFTH.cofs + 1),
+        ("COFs", limits.SIXTH.cofs - 1),
+        ("COFs", limits.SIXTH.cofs + 1),
         ("serious defects", 1),
         ("MOFs", 949),
     ]:
@@ -319,3 +329,33 @@ def test_retired_sample_cannot_qualify_even_with_passing_values(outcomes, tag):
     assert find_reasons(tag, outcomes, "abc") == [
         "the fifth crystal sample is retired"
     ]
+
+
+def test_sixth_uses_new_unknowns_and_the_same_development_files():
+    from limits import FIFTH, SIXTH
+
+    assert SIXTH.mofs == 950 and SIXTH.development == 1000
+    assert 0 < SIXTH.cofs <= 250
+    assert SIXTH.development_digest == FIFTH.development_digest
+    commitments = {SIXTH.mof_digest, SIXTH.cof_digest}
+    assert len(commitments) == 2
+    assert not commitments & {
+        FIFTH.mof_digest,
+        FIFTH.cof_digest,
+        FIFTH.development_digest,
+    }
+    handbook = (ROOT / "docs/handbook/stable.md").read_text("utf-8")
+    assert f"{SIXTH.mofs} MOFs and {SIXTH.cofs} COFs" in handbook
+    for digest in commitments:
+        assert re.fullmatch("[0-9a-f]{64}", digest)
+        assert digest in handbook
+
+
+@pytest.mark.parametrize("tag", ["v1.0.0rc1", "v1.0.0"])
+def test_an_unlabelled_pair_cannot_qualify_the_first_release(outcomes, tag):
+    """Dropping both identifiers must not restore an unsealed assessment."""
+    from release import find_reasons
+
+    assert find_reasons(tag, outcomes, "abc")
+    outcomes[3] = dataclasses.replace(outcomes[3], commit="different")
+    assert find_reasons(tag, outcomes, "abc")

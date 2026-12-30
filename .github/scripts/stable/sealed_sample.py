@@ -1,4 +1,4 @@
-"""Open the privately held fifth sample on one commit, after limits 3–8."""
+"""Open the privately held sample on one commit, after limits 3–8."""
 
 import hashlib
 import json
@@ -73,7 +73,7 @@ def _verified_files(folder: Path, group: str, count: int, expected: str):
 
 def snapshot(folder, temporary, development, mof_group, cof_group):
     """Copy the bytes checked against each digest for the workers to use."""
-    sample = limits.FIFTH
+    sample = limits.SIXTH
     files = []
     seen = set()
 
@@ -106,12 +106,53 @@ def snapshot(folder, temporary, development, mof_group, cof_group):
     return files
 
 
+class Journal:
+    """Keep an independent receipt for each flushed prefix in the sealed folder."""
+
+    def __init__(self, path: Path, receipt: Path):
+        self.path = path
+        self.receipt = receipt
+        stat = path.stat()
+        self.file = [stat.st_dev, stat.st_ino]
+        self.digest = hashlib.sha256()
+        self.size = 0
+
+    def remember(self, data: bytes):
+        """Replace the receipt only after the corresponding bytes are durable."""
+        self.digest.update(data)
+        self.size += len(data)
+        state = [self.file, self.size, self.digest.hexdigest()]
+        temporary = self.receipt.with_suffix(".tmp")
+        temporary.write_text(json.dumps(state))
+        temporary.replace(self.receipt)
+
+    def verify(self, *, resuming=False):
+        """Check the saved prefix before validating any pending rows."""
+        file, size, digest = json.loads(self.receipt.read_bytes())
+        stat = self.path.stat()
+        if self.path.is_symlink() or file != [stat.st_dev, stat.st_ino]:
+            raise ValueError("the crystal journal was replaced")
+        data = self.path.read_bytes()
+        if len(data) == size - 1 and _digest(data + b"\n") == digest:
+            with self.path.open("ab") as stream:
+                stream.write(b"\n")
+            data += b"\n"
+        if len(data) < size or _digest(data[:size]) != digest:
+            raise ValueError("the completed crystal records changed")
+        # Workers can finish after the first failed receipt write. On resume
+        # the collector checks every pending row against the frozen job list.
+        if not resuming and len(data) != size:
+            raise ValueError("unexpected additional crystal records")
+        return data
+
+
 @contextmanager
 def opening(folder: Path, out: Path, signature: str):
     """An interruption may resume only this journal on this program."""
     # The OS drops the exclusive lock when the parent process exits,
     # even on a signal that bypasses Python cleanup.
-    with (folder / "fifth.lock").open("a+b") as lock:
+    sample = limits.SIXTH
+    with (folder / f"{sample.name}.lock").open("a+b") as lock:
         if os.name == "nt":
             import msvcrt
 
@@ -121,23 +162,28 @@ def opening(folder: Path, out: Path, signature: str):
             import fcntl
 
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        start = folder / "fifth.opened"
-        end = folder / "fifth.completed"
+        start = folder / f"{sample.name}.opened"
+        end = folder / f"{sample.name}.completed"
         journal = out / "crystals.jsonl"
-        identity = json.dumps(
-            [str(out.resolve()), signature, limits.FIFTH.identity]
-        )
+        identity = json.dumps([str(out.resolve()), signature, sample.identity])
+        receipt = folder / f"{sample.name}.progress"
         if end.exists():
-            raise ValueError("the fifth sample was already measured")
+            raise ValueError("the sample was already measured")
         if start.exists():
             if start.read_text() != identity or not journal.is_file():
-                raise ValueError("cannot resume a different fifth assessment")
+                raise ValueError("cannot resume a different assessment")
         else:
-            if journal.exists() or any(
-                (out / f"limit-{i}.json").exists() for i in (1, 2)
+            if (
+                receipt.exists()
+                or journal.exists()
+                or any((out / f"limit-{i}.json").exists() for i in (1, 2))
             ):
-                raise ValueError("the fifth sample needs a new journal")
+                raise ValueError("the sample needs a new journal")
             journal.touch(exist_ok=False)
+            Journal(journal, receipt).remember(b"")
             start.write_text(identity)
-        yield
+        progress = Journal(journal, receipt)
+        progress.verify(resuming=True)
+        yield progress
+        progress.verify()
         end.write_text(identity)
