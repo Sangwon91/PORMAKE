@@ -1,0 +1,537 @@
+{
+  "origin": {
+    "commit": "422d9cf7229289d2aa7950963ec89ffeb8cf3368",
+    "sources": "3381321d6a5421a46337d9a48f7576d7a4145f20fa27d55ff85d438af630127b",
+    "folders": [],
+    "program": [
+      "2fd32b3276b817df4b2eecf85d1a01985fa0a31efd9281c803b8170836bca578",
+      "ee7cbbf54ec439089ce2896e4185bdaebfa1042c19694904af800a2fd604dd58",
+      "8fca898a2eae9807d995d44d7acd49b77d741b3454434761fe1674ff2cadfd2d",
+      "d8878823a243be48a2d7eebffa2e9e078a7944d868f2e8bd2b284d3448712a8d"
+    ],
+    "python": "3.12.16 (main, Dec 15 2026, 20:41:48) [Clang 23.1.3 ]",
+    "coverage": "7.18.0",
+    "seed": 628019,
+    "errors": 200
+  },
+  "survivors": [
+    {
+      "id": "18ef6a8b6e5acb9b33d3943517ea82c0407d0c0d8826f09bd7606c500fae74fb",
+      "file": "src/pormake/decomposer/extension.py",
+      "line": 389,
+      "structure": {
+        "suite": "8d730bd46d8c697318ec4cf0c2688fbc5306632f31284a7828427154c36d1b41",
+        "result": "unreached"
+      }
+    },
+    {
+      "id": "ba3290b751e5d7aa9812996795affd63de5df50adfb1dcb500a4eca291d308db",
+      "file": "src/pormake/rods_sheets/arranger.py",
+      "line": 451,
+      "structure": {
+        "suite": "8d730bd46d8c697318ec4cf0c2688fbc5306632f31284a7828427154c36d1b41",
+        "result": "unreached"
+      }
+    },
+    {
+      "id": "6ce7ef5acf182bf274f73c896fb2bcf8ca5e02c163dc2601e12fcbed9e089189",
+      "file": "src/pormake/decomposer/ligands.py",
+      "line": 265,
+      "structure": {
+        "suite": "8d730bd46d8c697318ec4cf0c2688fbc5306632f31284a7828427154c36d1b41",
+        "result": "same",
+        "seconds": 74.263
+      },
+      "reviewer": "OpenAI Codex (GPT-6.3 Astra, independent reviewer)",
+      "reason": "decomposer/graph.py:226–239 builds each bond from integer arrays via tolist() as two Python ints and a tuple image. The only caller at ligands.py:433 supplies a Python int from seat() at lines 286–296, via those neighbors. An int cannot equal the extra tuple. Membership, short-circuiting and the ring traversal stay identical."
+    },
+    {
+      "id": "de953a6c4cde3e928fb398c5c9d97aed88ff42bf84fa7297963c884eca062c1f",
+      "file": "src/pormake/assembly/joint_net.py",
+      "line": 197,
+      "structure": {
+        "suite": "8d730bd46d8c697318ec4cf0c2688fbc5306632f31284a7828427154c36d1b41",
+        "result": "unreached"
+      }
+    },
+    {
+      "id": "9bd7ee6715d1d16194ab6776cfdda522ca9b664576fa7a8575849aadf588937d",
+      "file": "src/pormake/assembly/group_elements.py",
+      "line": 72,
+      "structure": {
+        "suite": "8d730bd46d8c697318ec4cf0c2688fbc5306632f31284a7828427154c36d1b41",
+        "result": "same",
+        "seconds": 360.837
+      },
+      "reviewer": "OpenAI Codex (GPT-6.3 Astra, independent reviewer)",
+      "reason": "nets/operations.py:39–50 and 418–426 put the identity at 0 in a finite group. The subgroup starts as [0] and the work list starts with 0. With no generator the return is [0]. Otherwise the first generator's powers reach 0, including immediately for generator 0. Marking and processing 0 once more only repeats known products. A retained identity generator maps each later representative to itself. Each new representative is marked on insertion and flatnonzero returns the same sorted closure. The callers at group_elements.py:97–102 and assembly/block_images.py:220–246 already require the product tables for nontrivial cases."
+    },
+    {
+      "id": "2a26f6d21803687f4d242d3b49d101d71c53c02010eb58d938bddc0bb2a70375",
+      "file": "src/pormake/nets/unit_cell.py",
+      "line": 474,
+      "structure": {
+        "suite": "8d730bd46d8c697318ec4cf0c2688fbc5306632f31284a7828427154c36d1b41",
+        "result": "changed",
+        "seconds": 56.074,
+        "case": "19410N2.cif",
+        "why": "by type 1 waves: 0.61543 is now 0.61526"
+      }
+    },
+    {
+      "id": "f21b25936ad24739622226f16b0a18000d7aa55e2e678b0806042e6d50eb605a",
+      "file": "src/pormake/decomposer/extension.py",
+      "line": 101,
+      "structure": {
+        "suite": "8d730bd46d8c697318ec4cf0c2688fbc5306632f31284a7828427154c36d1b41",
+        "result": "same",
+        "seconds": 305.641
+      },
+      "reviewer": "OpenAI Codex (GPT-6.3 Astra, independent reviewer)",
+      "reason": "ExtensionNet defines its own __repr__ at lines 145–148. The dataclass decorator leaves that method in place. The field flag controls only inclusion in a generated repr, and PORMAKE does not inspect that flag. The constructor, stored database, describe() call and displayed vertex count are unchanged."
+    },
+    {
+      "id": "bdc21f215b170ee19624e36acb833e0b65f93c676a2be67bdc355727cbde75c1",
+      "file": "src/pormake/nets/periodic_graph.py",
+      "line": 317,
+      "structure": {
+        "suite": "8d730bd46d8c697318ec4cf0c2688fbc5306632f31284a7828427154c36d1b41",
+        "result": "same",
+        "seconds": 353.875
+      },
+      "reviewer": "OpenAI Codex (GPT-6.3 Astra, independent reviewer)",
+      "reason": "Both sentinels are negative integers of the same dtype. _first at lines 335–338 and the neighbor check at 327 test only negativity. The iterator stop value -1 is returned separately by _first when no negative entry remains. The same traversal overwrites every sentinel with the same nonnegative component number before return, including isolated vertices."
+    },
+    {
+      "id": "b4d03d2634fc2ce0e9259075f52aac6e4c7c12485c27abb069861cf8e8bae925",
+      "file": "src/pormake/blocks/block_symmetry.py",
+      "line": 291,
+      "structure": {
+        "suite": "8d730bd46d8c697318ec4cf0c2688fbc5306632f31284a7828427154c36d1b41",
+        "result": "unreached"
+      }
+    },
+    {
+      "id": "3c54fe53c71f313d383896cf5d732e03fc277696da2f25f2de0e1c3918f38e41",
+      "file": "src/pormake/assembly/settled_draft.py",
+      "line": 88,
+      "structure": {
+        "suite": "8d730bd46d8c697318ec4cf0c2688fbc5306632f31284a7828427154c36d1b41",
+        "result": "same",
+        "seconds": 397.942
+      }
+    },
+    {
+      "id": "40b0138e80413292af2e8d9a296a8b4e5b831fece040316d96011cd09d1b6691",
+      "file": "src/pormake/packing/interpenetration.py",
+      "line": 433,
+      "structure": {
+        "suite": "8d730bd46d8c697318ec4cf0c2688fbc5306632f31284a7828427154c36d1b41",
+        "result": "unreached"
+      }
+    },
+    {
+      "id": "65d5c5108353034f51c2900aa22d3e97db454132486be7c10ed9eaff1b3bbd89",
+      "file": "src/pormake/assembly/joint_net.py",
+      "line": 302,
+      "structure": {
+        "suite": "8d730bd46d8c697318ec4cf0c2688fbc5306632f31284a7828427154c36d1b41",
+        "result": "same",
+        "seconds": 444.502
+      },
+      "reviewer": "OpenAI Codex (GPT-6.3 Astra, independent reviewer)",
+      "reason": "np.array(joints, dtype=int) produces a base NumPy array of seven-entry joint records (lines 293–305). NumPy reshape treats a single negative dimension as the inferred axis, irrespective of its magnitude. With width 7, both infer size // 7 rows, including zero rows, with unchanged dtype and element order."
+    },
+    {
+      "id": "30bdf4bdadd84f84381ff12dd81282f7d04521ee3262edd67312ba3bf55e3c41",
+      "file": "src/pormake/nets/topology.py",
+      "line": 740,
+      "structure": {
+        "suite": "8d730bd46d8c697318ec4cf0c2688fbc5306632f31284a7828427154c36d1b41",
+        "result": "unreached"
+      }
+    },
+    {
+      "id": "d6c4d2b41e0a62bd94881d88635226a32c5dc90007602cdc61e6de6d52454ff1",
+      "file": "src/pormake/database/equilibrium.py",
+      "line": 152,
+      "structure": {
+        "suite": "8d730bd46d8c697318ec4cf0c2688fbc5306632f31284a7828427154c36d1b41",
+        "result": "same",
+        "seconds": 201.554
+      }
+    },
+    {
+      "id": "e646fba4fd79365e0759f9cf5d065ff7729691b81d35699cb693b52e83e6d14c",
+      "file": "src/pormake/blocks/periodic_block.py",
+      "line": 361,
+      "structure": {
+        "suite": "8d730bd46d8c697318ec4cf0c2688fbc5306632f31284a7828427154c36d1b41",
+        "result": "same",
+        "seconds": 55.329
+      }
+    },
+    {
+      "id": "562d3cf89969e8f0462c237b263a44250ff301347de8458b372ed6d9c019d5e2",
+      "file": "src/pormake/nets/group_names.py",
+      "line": 183,
+      "structure": {
+        "suite": "8d730bd46d8c697318ec4cf0c2688fbc5306632f31284a7828427154c36d1b41",
+        "result": "same",
+        "seconds": 298.607
+      },
+      "reviewer": "OpenAI Codex (GPT-6.3 Astra, independent reviewer)",
+      "reason": "_kinds supplies only the class lookup and the corresponding table keys (lines 135–152). A finite 3D rotation group has real integral traces between -3 and 3 since each eigenvalue has modulus one. Proper codes stay in [-3,3]. Improper codes move from [7,13] to [8,14], disjoint in both cases and within int8. This is the same injective relabeling on both sides, preserving equality of sorted multisets. _describe uses the original matrices."
+    },
+    {
+      "id": "3705b857cade1312893126c2865e3a1c22d0d7897e82d62e1252a69c71386571",
+      "file": "src/pormake/decomposer/units.py",
+      "line": 563,
+      "structure": {
+        "suite": "8d730bd46d8c697318ec4cf0c2688fbc5306632f31284a7828427154c36d1b41",
+        "result": "same",
+        "seconds": 272.733
+      }
+    },
+    {
+      "id": "964847fb44196a32fe59bf40f050a7a7c464f2286081d1fa3a28f3434feb4385",
+      "file": "src/pormake/rods_sheets/placed_blocks.py",
+      "line": 188,
+      "structure": {
+        "suite": "8d730bd46d8c697318ec4cf0c2688fbc5306632f31284a7828427154c36d1b41",
+        "result": "unreached"
+      }
+    },
+    {
+      "id": "3a37497418cd88617305c8f4a5f1614b2020d6ed31afd485b1cedc1cd499908a",
+      "file": "src/pormake/rods_sheets/joint_lengths.py",
+      "line": 171,
+      "structure": {
+        "suite": "8d730bd46d8c697318ec4cf0c2688fbc5306632f31284a7828427154c36d1b41",
+        "result": "same",
+        "seconds": 103.877
+      }
+    },
+    {
+      "id": "31028b444e23e1142f8d9fb636d48baf8758d559b399fd1dd13b0fcdeee623ad",
+      "file": "src/pormake/decomposer/decomposition.py",
+      "line": 339,
+      "structure": {
+        "suite": "8d730bd46d8c697318ec4cf0c2688fbc5306632f31284a7828427154c36d1b41",
+        "result": "same",
+        "seconds": 16.992
+      }
+    },
+    {
+      "id": "7745c338a8420e78f9c776401dad59b57b4647ac413631e6d34741a43f9c8e4e",
+      "file": "src/pormake/decomposer/laying_back.py",
+      "line": 323,
+      "structure": {
+        "suite": "8d730bd46d8c697318ec4cf0c2688fbc5306632f31284a7828427154c36d1b41",
+        "result": "unreached"
+      }
+    },
+    {
+      "id": "a3f784a39ed92e9c6abec290d6c2c678258bb34f20654a837d5cf614eded5808",
+      "file": "src/pormake/web/app.py",
+      "line": 140,
+      "structure": {
+        "suite": "8d730bd46d8c697318ec4cf0c2688fbc5306632f31284a7828427154c36d1b41",
+        "result": "unreached"
+      }
+    },
+    {
+      "id": "b711b56c5142e264d7aaa78fb50211dab2c3d95ac7a13ea547afa9595179bd0a",
+      "file": "src/pormake/nets/operations.py",
+      "line": 567,
+      "structure": {
+        "suite": "8d730bd46d8c697318ec4cf0c2688fbc5306632f31284a7828427154c36d1b41",
+        "result": "same",
+        "seconds": 389.942
+      }
+    },
+    {
+      "id": "8e5b611cd10e95ed90b6234f9ee748bec94f3b9c6728321432d19801dbfe43ee",
+      "file": "src/pormake/rods_sheets/sites.py",
+      "line": 188,
+      "structure": {
+        "suite": "8d730bd46d8c697318ec4cf0c2688fbc5306632f31284a7828427154c36d1b41",
+        "result": "changed",
+        "seconds": 4.569,
+        "case": "BIWYAH10_clean.cif",
+        "why": "build info max_twist: 82.65014 is now 24.19183"
+      }
+    },
+    {
+      "id": "1275c087c7d539f2e0d70428eb29d1b7408527f241163e3d6fa7430d3cecfd4d",
+      "file": "src/pormake/rods_sheets/block_framework.py",
+      "line": 779,
+      "structure": {
+        "suite": "8d730bd46d8c697318ec4cf0c2688fbc5306632f31284a7828427154c36d1b41",
+        "result": "same",
+        "seconds": 291.096
+      }
+    },
+    {
+      "id": "f14462523795773ce93167671619612f42affd8465c82fd20c4e451c9cd6c289",
+      "file": "src/pormake/decomposer/valence.py",
+      "line": 72,
+      "structure": {
+        "suite": "8d730bd46d8c697318ec4cf0c2688fbc5306632f31284a7828427154c36d1b41",
+        "result": "same",
+        "seconds": 331.753
+      }
+    },
+    {
+      "id": "8842b13fcf126abebabc219b57365329d80f7876373a35708f78eaf278e079ef",
+      "file": "src/pormake/platform/bounded.py",
+      "line": 139,
+      "structure": {
+        "suite": "8d730bd46d8c697318ec4cf0c2688fbc5306632f31284a7828427154c36d1b41",
+        "result": "unreached"
+      }
+    },
+    {
+      "id": "a63177a04d28149c8210957c86e6daa3d6a1d214cea220f2e8ed7f478ad511b6",
+      "file": "src/pormake/rods_sheets/arranger.py",
+      "line": 236,
+      "structure": {
+        "suite": "8d730bd46d8c697318ec4cf0c2688fbc5306632f31284a7828427154c36d1b41",
+        "result": "unreached"
+      }
+    },
+    {
+      "id": "8f39b64af96cd6e66b19f0a812a25ccf66ca4f0e006054569373c2ce1bf8a335",
+      "file": "src/pormake/packing/supercells.py",
+      "line": 213,
+      "structure": {
+        "suite": "8d730bd46d8c697318ec4cf0c2688fbc5306632f31284a7828427154c36d1b41",
+        "result": "unreached"
+      },
+      "reviewer": "OpenAI Codex (GPT-6.3 Astra, independent reviewer)",
+      "reason": "Interpenetration stores NumPy row vectors as shifts[1:] (packing/packing.py:352–383,507–525). For a NumPy array, reshape infers the single negative dimension from the element count for either -1 or -2. Width 3 is positive, so both produce the same ordered (size // 3, 3) array even for one copy with zero shifts. Division by repeats is unchanged."
+    },
+    {
+      "id": "f4b3be2f878dd2c6afa99b3235cb755abb0d85b8317b502ee0679b003642a4f7",
+      "file": "src/pormake/decomposer/connecting.py",
+      "line": 105,
+      "structure": {
+        "suite": "8d730bd46d8c697318ec4cf0c2688fbc5306632f31284a7828427154c36d1b41",
+        "result": "unreached"
+      }
+    },
+    {
+      "id": "08697973e72578eede5e843b9acc7767c9cf04bf850ff06b40d5e152818386a7",
+      "file": "src/pormake/rods_sheets/changed_net.py",
+      "line": 93,
+      "structure": {
+        "suite": "8d730bd46d8c697318ec4cf0c2688fbc5306632f31284a7828427154c36d1b41",
+        "result": "unreached"
+      }
+    },
+    {
+      "id": "f02c0aa8358d709bf18c538f9862bdab2b54be6bac736797a9a98e85f7bbcaa4",
+      "file": "src/pormake/packing/stacked_layers.py",
+      "line": 579,
+      "structure": {
+        "suite": "8d730bd46d8c697318ec4cf0c2688fbc5306632f31284a7828427154c36d1b41",
+        "result": "unreached"
+      }
+    },
+    {
+      "id": "442b3393e3d9428bbb6af70c8b20b8d21dd6580a032dfdea74705670effc337c",
+      "file": "src/pormake/rods_sheets/making_room.py",
+      "line": 201,
+      "structure": {
+        "suite": "8d730bd46d8c697318ec4cf0c2688fbc5306632f31284a7828427154c36d1b41",
+        "result": "same",
+        "seconds": 35.379
+      }
+    },
+    {
+      "id": "0721e630b2569a9c95fb5fceabe1bdafa7f9432976ba4210be96531ad9842324",
+      "file": "src/pormake/decomposer/crystal.py",
+      "line": 352,
+      "structure": {
+        "suite": "8d730bd46d8c697318ec4cf0c2688fbc5306632f31284a7828427154c36d1b41",
+        "result": "same",
+        "seconds": 185.627
+      }
+    },
+    {
+      "id": "ac29fb5ee733602167f67c8b19b5ea0641ea47320517eecc94c1a53e990c466e",
+      "file": "src/pormake/decomposer/matching.py",
+      "line": 269,
+      "structure": {
+        "suite": "8d730bd46d8c697318ec4cf0c2688fbc5306632f31284a7828427154c36d1b41",
+        "result": "same",
+        "seconds": 6.281
+      }
+    },
+    {
+      "id": "80be7bfd845985668a8b362ed65df7d47efb1b58833851303ee882990cc7c340",
+      "file": "src/pormake/assembly/block_images.py",
+      "line": 350,
+      "structure": {
+        "suite": "8d730bd46d8c697318ec4cf0c2688fbc5306632f31284a7828427154c36d1b41",
+        "result": "same",
+        "seconds": 269.125
+      }
+    },
+    {
+      "id": "1fd175bdc72b03ff3ffc040b6d72e020bced7b201f9097323221847564f4e20b",
+      "file": "src/pormake/database/graph_placement.py",
+      "line": 268,
+      "structure": {
+        "suite": "8d730bd46d8c697318ec4cf0c2688fbc5306632f31284a7828427154c36d1b41",
+        "result": "unreached"
+      }
+    },
+    {
+      "id": "0cb2067f8e1451ba83b8fb7b098eba8c9f16ae8e66b4e5daedd7fddecf8376c6",
+      "file": "src/pormake/decomposer/rods.py",
+      "line": 75,
+      "structure": {
+        "suite": "8d730bd46d8c697318ec4cf0c2688fbc5306632f31284a7828427154c36d1b41",
+        "result": "same",
+        "seconds": 6.572
+      },
+      "reviewer": "OpenAI Codex (GPT-6.3 Astra, independent reviewer)",
+      "reason": "shrink selects ranks 1 and 2 (lines 100–116), so free is respectively 2 or 1. _project stores one projected tuple per edge (lines 194–229). np.array creates a base array and NumPy infers the sole negative reshape dimension for either value. Positive width free gives identical rows, including for no images, so the same values go into the same columns."
+    },
+    {
+      "id": "233bd924a3aa9d16df40bca2e28408e6a083e82f5829fc31c7629ca3adc98749",
+      "file": "src/pormake/assembly/twist.py",
+      "line": 755,
+      "structure": {
+        "suite": "8d730bd46d8c697318ec4cf0c2688fbc5306632f31284a7828427154c36d1b41",
+        "result": "same",
+        "seconds": 179.065
+      },
+      "reviewer": "OpenAI Codex (GPT-6.3 Astra, independent reviewer)",
+      "reason": "A non-None group here belongs to a present linker (lines 348–352, 697–699 and assembly/draft.py:151–156). Lines 733–738 already unpack its permutation-indexed connection points into exactly two rows. The same integer permutation is reused at 751. All three zip inputs thus have length two and ordinary array or tuple iterators. The strict check cannot fail or consume an extra value."
+    },
+    {
+      "id": "2a17e343bfe0c18967b03c6afed08bf551c7903db4ec8029123c3e5b1de587cd",
+      "file": "src/pormake/assembly/partner_orders.py",
+      "line": 141,
+      "structure": {
+        "suite": "8d730bd46d8c697318ec4cf0c2688fbc5306632f31284a7828427154c36d1b41",
+        "result": "same",
+        "seconds": 133.811
+      }
+    },
+    {
+      "id": "aa6d5541d110dff84b3510de3c344344223bd28acda7aeb57a9996b7ab90fb85",
+      "file": "src/pormake/decomposer/laying_back.py",
+      "line": 163,
+      "structure": {
+        "suite": "8d730bd46d8c697318ec4cf0c2688fbc5306632f31284a7828427154c36d1b41",
+        "result": "unreached"
+      }
+    },
+    {
+      "id": "b10b3eac68afb14b696840f8420d0d5a387b3bce9e0bde9ddafe4e95fe1a120c",
+      "file": "src/pormake/decomposer/cif_file.py",
+      "line": 217,
+      "structure": {
+        "suite": "8d730bd46d8c697318ec4cf0c2688fbc5306632f31284a7828427154c36d1b41",
+        "result": "same",
+        "seconds": 171.932
+      },
+      "reviewer": "OpenAI Codex (GPT-6.3 Astra, independent reviewer)",
+      "reason": "All _operations branches pair one translation with each rotation. ASE parse_sitesym allocates both from the same line count (lines 605–615), the identity fallback has one of each (617–626), and named settings index both with the same order (697–716). The two lengths always agree, leaving the short circuit and typed-bond read unchanged."
+    },
+    {
+      "id": "9110d1ce0106f08842cb73492761416358dab243b03d90a6a981261a779c18bf",
+      "file": "src/pormake/assembly/edge_cells.py",
+      "line": 141,
+      "structure": {
+        "suite": "8d730bd46d8c697318ec4cf0c2688fbc5306632f31284a7828427154c36d1b41",
+        "result": "same",
+        "seconds": 164.146
+      }
+    },
+    {
+      "id": "95536f59f527e665cd13c5e6a1a06ad38116f34db73b6dabc95564817b42a325",
+      "file": "src/pormake/web/catalog.py",
+      "line": 525,
+      "structure": {
+        "suite": "8d730bd46d8c697318ec4cf0c2688fbc5306632f31284a7828427154c36d1b41",
+        "result": "unreached"
+      }
+    },
+    {
+      "id": "cc7abc88803a7e051315cdcb1c14b41425cdbc2678aef3c58e8f2fdb49601606",
+      "file": "src/pormake/assembly/twist.py",
+      "line": 850,
+      "structure": {
+        "suite": "8d730bd46d8c697318ec4cf0c2688fbc5306632f31284a7828427154c36d1b41",
+        "result": "same",
+        "seconds": 175.267
+      }
+    },
+    {
+      "id": "417888472be7b918cfa674634d1e6debd8eb78c67b2f9541f28acfe533318839",
+      "file": "src/pormake/decomposer/disorder.py",
+      "line": 875,
+      "structure": {
+        "suite": "8d730bd46d8c697318ec4cf0c2688fbc5306632f31284a7828427154c36d1b41",
+        "result": "changed",
+        "seconds": 0.869,
+        "case": "20100C3.cif",
+        "why": "refusals changed"
+      }
+    },
+    {
+      "id": "5c4333a37074fddbf86f20315ea3e3d5fcfce3d8a87ac28f78d60ea46e4071fd",
+      "file": "src/pormake/nets/rcsr_format.py",
+      "line": 396,
+      "structure": {
+        "suite": "8d730bd46d8c697318ec4cf0c2688fbc5306632f31284a7828427154c36d1b41",
+        "result": "unreached"
+      }
+    },
+    {
+      "id": "daaa840907198f04f2db0a0fccef573253d00b746bb633274ebf32fd2ff53717",
+      "file": "src/pormake/nets/operations.py",
+      "line": 387,
+      "structure": {
+        "suite": "8d730bd46d8c697318ec4cf0c2688fbc5306632f31284a7828427154c36d1b41",
+        "result": "same",
+        "seconds": 269.706
+      },
+      "reviewer": "OpenAI Codex (GPT-6.3 Astra, independent reviewer)",
+      "reason": "_STEPS is a (27, 3) array (line 28) and basis is 3 by 3. The calls at lines 390–398 pass either their matrix product or sums of rows gathered with one-dimensional index arrays, always shape (n, 3) including n = 0. Parenthesized 1 is an integer. Axes -1 and 1 select the same last dimension and the same norm reduction."
+    },
+    {
+      "id": "75647749c877bde3e583293caa7a77c64e74e0abf3e947a5dd4c3f9f680a780a",
+      "file": "src/pormake/rods_sheets/arrangements.py",
+      "line": 203,
+      "structure": {
+        "suite": "8d730bd46d8c697318ec4cf0c2688fbc5306632f31284a7828427154c36d1b41",
+        "result": "same",
+        "seconds": 14.941
+      }
+    },
+    {
+      "id": "6f93a22b6d09b1c8b09690580e21e3d2dad78f0ab4ec9e09d6954737d841ec70",
+      "file": "src/pormake/ranking/nets.py",
+      "line": 533,
+      "structure": {
+        "suite": "8d730bd46d8c697318ec4cf0c2688fbc5306632f31284a7828427154c36d1b41",
+        "result": "unreached"
+      }
+    }
+  ],
+  "structure_notes": [
+    "Left out IZIHIK_clean.cif: over 20 seconds",
+    "Left out nets abb: over 20 seconds",
+    "Left out nets baw: over 20 seconds",
+    "Left out nets odk: over 20 seconds",
+    "Left out nets ecg: over 20 seconds",
+    "Left out nets dnn-a: over 20 seconds",
+    "Left out nets ecc: over 20 seconds",
+    "Left out nets isw: over 20 seconds"
+  ]
+}
