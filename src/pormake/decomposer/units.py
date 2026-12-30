@@ -637,6 +637,7 @@ def find_units(
             # Do not let roundoff in the sum of distances decide a tie.
             round(entry[1].extent, 7),
             len(entry[1].bonds),
+            _metal_groups(entry[1]),
             _bond_order_key(entry[1]),
         )
     )
@@ -676,6 +677,19 @@ def find_units(
 
 
 type _Conformation = tuple[Shape, list[Member]]
+
+
+def _metal_groups(shape: Shape) -> list[int]:
+    """Put larger connected groups of metals first when unit sizes tie."""
+    metals = [i for i, n in enumerate(shape.numbers.tolist()) if is_metal(n)]
+    if len(metals) < 2:
+        return []
+    # Only connectivity inside one unit matters here. The lengths below
+    # distinguish bonds that reach different images of the same atom.
+    graph = BondGraph(
+        len(shape.numbers), shape.bonds, [HOME] * len(shape.bonds)
+    )
+    return sorted(-len(piece.cells) for piece in graph.pieces(metals))
 
 
 def _bond_order_key(shape: Shape) -> list[tuple[int, int, int, float]]:

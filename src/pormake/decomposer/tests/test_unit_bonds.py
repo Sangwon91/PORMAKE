@@ -2,7 +2,7 @@
 
 import logging
 from collections import Counter
-from itertools import pairwise
+from itertools import pairwise, product
 
 import numpy as np
 import pytest
@@ -153,32 +153,46 @@ def test_a_name_stays_with_its_bonds_when_atoms_are_reordered():
         }
 
 
-def test_same_bond_counts_can_hide_different_graphs():
-    """Six equivalent Co sites around O, joined in one ring or two triangles."""
-    sites = np.vstack([np.eye(3), -np.eye(3), np.zeros(3)])
+@pytest.mark.parametrize("n", [6, 8])
+def test_same_bond_counts_can_hide_different_graphs(n):
+    """Equivalent Co sites around O, joined in one ring or two smaller rings."""
+    if n == 6:
+        sites = np.vstack([np.eye(3), -np.eye(3)])
+        ring = [0, 1, 2, 3, 4, 5]
+        halves = [[0, 1, 2], [3, 4, 5]]
+    else:
+        # In the cube all metal edges also have the same length and
+        # the two ends of each share the same single neighbor.
+        sites = np.array(list(product([-1.0, 1.0], repeat=3)))
+        ring = [0, 1, 3, 2, 6, 7, 5, 4]
+        halves = [[0, 1, 3, 2], [4, 5, 7, 6]]
+    sites = np.vstack([sites, np.zeros(3)])
     atoms = Atoms(
-        "Co6O" * 2, positions=np.vstack([sites, sites + 5]), cell=[10] * 3
+        f"Co{n}O" * 2,
+        positions=np.vstack([sites, sites + np.array([6, 0, 0])]),
+        cell=[12] * 3,
     )
-    bonds = [(i, 6) for i in range(6)] + [(i, (i + 1) % 6) for i in range(6)]
-    bonds += [(7 + i, 13) for i in range(6)]
-    for start in (7, 10):
-        bonds += [(start + i, start + (i + 1) % 3) for i in range(3)]
+    bonds = []
+    for base, rings in [(0, [ring]), (n + 1, halves)]:
+        bonds.extend((base + i, base + n) for i in range(n))
+        for cycle in rings:
+            bonds.extend(
+                (base + i, base + j) for i, j in pairwise([*cycle, cycle[0]])
+            )
     images = np.zeros((len(bonds) + 2, 3), dtype=int)
     images[-1, 0] = 1
     cuts = Cuts(
         frozenset([len(bonds), len(bonds) + 1]), frozenset(), "blocks", ()
     )
-    edges = np.array([*bonds, (6, 13), (13, 6)])
-    for seed in (0, 4):
+    edges = np.array([*bonds, (n, 2 * n + 1), (2 * n + 1, n)])
+    for seed in (0, 1, 4):
         order = np.random.default_rng(seed).permutation(len(atoms))
         crystal = Crystal(
             "rings", atoms[order], np.argsort(order)[edges], images
         )
         units = find_units(crystal, take_apart(crystal, cuts))
         assert len({u.family for u in units}) == 2
-        # In the six-membered ring the two ends of a Co-Co bond share
-        # only O. In the triangles they also share a third Co.
-        assert {u.name: order[u.members[0].atoms[0]] < 7 for u in units} == {
+        assert {u.name: order[u.members[0].atoms[0]] <= n for u in units} == {
             "node1": True,
             "node2": False,
         }

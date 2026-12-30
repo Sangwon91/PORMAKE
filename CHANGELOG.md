@@ -570,8 +570,9 @@ the older decomposer. Please check these points:
   If a known net has only one type for them, `blocks_by_type` uses the crystal's
   own net. Rods and sheets also keep the bond images of the crystal in memory
   and use them when warning about long bonds. `PeriodicBlock.from_atoms` accepts
-  these translations as `bond_images`. Reordering atoms in otherwise
-  identical clusters with different metal bonds no longer swaps their names.
+  these translations as `bond_images`. Unit names could swap when atom ordering
+  changed the last digits of a size calculation. Ties now take the metal
+  groups and individual bonds into account.
 
 - The [Handbook](docs/handbook/stable.md#how-they-are-measured) incorrectly
   said the development sample included files from `disorder_360`. The source

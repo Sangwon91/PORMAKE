@@ -290,8 +290,12 @@ together cannot take the place of a bond. Bond labels can differ between copies.
 For a rod or sheet the placement must also match the images of the bonds in
 the two lattices. The length check uses these images after the block turns
 into its standard orientation. Separate shapes of periodic units therefore
-keep separate families. Looking up a name in the catalogue ignores metal–metal bonds because
-sources use different radii.
+keep separate families. To order families of the same size, the decomposer
+compares the bond counts, the sizes of connected groups of metals and the
+elements, common neighbors and lengths of the bonds. These comparisons help
+assign names. They do not establish that two graphs are equal. Looking up a
+name in the catalogue ignores metal–metal bonds because sources use different
+radii.
 
 A metal atom that holds nothing but one ligand is a part of this ligand, for example the
 one in the middle of a porphyrin. It joins nothing, so the net is the same with and
