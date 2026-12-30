@@ -494,10 +494,9 @@ the older decomposer. Please check these points:
 ### Changed
 
 - The [fifth assessment](docs/handbook/stable.md#after-the-fourth-sample)
-  of 1.0.0 uses the full independently collected set of 89 COFs after
-  the search fell short of 250. The sample is fixed before measurement.
-  It still requires 950 unseen MOFs and zero serious defects. Both earlier
-  failed assessments remain on record.
+  of 1.0.0 found three serious defects among 950 unseen MOFs and 89 COFs.
+  The adjusted MOF accuracy gap was 12.26 percentage points. The crystal
+  command and the release check now reject reuse of this sample.
 
 - `parts.net.blocks_by_type` also works on unnamed nets, with different units on one type of a
   known net, and with finite nodes between parallel rods or sheets. `is_own` tells when it uses

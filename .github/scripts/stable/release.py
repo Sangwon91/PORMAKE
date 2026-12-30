@@ -55,6 +55,12 @@ def find_reasons(
         else:
             reasons += outcome.failures()
     if any(outcomes[i].sample for i in (1, 2) if i in outcomes and i in needed):
+        if any(
+            outcomes[i].sample in limits.RETIRED_SAMPLES
+            for i in (1, 2)
+            if i in outcomes
+        ):
+            reasons.append("the fifth crystal sample is retired")
         if match[1] != "1.0.0" or not all(
             i in outcomes and outcomes[i].sample == limits.FIFTH.identity
             for i in (1, 2)

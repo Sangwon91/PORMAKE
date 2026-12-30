@@ -1620,3 +1620,23 @@ def test_conflicting_prerequisites_leave_the_sample_closed(
         gate.main(args)
     assert not calls
     assert not (data / "fifth.opened").exists()
+
+
+def test_fifth_cannot_start_again_in_an_empty_directory(gate, tmp_path, capsys):
+    """An empty directory cannot make previously measured crystals unseen."""
+    with pytest.raises(SystemExit, match="2"):
+        gate.main(
+            [
+                "--sample",
+                "fifth",
+                "--final",
+                "--data",
+                str(tmp_path),
+                "--sealed",
+                str(tmp_path),
+                "--out",
+                str(tmp_path),
+            ]
+        )
+    assert "already measured" in capsys.readouterr().err
+    assert not list(tmp_path.iterdir())

@@ -670,6 +670,8 @@ def main(arguments: Sequence[str]) -> None:
             parser.error(
                 "use the complete fifth sample with --data, --sealed and --final"
             )
+        if limits.FIFTH.identity in limits.RETIRED_SAMPLES:
+            parser.error("fifth was already measured. See the sample history.")
         try:
             _fifth(options)
         except (OSError, ValueError, TypeError) as exc:
