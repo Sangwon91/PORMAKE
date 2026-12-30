@@ -105,8 +105,12 @@ changes that are in no commit.
   kind is known counts as a miss against the higher development share. In the
   development sample, divide these misses between the kinds in proportion to their counts.
   Count a crash in that sample as a success for this comparison so it cannot lower
-  the reference share. Also report the difference for the two samples without the
-  extra collection of disordered crystals, which only the development sample includes.
+  the reference share. For CoRE MOF 2019, also report the difference using only
+  files from `structure_11660` in both groups. In the [third and fourth
+  samples](../../tests/data/samples/README.md#the-third-and-the-fourth-sample),
+  all 950 unknown MOFs in each sample and all 1,000 development MOFs came from
+  that folder. Restricting each comparison to this folder excluded no files
+  and left both differences unchanged. These crystals can still have disordered sites.
   `--sample development` and `--sample COFs` rehearse all this with crystals that nobody has
   to keep closed.
 - **Known materials and speed (3 and 8).** Compare conventional cells, with

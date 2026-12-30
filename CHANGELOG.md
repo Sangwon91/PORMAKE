@@ -549,6 +549,10 @@ the older decomposer. Please check these points:
 
 ### Fixed
 
+- The [Handbook](docs/handbook/stable.md#how-they-are-measured) incorrectly
+  said the development sample included files from `disorder_360`. The source
+  correction leaves the recorded accuracy differences unchanged.
+
 - Selecting a disorder group could separate a short C–N pair within it.
   The reader now keeps the pair when both sites share the same partial
   occupancy and symmetry operation and the whole group was selected.
