@@ -357,12 +357,12 @@ def _read_types(
     """Read only our own full-line comment, within its CRYSTAL record."""
     if record is None or not raw.lstrip().startswith("# PORMAKE_"):
         return
-    _, key, *values = raw.split()
-    match key:
-        case "PORMAKE_TYPES" | "PORMAKE_LINKERS":
-            if not values:
-                raise _Line((), source, number).error(f"empty {key}")
-            record.add(key, _Line(tuple(values), source, number))
+    _, word, *values = raw.split()
+    if word in ("PORMAKE_TYPES", "PORMAKE_LINKERS"):
+        line = _Line(tuple(values), source, number)
+        if not values:
+            raise line.error(f"empty {word}")
+        record.add(word, line)
 
 
 def _numbers(record: _Record, key: str) -> tuple[int, ...]:

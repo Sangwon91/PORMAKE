@@ -331,7 +331,9 @@ def test_mixed_linkers_keep_their_counts_per_rod_period(
         assert Counter(built.atoms.symbols) == expected
 
 
-@pytest.mark.parametrize("counts", ["1", "1 0", "1 -2", "2 x", "1 2 3"])
+@pytest.mark.parametrize(
+    "counts", ["", "1", "1 0", "1 -2", "2 x", "1 2 3", "1 2147483648"]
+)
 def test_bad_linker_counts_cannot_change_a_layer(layer, tmp_path, counts):
     """Each edge needs a positive whole number of linkers per period."""
     path = tmp_path / "layer.cgd"
