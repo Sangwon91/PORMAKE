@@ -1,7 +1,7 @@
 """What a stable version has to reach, fixed before anything is measured.
 
 ``docs/handbook/stable.md`` explains every limit, and ``tests/test_stable.py`` compares the
-numbers there with these. After the first measurement for a version, no limit changes for it.
+numbers there with these. Decision 0017 fixes a separate count for the fifth sample only.
 
 ``release.py`` reads this on GitHub without the dependencies of PORMAKE, so this file and
 ``record.py`` need the standard library only.
@@ -9,6 +9,7 @@ numbers there with these. After the first measurement for a version, no limit ch
 
 from __future__ import annotations
 
+import math
 from dataclasses import dataclass
 
 
@@ -20,7 +21,11 @@ class AtLeast:
 
     def allows(self, value: float) -> bool:
         """Return whether a value reaches the limit. Not a number never does."""
-        return value >= self.bound
+        return (
+            type(value) in (float, int)
+            and math.isfinite(value)
+            and value >= self.bound
+        )
 
     def __str__(self) -> str:
         return f"at least {self.bound:g}"
@@ -34,7 +39,11 @@ class AtMost:
 
     def allows(self, value: float) -> bool:
         """Return whether a value stays within the limit. Not a number never does."""
-        return value <= self.bound
+        return (
+            type(value) in (float, int)
+            and math.isfinite(value)
+            and value <= self.bound
+        )
 
     def __str__(self) -> str:
         return f"at most {self.bound:g}"
@@ -124,3 +133,46 @@ FOR_CANDIDATE = frozenset(LIMITS) - {9}
 # A version with corrections only repeats what needs no unknown crystals and no testers.
 FOR_CORRECTIONS = frozenset(range(3, 10))
 FOR_FEATURES = frozenset(LIMITS)
+
+
+@dataclass(frozen=True)
+class Exactly:
+    """All members of a fixed sample must be present once."""
+
+    bound: int
+
+    def allows(self, value: float) -> bool:
+        return type(value) is int and value == self.bound
+
+    def __str__(self) -> str:
+        return f"exactly {self.bound}"
+
+
+@dataclass(frozen=True)
+class CrystalSample:
+    """Counts and SHA-256 digests agreed before measuring the fifth sample."""
+
+    mofs: int
+    mof_digest: str
+    cofs: int
+    cof_digest: str
+    development: int
+    development_digest: str
+
+    @property
+    def identity(self) -> str:
+        """Bind both crystal outcomes to all three lists."""
+        return (
+            f"fifth/{self.mofs}/{self.mof_digest}/{self.cofs}/{self.cof_digest}"
+            f"/{self.development}/{self.development_digest}"
+        )
+
+
+FIFTH = CrystalSample(
+    950,
+    "a5bf3f903d0a1037daf9123c489ac6a49a0a3fc6c9df91797b611ea944898668",
+    89,
+    "4f0fff91ad7547b252a5547b5c310e90ef57be5f15935bdcd77182363617d1f9",
+    1000,
+    "711cffba10cb6bfb0de0fa600a730b7bbf89f525b24982692514c9f8de2f46f2",
+)

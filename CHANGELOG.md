@@ -493,9 +493,11 @@ the older decomposer. Please check these points:
 
 ### Changed
 
-- The stability check for crystals now accepts rehearsals only. Both samples used to assess
-  1.0.0 failed the check for serious defects. The [sample history](tests/data/samples/README.md)
-  records both results. A new assessment needs independent crystals.
+- The [fifth assessment](docs/handbook/stable.md#after-the-fourth-sample)
+  of 1.0.0 uses the full independently collected set of 89 COFs after
+  the search fell short of 250. The sample is fixed before measurement.
+  It still requires 950 unseen MOFs and zero serious defects. Both earlier
+  failed assessments remain on record.
 
 - `parts.net.blocks_by_type` also works on unnamed nets, with different units on one type of a
   known net, and with finite nodes between parallel rods or sheets. `is_own` tells when it uses

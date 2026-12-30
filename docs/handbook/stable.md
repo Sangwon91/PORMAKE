@@ -27,7 +27,7 @@ function a name, a number, `None` and empty containers in place of each argument
 
 | | What | Limit | Why this number |
 | ---: | --- | --- | --- |
-| 1 | Unknown crystals: errors | No serious defect in 950 MOFs and 250 COFs that the development never used | With none in 1,200, fewer than 0.25 % of such crystals have one (95 % confidence) |
+| 1 | Unknown crystals: errors | Zero serious defects in 950 unseen MOFs and 250 unseen COFs, with [one fixed COF count for the fifth sample](#after-the-fourth-sample) | With no defects in 1,200 independent draws, the one-sided 95% upper bound is below 0.25%. Report the actual denominators for the fifth sample |
 | 2 | Unknown crystals: accuracy | The share that is built within 0.5 Å is at most 5 points below that of the MOFs of the development. 950 unknown ones and 1000 of the development are measured by the same program | The difference has an error of about 2 points by chance alone. A larger one means that the rules suit only the crystals they were made with |
 | 3 | Known materials | The cell lengths of the 10 materials that are [checked by hand](verification.md#check-a-build-by-hand) are off by at most 1.5 % | Quartz is the worst with 1.0 % |
 | 4 | Everything in the package | All 2404 nets, 903 building blocks, 1694 rods and 405 sheets are tried at least once, without a serious defect. At least 95 % of the nets and of the building blocks can be built. No build takes more than 10 minutes or 4 GB | Users choose any of them. A laptop has 8 GB |
@@ -141,6 +141,7 @@ changes that are in no commit.
   change of angle counts in Å as well. Even atoms of the same element count
   as exchanged if all sites match within 0.001 Å and their indices differ.
   Count a missing or failed structure once, even if several systems lost it.
+  Start the comparison on the frozen branch with `make ci-systems BRANCH=main`.
 - **Errors on purpose (6).** Each change is drawn with a fixed seed from the Python code of
   `src/pormake`. No kind of change accounts for more than a quarter of the sample. This check
   leaves out the JavaScript of the web page. Run `make stable ARGS="checks --out FOLDER"` again
@@ -171,7 +172,8 @@ changes that are in no commit.
   trial until all have been tried.
   Tests that are written for a missed error prove nothing about the next one, so afterwards
   `--draw 2` takes 200 others, and so on. The notes say which draw it was.
-  On GitHub, start **Stable checks** on the commit to measure. Leave the seed empty for
+  Start the first draw with `make ci-checks BRANCH=main` on the frozen branch.
+  In **Stable checks** on GitHub, leave the seed empty for
   a measurement. Giving a seed makes it a trial. The workflow divides the changes among
   18 jobs by the time their tests took and waits for all 18 results. Download **outcome**
   for the numbers and the survivors. To repeat with a review, give the path of the
@@ -198,22 +200,40 @@ changes that are in no commit.
 ## After the fourth sample
 
 The [third and fourth samples](../../tests/data/samples/README.md#the-third-and-the-fourth-sample)
-both failed limit 1. The assessment of 1.0.0 stopped at step 4 below. The crystal command
-now writes trials only. Neither a corrected checker nor a repair to PORMAKE changes the
-original counts. Use the affected files for diagnosis and regression checks only.
+both failed limit 1. That assessment stopped at step 4. Use the earlier
+files for diagnosis and regression checks only. Both original counts stand.
 
-A new assessment needs an independent curator to find at least 950 unseen experimental
-MOFs and 250 unseen experimental COFs. Keep the paper sample separate. Exclude compounds
-and equivalent structures already used in samples, development, tests or investigations,
-even under other names. Record provenance, access, exclusions and counts. Compare the
-collections for differences in disorder, size and chemistry that could affect limit 2.
-Before any new result is seen, review the rules and fix the selection method and the
-digest of the manifest. If there are too few eligible structures, the release stays on hold.
+[Decision 0017](../adr/0017-fifth-sample.md) permits one new assessment of 1.0.0.
+For the fifth sample the curators fixed 950 MOFs and 89 COFs, the full eligible
+COF collection after a further search. The original target was 250 COFs.
+The number of allowed serious defects remains zero. The MOF accuracy comparison
+still uses all 1,000 development MOFs and the five-point limit.
 
-With a reviewed protocol and a new sample, freeze one commit and repeat limits 3–8 first.
-Only if they pass, open the sample once for limits 1 and 2. Report raw and adjusted rates,
-group sizes, uncertainty, refusals and exclusions. Stop on failure. No earlier result
-carries over. The limits, tester rounds and publication requirements remain in force.
+Independent curators keep the paper data separate. Exclude compounds and
+equivalent structures used in samples, development, tests and investigations,
+even under other names. Record access, provenance, selection, exclusions and
+counts. Compare size, chemistry, disorder and solvent treatment with development.
+The [sample history](../../tests/data/samples/README.md#the-fifth-sample) records
+the commitments. The files stay with the curator.
+
+Freeze one commit after review and run limits 3–8. Only if they all pass on that
+commit may the custodian open the fifth sample for limits 1 and 2.
+
+```bash
+make stable ARGS="crystals --sample fifth --final --data DATA --sealed SEALED --out FOLDER"
+```
+
+`DATA` holds the development files. `SEALED` holds the two manifests and the
+corresponding CIFs. `FOLDER` holds the six passing outcomes. The command checks
+the commitments and file contents before building. It records the first opening
+in the sealed directory. After an interruption, use the same command, journal,
+environment and commit. A completed run cannot be repeated there.
+
+Report the raw and adjusted differences, counts, refusals, exclusions and
+uncertainty by material class. For COFs also report results by evidence type
+and the effect of grouping by paper. Shared papers, the smaller COF sample and source
+differences limit the conclusions. Stop on failure. Earlier results do not count
+toward the new assessment. Tester and publication requirements are unchanged.
 
 ## The procedure
 
@@ -232,8 +252,9 @@ carries over. The limits, tester rounds and publication requirements remain in f
    [how to release a version](operations.md#release-a-version).
 
 `make release-check`, which runs before anything goes to PyPI, refuses a version if a limit was not
-measured, was missed, or was measured with other files of the package than those in the tag. No
-limit changes once the first measurement for a version has begun.
+measured, was missed, or was measured with other files of the package than those in the tag. Keep each
+assessment's rules fixed from the first measurement. The fifth sample exception
+applies only to 1.0.0 and its candidates.
 
 | Version | Limits it needs |
 | --- | --- |

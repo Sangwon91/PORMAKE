@@ -67,7 +67,13 @@ def test_every_value_that_misses_its_limit_stops_a_release(outcomes, reasons):
         for name, rule in rules.items():
             right = outcomes[number]
             worse = -0.01 if isinstance(rule, AtLeast) else 0.01
-            for bad in (rule.bound + worse, math.nan):
+            for bad in (
+                rule.bound + worse,
+                math.nan,
+                math.inf,
+                -math.inf,
+                False,
+            ):
                 values = {**right.values, name: bad}
                 outcomes[number] = dataclasses.replace(right, values=values)
                 (reason,) = reasons("v1.0.0")
@@ -221,3 +227,78 @@ def test_the_check_needs_no_library():
         check=False,
     )
     assert "x is neither a version nor a candidate" in run.stderr
+
+
+def test_reduced_cof_count_is_only_for_the_sealed_pair(outcomes, monkeypatch):
+    """A short ordinary run and a mixed pair cannot use the fifth count."""
+    import limits
+    from release import find_reasons, write_page
+
+    def reasons(tag, data):
+        return find_reasons(tag, data, "abc")
+
+    monkeypatch.setattr(
+        limits, "FIFTH", dataclasses.replace(limits.FIFTH, cofs=3)
+    )
+    rows = dict(outcomes)
+    rows[1] = dataclasses.replace(
+        rows[1], values={**rows[1].values, "COFs": limits.FIFTH.cofs}
+    )
+    assert reasons("v1.0.0", rows)
+    for number in (1, 2):
+        rows[number] = dataclasses.replace(
+            rows[number], sample=limits.FIFTH.identity
+        )
+    assert "| COFs | exactly 3 | 3 | yes |" in write_page("1.0.0", rows)
+    assert not reasons("v1.0.0rc1", rows)
+    assert not reasons("v1.0.0", rows)
+    assert reasons("v1.1.0", rows)
+    for number, field, value in [
+        (1, "sample", "other"),
+        (2, "sample", ""),
+        (3, "commit", "other"),
+        (10, "commit", "other"),
+    ]:
+        mixed = {
+            **rows,
+            number: dataclasses.replace(rows[number], **{field: value}),
+        }
+        assert reasons("v1.0.0rc1", mixed)
+    for name, value in [
+        ("COFs", limits.FIFTH.cofs - 1),
+        ("COFs", limits.FIFTH.cofs + 1),
+        ("serious defects", 1),
+        ("MOFs", 949),
+    ]:
+        bad = dataclasses.replace(
+            rows[1], values={**rows[1].values, name: value}
+        )
+        assert reasons("v1.0.0", {**rows, 1: bad})
+
+
+def test_passing_duplicate_cannot_replace_a_failure(tmp_path, outcomes):
+    import release
+    from record import read_outcomes
+
+    passing = dataclasses.asdict(outcomes[1])
+    failed = dataclasses.asdict(outcomes[1])
+    failed["values"]["serious defects"] = 1
+    with pytest.raises(ValueError, match="duplicate limit"):
+        read_outcomes(json.dumps([failed, passing]))
+    (tmp_path / "limit-1.json").write_text(json.dumps(failed))
+    (tmp_path / "limit-old-1.json").write_text(json.dumps(passing))
+    with pytest.raises(ValueError, match="duplicate limit"):
+        release.report("1.0.0", tmp_path)
+
+
+def test_fifth_commitments_match_the_published_sample():
+    """The real count and commitments must be fixed before the assessment."""
+    from limits import FIFTH
+
+    assert FIFTH.mofs == 950 and FIFTH.development == 1000
+    assert 0 < FIFTH.cofs <= 250
+    digests = {FIFTH.mof_digest, FIFTH.cof_digest, FIFTH.development_digest}
+    assert len(digests) == 3
+    assert all(re.fullmatch("[0-9a-f]{64}", d) for d in digests)
+    handbook = (ROOT / "docs/handbook/stable.md").read_text("utf-8")
+    assert f"{FIFTH.mofs} MOFs and {FIFTH.cofs} COFs" in handbook

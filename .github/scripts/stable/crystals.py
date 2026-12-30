@@ -13,6 +13,7 @@ import json
 import math
 import os
 import platform
+import signal
 import subprocess
 import sys
 import time
@@ -23,7 +24,10 @@ from fractions import Fraction
 from itertools import islice
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from threading import Lock
 
+import fifth
+import limits
 import record
 
 SAMPLES = record.ROOT / "tests/data/samples"
@@ -191,13 +195,29 @@ def _memory(pid):
     )
 
 
+def _start_worker(command, **options):
+    """Let the collector handle Ctrl+C while active workers finish."""
+    if os.name == "nt":
+        return subprocess.Popen(
+            command,
+            creationflags=subprocess.CREATE_NEW_PROCESS_GROUP,
+            **options,
+        )
+    # Inherit the mask but stay in the group monitored for memory and time.
+    before = signal.pthread_sigmask(signal.SIG_BLOCK, {signal.SIGINT})
+    try:
+        return subprocess.Popen(command, **options)
+    finally:
+        signal.pthread_sigmask(signal.SIG_SETMASK, before)
+
+
 def supervise(command, folder, seconds=600, memory=4 * 1024**3):
     """Give one child a wall time and memory budget, and always reap it."""
     start = time.monotonic()
     env = dict(os.environ, OPENBLAS_NUM_THREADS="1", PORMAKE_OFFLINE="1")
     with (
         (folder / "log").open("w") as log,
-        subprocess.Popen(
+        _start_worker(
             command,
             cwd=Path(__file__).parent,
             env=env,
@@ -302,7 +322,7 @@ def signature(sample):
     return digest.hexdigest()
 
 
-def _resume(path):
+def _resume(path, expected=None):
     """Recover complete entries, repairing a last line cut by interruption."""
     if not path.exists():
         return {}
@@ -313,6 +333,13 @@ def _resume(path):
                 stream.truncate(stream.tell() - len(line))
                 break
             row = json.loads(line)
+            if row["key"] in done:
+                raise ValueError("duplicate checkpoint in the crystal journal")
+            if expected is not None and expected.get(row["key"]) != (
+                row.get("group"),
+                row.get("name"),
+            ):
+                raise ValueError("checkpoint from another assessment")
             done[row["key"]] = Result(**row["result"])
     return done
 
@@ -324,34 +351,51 @@ def collect(jobs, out, sample, processes):
     out.mkdir(parents=True, exist_ok=True)
     path = out / "crystals.jsonl"
     program = signature(sample)
-    done = _resume(path)
+    keyed = {}
+    for group, file in jobs:
+        key = hashlib.sha256(
+            f"{program}:{group}:{file.parent.name}:{file.name}".encode()
+            + file.read_bytes()
+        ).hexdigest()
+        keyed[key] = group, file
+    expected = None
+    if sample == "fifth":
+        expected = {k: (group, f.name) for k, (group, f) in keyed.items()}
+        if len(set(expected.values())) != len(jobs):
+            raise ValueError("duplicate crystal in the fifth sample")
+    done = _resume(path, expected)
     rows = {}
-    with (
-        path.open("a", encoding="utf-8") as stream,
-        ThreadPoolExecutor(processes) as pool,
-    ):
-        pending = {}
-        for group, file in jobs:
-            key = hashlib.sha256(
-                f"{program}:{group}:{file.parent.name}:{file.name}".encode()
-                + file.read_bytes()
-            ).hexdigest()
-            if key in done:
-                rows[group, file.name] = done[key]
-            else:
-                pending[pool.submit(run, file)] = (group, file.name, key)
-        for future in as_completed(pending):
-            group, name, key = pending[future]
-            result = future.result()
-            rows[group, name] = result
-            row = {
-                "group": group,
-                "name": name,
-                "key": key,
-                "result": asdict(result),
-            }
+    lock = Lock()
+
+    def measure_one(group, file, key):
+        # The collector may receive an interrupt before it reads a future.
+        # Finish the journal entry in the worker before returning the result.
+        result = run(file)
+        row = {
+            "group": group,
+            "name": file.name,
+            "key": key,
+            "result": asdict(result),
+        }
+        with lock:
             stream.write(json.dumps(row, allow_nan=False) + "\n")
             stream.flush()
+        return result
+
+    with path.open("a", encoding="utf-8") as stream:
+        pool = ThreadPoolExecutor(processes)
+        try:
+            pending = {}
+            for key, (group, file) in keyed.items():
+                if key in done:
+                    rows[group, file.name] = done[key]
+                else:
+                    task = pool.submit(measure_one, group, file, key)
+                    pending[task] = group, file.name
+            for future in as_completed(pending):
+                rows[pending[future]] = future.result()
+        finally:
+            pool.shutdown(wait=True, cancel_futures=True)
     if signature(sample) != program:
         raise RuntimeError("the package or measurement changed during the run")
     return {job: rows[job] for job in sorted(rows)}
@@ -519,6 +563,17 @@ def summarize(rows, final, sample=None):
     if final and not cofs:
         raise ValueError("empty COF sample")
     first, second = [], []
+    if final and sample == "fifth":
+        raw = 100 * (
+            sum(r.accurate for r in development) / len(development)
+            - sum(r.accurate for r in unknown) / len(unknown)
+        )
+        second.append(f"Raw gap {raw:.3f} percentage points before adjustment.")
+        first.append(
+            f"All {len(cofs)} eligible COFs in the sealed fifth sample were used. "
+            "The original target was 250. Report uncertainty by material class. "
+            "Sampling and shared publications limit generalization."
+        )
     if final:
         first.append(f"Sample {sample}, final run.")
         second.append(f"Sample {sample}, final run.")
@@ -561,14 +616,39 @@ def summarize(rows, final, sample=None):
     ]
 
 
+def _fifth(options):
+    """Require the complete agreed sample and report both criteria together."""
+    out = options.out
+    commit = fifth.prerequisites(out)
+    with (
+        fifth.opening(options.sealed, out, signature("fifth")),
+        TemporaryDirectory() as temp,
+    ):
+        jobs = fifth.snapshot(
+            options.sealed,
+            Path(temp),
+            _files(options.data, "mofs-development", DEVELOPMENT),
+            MOF,
+            COF,
+        )
+        rows = collect(jobs, out, "fifth", options.processes)
+        if len(rows) != len(jobs) or fifth.prerequisites(out) != commit:
+            raise ValueError("incomplete or changed fifth assessment")
+        for number, values, notes in summarize(rows, True, "fifth"):
+            record.write_outcome(
+                out, number, values, notes, sample=limits.FIFTH.identity
+            )
+
+
 def main(arguments: Sequence[str]) -> None:
-    """Write trial results only. Both original release samples are spent."""
+    """Keep rehearsals separate from the sealed fifth assessment."""
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--out", type=Path, required=True)
     parser.add_argument("--data", type=Path)
+    parser.add_argument("--sealed", type=Path)
     parser.add_argument(
         "--sample",
-        choices=[DEVELOPMENT, COF, "tests", "third", "fourth"],
+        choices=[DEVELOPMENT, COF, "tests", "third", "fourth", "fifth"],
         default=DEVELOPMENT,
     )
     parser.add_argument("--final", action="store_true")
@@ -579,8 +659,24 @@ def main(arguments: Sequence[str]) -> None:
         parser.error(
             f"{options.sample} was already measured. See the sample history."
         )
-    if options.final:
-        parser.error("no unused release sample is available")
+    if options.sample == "fifth":
+        if not (
+            options.final
+            and options.data
+            and options.sealed
+            and options.limit is None
+            and options.processes > 0
+        ):
+            parser.error(
+                "use the complete fifth sample with --data, --sealed and --final"
+            )
+        try:
+            _fifth(options)
+        except (OSError, ValueError, TypeError) as exc:
+            parser.error(str(exc))
+        return
+    if options.final or options.sealed:
+        parser.error("only the fifth sample can be a final run")
     if options.sample != "tests" and not options.data:
         parser.error("--data is required for the MOF and COF collections")
     if options.processes < 1 or (

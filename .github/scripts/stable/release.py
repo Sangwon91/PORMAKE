@@ -14,11 +14,11 @@ from collections.abc import Mapping
 from dataclasses import asdict
 from pathlib import Path
 
+import limits
 from limits import (
     FOR_CANDIDATE,
     FOR_CORRECTIONS,
     FOR_FEATURES,
-    LIMITS,
 )
 from record import ROOT, Outcome, hash_sources, read_outcomes
 
@@ -54,6 +54,14 @@ def find_reasons(
             )
         else:
             reasons += outcome.failures()
+    if any(outcomes[i].sample for i in (1, 2) if i in outcomes and i in needed):
+        if match[1] != "1.0.0" or not all(
+            i in outcomes and outcomes[i].sample == limits.FIFTH.identity
+            for i in (1, 2)
+        ):
+            reasons.append("the fifth sample requires both results for 1.0.0")
+        if len({outcomes[i].commit for i in needed - {9} if i in outcomes}) > 1:
+            reasons.append("the fifth assessment needs one frozen commit")
     return reasons
 
 
@@ -69,7 +77,7 @@ def write_page(version: str, outcomes: Mapping[int, Outcome]) -> str:
         "| ---: | --- | --- | ---: | --- |",
     ]
     for number, outcome in sorted(outcomes.items()):
-        for name, rule in LIMITS[number].items():
+        for name, rule in outcome.rules().items():
             value = outcome.values[name]
             met = "yes" if rule.allows(value) else "**no**"
             lines.append(f"| {number} | {name} | {rule} | {value:g} | {met} |")
@@ -86,6 +94,8 @@ def write_page(version: str, outcomes: Mapping[int, Outcome]) -> str:
             "```",
             "",
         ]
+        if outcome.sample:
+            lines += [f"Sample commitment `{outcome.sample}`", ""]
         if outcome.notes:
             lines += [*(f"- {note}" for note in outcome.notes), ""]
     return "\n".join(lines).rstrip() + "\n"
