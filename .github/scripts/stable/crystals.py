@@ -655,7 +655,10 @@ def main(arguments: Sequence[str]) -> None:
     parser.add_argument("--limit", type=int)
     parser.add_argument("--processes", type=int, default=2)
     options = parser.parse_args(arguments)
-    if options.sample in ("third", "fourth"):
+    if options.sample in ("third", "fourth") or (
+        options.sample == "fifth"
+        and limits.FIFTH.identity in limits.RETIRED_SAMPLES
+    ):
         parser.error(
             f"{options.sample} was already measured. See the sample history."
         )
@@ -670,8 +673,6 @@ def main(arguments: Sequence[str]) -> None:
             parser.error(
                 "use the complete fifth sample with --data, --sealed and --final"
             )
-        if limits.FIFTH.identity in limits.RETIRED_SAMPLES:
-            parser.error("fifth was already measured. See the sample history.")
         try:
             _fifth(options)
         except (OSError, ValueError, TypeError) as exc:

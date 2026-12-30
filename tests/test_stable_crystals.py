@@ -151,7 +151,7 @@ def test_the_rehearsal_holds_no_crystal_of_a_sample(gate):
         assert known.isdisjoint(set().union(*names.values()))
 
 
-@pytest.mark.parametrize("sample", ["third", "fourth"])
+@pytest.mark.parametrize("sample", ["third", "fourth", "fifth"])
 @pytest.mark.parametrize("flags", [[], ["--final"]])
 def test_used_samples_cannot_qualify_again(
     gate, sample, flags, tmp_path, capsys
@@ -1377,8 +1377,11 @@ def test_bridge_evidence_at_distance_boundaries(gate, cc, mo, allowed):
                 checks.distances(s, result)
 
 
-def test_fifth_never_takes_an_arbitrary_subset(gate, tmp_path, capsys):
-    """Refuse overrides before opening any of the independent data."""
+def test_fifth_never_takes_an_arbitrary_subset(
+    gate, tmp_path, capsys, monkeypatch
+):
+    """Even before retirement an incomplete sample could not qualify."""
+    monkeypatch.setattr(gate.limits, "RETIRED_SAMPLES", ())
     args = [
         "--sample",
         "fifth",
