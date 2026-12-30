@@ -428,6 +428,20 @@ Calling `cli.main(args)` with an argument list leaves the caller in charge of it
 `rcsr.py` is the only module that opens a network connection to another computer.
 `web/server.py` listens for the browser of the user.
 
+### How many linkers join two parallel blocks
+
+In a layer of rods, one projected edge can stand for several linkers per period.
+Turning a rod can exchange a single linker for a pair. If the linkers differ,
+this changes the formula even when every connection point finds a partner.
+For a crystal net of parallel blocks with a linker on every edge and more than
+one linker family, the decomposition keeps the size of each bundle on its edge
+slot. The optional `PORMAKE_LINKERS` comment in a CGD file gives these counts
+in edge order. Repeated cells copy the counts with the slots. The periodic
+builder distinguishes slots of different counts when finding a smaller cell
+and checks the number of connection points on each side before ranking
+arrangements. A net without those counts leaves that choice to geometry.
+The separate test of reconstruction from bonds still infers the arrangement.
+
 ## Invariants
 
 > **Key point**

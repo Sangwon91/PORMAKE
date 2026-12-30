@@ -17,6 +17,9 @@ from pymatgen.core import Composition, Element, Lattice, Structure
 from pymatgen.io.cif import CifBlock, CifParser, str2float
 from scipy.spatial import cKDTree
 
+# Fractional and Cartesian distances may round either way at an inclusive limit.
+LENGTH_ROUNDOFF = 1e-12
+
 
 class Difference(Exception):
     """An answer disagrees with the file or with another answer."""
@@ -413,6 +416,64 @@ def _carbon_diagonal(near, symbols, metal, carbon, step):
     )
 
 
+def _axial_oxygens(symbols, xyz, cell, edges):
+    """Find possible fifth donors closing Ge–C–C–C–O rings, as in FJ-19.
+
+    He et al. (10.1021/ja906735v.s002) report 2.320(10) Å. Allow two
+    standard uncertainties only with a trans oxygen and four short bonds.
+    Follow the ring through the crystal, including the final image.
+    """
+    if "Ge" not in symbols:
+        return set()
+    short = defaultdict(list)
+    degree = Counter()
+    candidates = []
+    for i, j, *step in edges:
+        degree.update((i, j))
+        if symbols[j] == "Ge":
+            i, j, step = j, i, np.negative(step)
+        vector = xyz[j] + step @ cell - xyz[i]
+        length = np.linalg.norm(vector)
+        radii = (
+            CovalentRadius.radius[symbols[i]]
+            + CovalentRadius.radius[symbols[j]]
+        )
+        if 0.60 * radii <= length < radii + 0.12:
+            short[i].append((j, np.array(step), vector))
+            short[j].append((i, np.negative(step), -vector))
+        elif (
+            symbols[i] == "Ge"
+            and symbols[j] == "O"
+            and radii + 0.45 < length <= 2.34 + LENGTH_ROUNDOFF
+        ):
+            candidates.append((i, j, step, vector / length))
+
+    found = set()
+    for ge, oxygen, offset, axis in candidates:
+        shell = sorted(symbols[a] for a, _, _ in short[ge])
+        if degree[ge] != 5 or shell != ["C", "O", "O", "O"]:
+            continue
+        if not any(
+            vector @ axis
+            <= np.cos(np.radians(171.8)) * np.linalg.norm(vector) + 1e-12
+            for a, _, vector in short[ge]
+            if symbols[a] == "O"
+        ):
+            continue
+        if any(
+            d == oxygen and np.array_equal(x + y + z + w, offset)
+            for a, x, _ in short[ge]
+            if symbols[a] == "C"
+            for b, y, _ in short[a]
+            if symbols[b] == "C"
+            for c, z, _ in short[b]
+            if symbols[c] == "C" and (c != a or np.any(y + z))
+            for d, w, _ in short[c]
+        ):
+            found.add(bond(ge, oxygen, offset))
+    return found
+
+
 def distances(structure, crystal):
     """Check unequivocal bonds, leaving the middle range undecided.
 
@@ -433,11 +494,14 @@ def distances(structure, crystal):
     actual = Counter(bond(*ij, step) for ij, step in pairs(crystal))
     require(all(n == 1 for n in actual.values()), "duplicate bond")
     donors = _donors(actual, symbols)
+    axial = _axial_oxygens(
+        symbols, structure.cart_coords, structure.lattice.matrix, actual
+    )
     for i, j, *step in actual:
         distance = structure.get_distance(i, j, jimage=step)
         limit = radii[i] + radii[j] + (0.85 if metals[i] or metals[j] else 0.45)
         require(
-            0 < distance <= limit,
+            0 < distance <= limit + LENGTH_ROUNDOFF or (i, j, *step) in axial,
             f"surplus bond {symbols[i]}{i}-{symbols[j]}{j}, {distance:.3f} Å",
         )
     first, second, images, lengths = structure.get_neighbor_list(
@@ -994,6 +1058,7 @@ def _lengths(atoms, edges, warnings):
     """
     positions, cell = atoms.positions, atoms.cell.array
     symbols = list(atoms.symbols)
+    axial = _axial_oxygens(symbols, positions, cell, edges)
     for i, j, *image in edges:
         distance = np.linalg.norm(positions[j] + image @ cell - positions[i])
         pair = sorted((symbols[i], symbols[j]))
@@ -1001,7 +1066,8 @@ def _lengths(atoms, edges, warnings):
         margin = 0.85 if any(_is_metal(s) for s in pair) else 0.45
         short = distance < 0.60 * radius
         require(
-            (not short and distance <= radius + margin)
+            (not short and distance <= radius + margin + LENGTH_ROUNDOFF)
+            or (i, j, *image) in axial
             or _length_warning(pair, distance, short, warnings),
             f"impossible bond length {symbols[i]}{i}-{symbols[j]}{j} "
             f"at {list(map(int, image))}, {distance:.3f} Å",

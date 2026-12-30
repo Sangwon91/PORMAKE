@@ -276,6 +276,10 @@ def test_rods_in_different_directions(disguise):
     parts = pm.decompose(disguise(crossed_rods(), SHEARED))
     assert all(unit.is_periodic for unit in parts.nodes)
     assert "different directions" in parts.net.describe()
+    with pytest.raises(
+        DecompositionError, match=r"There is no net: .*different directions"
+    ):
+        _ = parts.net.blocks_by_type
     proof = parts.verify()
     assert proof.is_complete
     assert proof.is_reproduced

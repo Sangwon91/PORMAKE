@@ -20,8 +20,8 @@ from ..nets.repeats import (
     Task,
     count_layers,
     describe_repetition,
-    number_blocks,
     read_edges,
+    slot_labels,
 )
 from ..nets.topology import Topology
 from ..platform.log import logger
@@ -165,7 +165,7 @@ def make_task(
 
     # Each layer of the net stands for a period of the blocks. Only the
     # first is arranged, and its slots stand for those of all.
-    repetition = describe_repetition(topology, number_blocks(bbs))
+    repetition = describe_repetition(topology, slot_labels(topology, bbs))
     periods, layers = count_layers(repetition, block_axes)
     slots = {(i, 0): i for i in range(topology.n_slots)}
     if layers is not None:

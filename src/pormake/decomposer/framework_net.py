@@ -2,9 +2,11 @@
 
 from abc import ABC, abstractmethod
 from collections import Counter
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from functools import cached_property
 from typing import override
+
+import numpy as np
 
 from ..database import Database
 from ..database.net_identity import (
@@ -228,8 +230,34 @@ class FrameworkNet(NamedNet):
             return self._geometry
 
     @cached_property
+    def _linker_counts(self) -> tuple[int, ...]:
+        """Return bundle sizes where swapping the bundles can change the formula."""
+        if self.has_rods:
+            vertices, edges = self._placed_units
+            if (
+                all(unit.is_periodic for unit in vertices)
+                and None not in edges
+                and len({unit.family for unit in edges if unit is not None}) > 1
+            ):
+                return tuple(map(len, self._shrunk.bundles))
+        return ()
+
+    @cached_property
     def _own_choice(self) -> BlocksByType:
-        return choose_on_crystal(self._geometry, *self._placed_units)
+        """Keep linker multiplicities in the slot array and its description."""
+        topology = self._geometry
+        choice = choose_on_crystal(topology, *self._placed_units)
+        if self._linker_counts:
+            counts = np.zeros(topology.n_slots, dtype=np.int64)
+            counts[topology.edge_indices] = self._linker_counts
+            topology.atoms.set_array("pormake_linkers", counts)
+            assert topology.net is not None
+            topology.net = replace(
+                topology.net,
+                slot_types=tuple(topology.node_types.tolist()),
+                linker_counts=self._linker_counts,
+            )
+        return choice
 
     @cached_property
     def _geometry(self) -> Topology:
@@ -404,6 +432,10 @@ class FrameworkNet(NamedNet):
     def _known_choice(self) -> BlocksByType:
         """Use the regular net when one unit suffices for each type."""
         vertices, edges = self._placed_units
+        if self._linker_counts:
+            # A catalog type specifies the linker but not how many copies
+            # connect two neighbors in each period of the crystal.
+            return self.blocks_on_crystal
         if self.graph is not None and self.is_stack:
             return choose_for_stack(self.graph, vertices, edges)
         if self.name is None or self.identity is None:

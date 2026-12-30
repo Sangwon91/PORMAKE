@@ -127,6 +127,8 @@ class NetDescription:
         Where the description came from, for error messages.
     slot_types : tuple of int
         Optional node types and negative edge classes of a full cell.
+    linker_counts : tuple of int
+        Optional number of linkers on each edge per period of parallel blocks.
     """
 
     name: str
@@ -139,12 +141,14 @@ class NetDescription:
     nearest_neighbors: bool = False
     source: str = field(default="", compare=False)
     slot_types: tuple[int, ...] = ()
+    linker_counts: tuple[int, ...] = ()
 
     def __setstate__(self, state: list[object]) -> None:
-        """Older pickled databases have no slot types after the source."""
+        """Older databases lack one or both optional lists after the source."""
         attributes = fields(self)
-        if len(state) == len(attributes) - 1:
-            state = [*state, ()]
+        missing = len(attributes) - len(state)
+        if missing in (1, 2):
+            state = state + [()] * missing
         for attribute, value in zip(attributes, state, strict=True):
             object.__setattr__(self, attribute.name, value)
 

@@ -227,6 +227,7 @@
 "NetDescription.cell": ["attribute"],
 "NetDescription.copies": ["attribute"],
 "NetDescription.edges": ["attribute"],
+"NetDescription.linker_counts": ["attribute"],
 "NetDescription.name": ["attribute"],
 "NetDescription.nearest_neighbors": ["attribute"],
 "NetDescription.nodes": ["attribute"],

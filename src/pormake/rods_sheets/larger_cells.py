@@ -24,7 +24,7 @@ from ..assembly.contacts import CLASH_FRACTION
 from ..assembly.edge_ends import Image
 from ..assembly.net_symmetry import symmetry_of
 from ..blocks.periodic_block import Block
-from ..nets.repeats import fold_by, number_blocks
+from ..nets.repeats import fold_by, slot_labels
 from ..nets.topology import Topology
 from ..platform.log import logger, only_messages_from
 from .arrangements import (
@@ -278,7 +278,7 @@ def _twice_as_large(
         For the chessboard, the fractional coordinates by which one half of the
         repeated net follows from the other one.
     """
-    labels = np.array(number_blocks(bbs))
+    labels = np.array(slot_labels(topology, bbs))
     symmetry = symmetry_of(topology)
     keeps = (labels[symmetry.images] == labels).all(axis=1)
     kept = np.unique(np.flatnonzero(keeps) // symmetry.group.n_t)

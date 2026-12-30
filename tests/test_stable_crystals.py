@@ -150,9 +150,11 @@ def test_the_rehearsal_holds_no_crystal_of_a_sample(gate):
 
 
 @pytest.mark.parametrize("sample", ["third", "fourth"])
-def test_sealed_lists_stay_closed(gate, sample, tmp_path, monkeypatch):
-    """Stop before even looking up the names."""
-    monkeypatch.setattr(gate, "cases", lambda _: pytest.fail("opened a sample"))
+@pytest.mark.parametrize("flags", [[], ["--final"]])
+def test_used_samples_cannot_qualify_again(
+    gate, sample, flags, tmp_path, capsys
+):
+    """Even a formerly valid final command must stop before reading any CIF."""
     with pytest.raises(SystemExit, match="2"):
         gate.main(
             [
@@ -162,8 +164,11 @@ def test_sealed_lists_stay_closed(gate, sample, tmp_path, monkeypatch):
                 str(tmp_path),
                 "--data",
                 str(tmp_path),
+                *flags,
             ]
         )
+    assert "already measured" in capsys.readouterr().err
+    assert not list(tmp_path.iterdir())
 
 
 def test_documented_refusal_and_retry(gate, monkeypatch):
@@ -1041,3 +1046,146 @@ def test_a_five_membered_chelate_needs_both_metal_oxygen_bonds(gate):
         checks.Difference, match=r"missing bond (V0-C|C[34]-V0)"
     ):
         checks.distances(structure, built)
+
+
+@pytest.mark.parametrize("output", [False, True])
+@pytest.mark.parametrize(
+    "fault", [None, "long", "bent", "open", "image", "extra"]
+)
+def test_an_axial_oxygen_can_close_a_germanium_chelate(gate, output, fault):
+    """Only the fifth, opposing donor in an intact Ge–C–C–C–O ring qualifies."""
+    import crystal_checks as checks
+
+    symbols = "GeO4C3"
+    positions = [
+        [0, 0, 0],
+        [0, 0, 2.4 if fault == "long" else 2.32],
+        [-0.6, 0, -1.7] if fault == "bent" else [0, 0, -1.8],
+        [-0.9, 1.55, 0],
+        [-0.9, -1.55, 0],
+        [1.9, 0, 0.3],
+        [2.55, 0, 1.67],
+        [1.25, 0, 2.52],
+    ]
+    bonds = [[1, 0], [0, 2], [0, 3], [0, 4], [0, 5], [5, 6], [6, 7]]
+    if fault == "extra":
+        symbols += "O"
+        positions.append([0, 1.4, 1.2])
+        bonds.append([0, 8])
+    if fault != "open":
+        bonds.append([7, 1])
+    built = example(symbols, positions, bonds)
+    atoms = built.atoms
+    atoms.positions[1, 0] += 16
+    if fault == "image":
+        images = built.bond_images
+        images[-1, 0] = 0
+        built.bond_images = images
+
+    def compare():
+        """Check the same images before and after a build."""
+        if output:
+            edges = [
+                checks.bond(i, j, step) for (i, j), step in checks.pairs(built)
+            ]
+            checks._lengths(atoms, edges, [])
+        else:
+            structure = checks.Structure(
+                atoms.cell.array,
+                list(atoms.symbols),
+                atoms.get_scaled_positions(wrap=False),
+            )
+            checks.distances(structure, built)
+
+    if fault:
+        with pytest.raises(checks.Difference, match=r"bond.*2\.3|bond.*2\.4"):
+            compare()
+    else:
+        compare()
+
+
+@pytest.mark.parametrize("origin", [0.0, 1.73])
+@pytest.mark.parametrize("periods", [1, 2])
+def test_a_carbon_can_return_in_another_cell(gate, origin, periods):
+    """A ring at the upper length limit closes in either description."""
+    import crystal_checks as checks
+
+    first = np.array([1.87, 0, 0.5])
+    last = np.array([0, 1.3, 2.34])
+    repeat = last - first
+    middle = (first + last) / 2 + [0.31, 0.38, 0.05]
+    unit = np.array(
+        [
+            [0, 0, 0],
+            [0, 0, 2.34],
+            [0, 0, -1.8],
+            [0, 1.8, 0],
+            [-0.9, -1.55, 0],
+            first,
+            middle,
+        ]
+    )
+    positions = np.vstack([unit + k * repeat for k in range(periods)])
+    positions[:, 2] += origin
+    atoms = Atoms(
+        "GeO4C2" * periods,
+        positions,
+        cell=[[16, 0, 0], [0, 16, 0], periods * repeat],
+        pbc=True,
+    )
+    edges = []
+    for k in range(periods):
+        for a, b, step in [
+            (1, 0, 0),
+            (0, 2, 0),
+            (0, 3, 0),
+            (0, 4, 0),
+            (0, 5, 0),
+            (5, 6, 0),
+            (6, 5, 1),
+            (1, 5, 1),
+        ]:
+            image, next_cell = divmod(k + step, periods)
+            edges.append(
+                checks.bond(7 * k + a, 7 * next_cell + b, [0, 0, image])
+            )
+    built = SimpleNamespace(
+        bonds=np.array(edges)[:, :2], bond_images=np.array(edges)[:, 2:]
+    )
+    structure = checks.Structure(
+        atoms.cell.array,
+        list(atoms.symbols),
+        atoms.get_scaled_positions(wrap=False),
+    )
+    checks._lengths(atoms, edges, [])
+    checks.distances(structure, built)
+
+
+@pytest.mark.parametrize("origin", [2.0, 2.1, 2.2])
+@pytest.mark.parametrize("excess", [0.0, 0.000001])
+def test_the_ordinary_length_limit_is_inclusive(gate, origin, excess):
+    """The same bond at the ordinary limit can round differently in a CIF."""
+    import crystal_checks as checks
+
+    length = 2.31 + excess
+    atoms = Atoms(
+        "GeO",
+        [[3, 3, origin], [3, 3, origin + length]],
+        cell=[20] * 3,
+        pbc=True,
+    )
+    structure = checks.Structure(
+        atoms.cell.array, list(atoms.symbols), atoms.get_scaled_positions()
+    )
+    built = SimpleNamespace(
+        bonds=np.array([[0, 1]]), bond_images=np.zeros((1, 3), int)
+    )
+    edges = [(0, 1, 0, 0, 0)]
+    if excess:
+        with pytest.raises(checks.Difference, match="surplus bond"):
+            checks.distances(structure, built)
+        with pytest.raises(checks.Difference, match="impossible bond"):
+            checks._lengths(atoms, edges, [])
+    else:
+        checks.distances(structure, built)
+        checks._lengths(atoms, edges, [])

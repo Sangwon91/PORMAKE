@@ -493,6 +493,10 @@ the older decomposer. Please check these points:
 
 ### Changed
 
+- The stability check for crystals now accepts rehearsals only. Both samples used to assess
+  1.0.0 failed the check for serious defects. The [sample history](tests/data/samples/README.md)
+  records both results. A new assessment needs independent crystals.
+
 - `parts.net.blocks_by_type` also works on unnamed nets, with different units on one type of a
   known net, and with finite nodes between parallel rods or sheets. `is_own` tells when it uses
   the crystal's net. Linkers can have negative edge classes or their own two-connected nodes. The
@@ -544,6 +548,14 @@ the older decomposer. Please check these points:
   because PORMAKE imports them directly.
 
 ### Fixed
+
+- Rebuilding by type could swap the numbers of two linkers between parallel rods.
+  A crystal net with different linker families and no direct edges now keeps the
+  number per edge and period. `Topology.write_cgd` saves the optional
+  `NetDescription.linker_counts` in a `PORMAKE_LINKERS` comment.
+
+- The independent crystal check no longer reports a fifth Ge–O contact as impossible
+  when it closes a five-membered ring with the [geometry of FJ-19](docs/handbook/stable.md#how-they-are-measured).
 
 - Building a net with nearly repeating nodes could raise an `IndexError`.
   The symmetry search now keeps only shifts and turns that still map the

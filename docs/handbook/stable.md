@@ -60,6 +60,15 @@ changes that are in no commit.
   be short by the independent distance check and present in the correct
   cell image. Only then can the diagonal itself be absent. The separate
   test for two shared donors still applies.
+  The [deposited structure of FJ-19](https://doi.org/10.1021/ja906735v.s002)
+  lists a fifth Ge–O contact of 2.320(10) Å. A contact of up to 2.34 Å
+  (two standard uncertainties above that distance) can close a Ge–C–C–C–O
+  ring if the four other bonds at Ge lead to one carbon and three oxygens.
+  Require an O–Ge–O angle of at least 171.8° with one of those oxygens,
+  two standard uncertainties below the reported 172.6(4)°.
+  All four bonds and the rest of the ring must be short and present in
+  the right images. Neither the input nor the output check requires this
+  long contact or assigns it a bond order.
   A crystal counts as
   accurate if one of the three builds in [the comparison](verification.md#how-many-crystals-come-out-right)
   puts every atom except hydrogen within 0.5 Å in all its frameworks. The cells are
@@ -174,15 +183,36 @@ changes that are in no commit.
   A round with a serious defect never counts, and none counts as long as one is not solved. After any
   change of the package or the documents, two new rounds are needed.
 
+## After the fourth sample
+
+The [third and fourth samples](../../tests/data/samples/README.md#the-third-and-the-fourth-sample)
+both failed limit 1. The assessment of 1.0.0 stopped at step 4 below. The crystal command
+now writes trials only. Neither a corrected checker nor a repair to PORMAKE changes the
+original counts. Use the affected files for diagnosis and regression checks only.
+
+A new assessment needs an independent curator to find at least 950 unseen experimental
+MOFs and 250 unseen experimental COFs. Keep the paper sample separate. Exclude compounds
+and equivalent structures already used in samples, development, tests or investigations,
+even under other names. Record provenance, access, exclusions and counts. Compare the
+collections for differences in disorder, size and chemistry that could affect limit 2.
+Before any new result is seen, review the rules and fix the selection method and the
+digest of the manifest. If there are too few eligible structures, the release stays on hold.
+
+With a reviewed protocol and a new sample, freeze one commit and repeat limits 3–8 first.
+Only if they pass, open the sample once for limits 1 and 2. Report raw and adjusted rates,
+group sizes, uncertainty, refusals and exclusions. Stop on failure. No earlier result
+carries over. The limits, tester rounds and publication requirements remain in force.
+
 ## The procedure
 
 1. **Freeze.** The programs are ready and were tried on crystals of the development only. From now on
    `main` takes only corrections of what fails here. Everything else waits for the next version.
-2. **Measure** limits 1 to 8 on one commit, and then 10.
-3. **If something fails,** write a test that fails, correct it, and measure all of it again on the new
-   commit. If an unknown crystal led to the correction, the fourth sample takes the place of the third.
-4. **Stop** if the fourth sample fails as well, or if testers still find a serious defect in the
-   fifth round. The version is not stable, and a new plan is needed.
+2. **Measure** limits 3 to 8 on one commit, then 1 and 2 on a fresh sample, and then 10.
+3. **If something fails,** stop the assessment. Reproduce the failure in a test before
+   correcting it. A new commit needs its own measurements.
+4. **Stop** when no independent sample remains or testers still find a serious defect in
+   the fifth round. The version is not stable. Before another assessment, review a new plan.
+   Both original samples are now [retired](#after-the-fourth-sample).
 5. **Record.** `make stable-report` writes `docs/releases/` with every value, commit and command.
    This changes no file of the package, so what was measured stays valid.
 6. **Publish** a candidate, `1.0.0rc1`, only to measure 9, and let a project that depends on
