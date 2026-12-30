@@ -273,7 +273,7 @@ def _from_atoms(atoms: ase.Atoms, bonds: Bonds, name: str | None) -> Crystal:
         found.images,
         labels=[labels[i] for i in arrangement.kept],
         set_aside=arrangement.set_aside,
-        warnings=arrangement.warnings,
+        warnings=arrangement.warnings + found.competition_warnings(labels),
         conflicts=arrangement.conflicts,
         contacts=found.contacts,
     )

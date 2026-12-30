@@ -67,6 +67,7 @@ def choose_bonds(
     by_distance = found.ends, found.images, None, found.contacts
     match wanted:
         case "distances":
+            warnings.extend(found.competition_warnings(labels))
             return by_distance
         case "auto" | "file":
             listed, problem = _listed_bonds(content, atoms, labels)
@@ -82,6 +83,7 @@ def choose_bonds(
                 f"inferred from interatomic distances ({BOND_SCALE} times the "
                 "covalent radii)."
             )
+        warnings.extend(found.competition_warnings(labels))
         return by_distance
 
     lacking = [

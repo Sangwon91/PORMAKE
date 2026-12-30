@@ -17,6 +17,7 @@ import numpy as np
 from ase.data import covalent_radii
 from numpy.typing import NDArray
 
+from ..assembly.bond_lengths import METAL_RANGE, SOUND_RANGE
 from ..assembly.contacts import touching_pairs
 from ..blocks.metals import MAX_METAL_BOND, METAL_BOND_SCALE
 from .elements import (
@@ -84,11 +85,26 @@ class Bonds:
         Pairs of atoms except hydrogen that are a little too far apart for a
         bond, with the image of the second atom and the distance. Metal atoms
         count together with donors and with each other.
+    competing : list of tuples
+        Metal, oxygen and carbon indices where the oxygen has an independent
+        ligand bond but a questionable metal–carbon contact lies closer.
     """
 
     ends: NDArray[np.int64]
     images: NDArray[np.int64]
     contacts: list[Contact]
+    competing: list[tuple[int, int, int]]
+
+    def competition_warnings(self, labels: Sequence[str]) -> list[str]:
+        """Name an inferred donor that depends on a doubtful carbon site."""
+        if not self.competing:
+            return []
+        i, o, c = min(self.competing)
+        return [
+            f"The inferred {labels[i]}–{labels[o]} bond has a competing "
+            f"contact with {labels[c]}. Check the carbon positions and "
+            "metal coordination against the original structure."
+        ]
 
 
 def find_bonds(
@@ -156,7 +172,7 @@ def find_bonds(
 
     _keep_one_bond_per_hydrogen(numbers, near, metal)
     _part_bridged_phosphorus(numbers, near, metal)
-    _drop_atoms_behind_others(numbers, near, metal)
+    competing = _drop_atoms_behind_others(numbers, near, metal)
     _part_bridged_metals(numbers, near, metal)
     bonds = sorted(
         (i, j, image)
@@ -173,6 +189,7 @@ def find_bonds(
         np.array([bond[:2] for bond in bonds], dtype=int).reshape(-1, 2),
         np.array([bond[2] for bond in bonds], dtype=int).reshape(-1, 3),
         contacts,
+        competing,
     )
 
 
@@ -233,15 +250,16 @@ def _part_bridged_phosphorus(
 
 def _drop_atoms_behind_others(
     numbers: NDArray[np.integer], near: _Near, metal: Sequence[bool]
-) -> None:
+) -> list[tuple[int, int, int]]:
     """Remove screened neighbors in both directions after testing each metal.
 
     For two like donors in ordinary bonding range, a metal above their bond
     can bind both even when it lies nearer one end. Carbon also needs similar
     distances to rule out the diagonal of a metallacycle.
     """
+    competing = []
     for i in [i for i in near if metal[i]]:
-        behind: list[Copy] = []
+        behind: dict[Copy, list[Copy]] = defaultdict(list)
         for (b, cell_b), far in near[i].items():
             if metal[b]:
                 continue
@@ -266,10 +284,53 @@ def _drop_atoms_behind_others(
                     has_donor = numbers[b] == CARBON and numbers[a] in _DONORS
                     hidden = far > close * (1.0 if has_donor else _BEHIND)
                 if hidden:
-                    behind.append((b, cell_b))
-                    break
-        for b, cell_b in behind:
-            _remove(near, i, b, cell_b)
+                    behind[b, cell_b].append((a, add(cell_b, step)))
+
+        # Evaluate all competing sites before removing anything. A discarded
+        # carbon cannot in turn decide which ligand oxygen the metal loses.
+        keep = {
+            key
+            for key in behind
+            if numbers[key[0]] == OXYGEN
+            and _supported_oxygen(numbers, near, i, key, behind)
+        }
+        for key, blockers in behind.items():
+            if key in keep:
+                competing.extend((i, key[0], a) for a, _ in blockers)
+            else:
+                _remove(near, i, *key)
+    return competing
+
+
+def _supported_oxygen(
+    numbers: NDArray[np.integer],
+    near: _Near,
+    metal: int,
+    oxygen: Copy,
+    behind: Mapping[Copy, list[Copy]],
+) -> bool:
+    """Keep an ordinary metal–O bond to a separately attached ligand.
+
+    Every screening atom must be a carbon that was itself screened or
+    lies closer than the lower limit for a normal metal–carbon joint.
+    The other C–O bond must lead outside the metal's candidate shell.
+    """
+    shell = near[metal]
+    if not METAL_RANGE[0] <= shell[oxygen] <= BOND_SCALE:
+        return False
+    if any(
+        numbers[key[0]] != CARBON
+        or (key not in behind and shell[key] >= METAL_RANGE[0])
+        for key in behind[oxygen]
+    ):
+        return False
+    o, cell = oxygen
+    return any(
+        numbers[c] == CARBON
+        and SOUND_RANGE[0] <= ratio <= SOUND_RANGE[1]
+        and (c, add(cell, step)) not in shell
+        for (c, step), ratio in near[o].items()
+    )
 
 
 def _part_bridged_metals(

@@ -25,7 +25,7 @@ something because of one of them all the same, add it to this table:
 | First | 4 of the MOFs were in the half of the rods and sheets that served the development. 4 others have a name that begins like that of a crystal of the development | `BIBBUL`: symmetry that is hidden by the turns of the linkers (#115). `22351N2`: a start that was left out too early (#117) |
 | Second | 15 of the MOFs were in the half of the rods and sheets that served the development, and 9 are in `rods-test.txt`. 5 others have a name that begins like that of a crystal of the development | Nothing |
 | Third | Nothing | Measured on `9818ca0a`. Reports on 18 MOFs and 3 COFs led to corrections in [#221](https://github.com/Sangwon91/PORMAKE/pull/221). |
-| Fourth | Nothing | Measured on `aca2c84b`. Reports on 15 MOFs prompted an investigation. `PUNSOH` led to preserving linker counts by type. `OJAZOP` led to checking the geometry of long Ge–O contacts. |
+| Fourth | Nothing | Measured on `aca2c84b`. Reports on 15 MOFs prompted an investigation. `PUNSOH` led to preserving linker counts by type. `OJAZOP` led to checking the geometry of long Ge–O contacts. `PUWDAM` and `XANKOO` led to retaining supported oxygen donors when competing carbon sites screen them. |
 | Rods | 10 were among the 300 MOFs that served the development of `decompose`. 28 have a name that begins like that of a crystal of the development | `YOMVIG`: an internal error where two rods have the same middle (#96) |
 
 Programs read all crystals of both sets during the development, and what failed was counted by

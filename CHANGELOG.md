@@ -549,6 +549,11 @@ the older decomposer. Please check these points:
 
 ### Fixed
 
+- A discarded or unusually close carbon could hide an oxygen donor on a
+  different carbon. When inferring bonds, the reader keeps the supported
+  metal–oxygen bond and warns about the competing contact. See the
+  [distance rules](docs/handbook/numerics.md).
+
 - Rebuilding by type could swap the numbers of two linkers between parallel rods.
   A crystal net with different linker families and no direct edges now keeps the
   number per edge and period. `Topology.write_cgd` saves the optional
