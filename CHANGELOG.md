@@ -555,6 +555,11 @@ the older decomposer. Please check these points:
 
 ### Fixed
 
+- Listing a bond between crossing rods in the opposite direction could
+  change the coordination number or split identical units into separate
+  families. The decomposer now uses the periods of both rods to identify
+  a joint and keeps the original bonds at the crossing.
+
 - When the unit cell collapses, `Builder` and `find_doubts` now warn that atoms may overlap
   and report unusually short or long bonds between blocks. The structure remains unusable.
   In this case, zero in `info["min_contact"]` means the contact search was skipped.

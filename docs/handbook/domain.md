@@ -328,6 +328,14 @@ the bonds end at a metal atom or at carbon atoms. A framework with rods or sheet
 keeps a separate point for each bond because these points also identify periods.
 Choose another `convention` to move the cuts.
 
+For two repeating units, a shift by a period of either unit leaves their
+joint unchanged up to a translation of the pair. For example, two rods
+along the diagonals of a square have periods `(1, 1, 0)` and `(1, -1, 0)`.
+A shift of `(2, 0, 0)` adds the two periods and gives the same crossing.
+A shift of `(1, 0, 0)` gives a different crossing. Count each crossing
+once, whichever way the bonds are listed. Keep the image of each cut bond
+for building the crystal again.
+
 In some crystals, single atoms join the metal atoms in as many directions as the framework
 repeats in, as in dense oxides and many phosphates. The clusters of `blocks` would never end
 there. Then the ligands are cut off whole, and if that is not enough, every metal atom is a

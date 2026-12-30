@@ -21,6 +21,7 @@ TESTS = [
     "nets/tests/test_topology.py",
     "nets/tests/test_repeats.py",
     "decomposer/tests/test_graph.py",
+    "decomposer/tests/test_unit_bonds.py::test_crossings_related_by_whole_periods_share_a_joint",
     "decomposer/tests/test_hashes.py",
     "decomposer/tests/test_taking_places.py",
     "decomposer/tests/test_rods.py",

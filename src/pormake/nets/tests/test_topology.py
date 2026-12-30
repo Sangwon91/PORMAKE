@@ -110,6 +110,16 @@ def test_neighbors_are_listed_in_a_defined_order(database):
         assert (topo.get_node_type(first), topo.get_node_type(second)) == (1, 0)
 
 
+def test_neighbor_listing_distinguishes_images_of_one_edge():
+    """The stack lists the same edge above and below its single node."""
+    neighbors = pormake.stack().neighbor_list
+    above, below = neighbors[0]
+    assert above.index == below.index == 1
+    assert repr(above) != repr(below)
+    listing = repr(neighbors)
+    assert repr(above) in listing and repr(below) in listing
+
+
 def test_from_net_builds_what_the_file_gives(database):
     """The constructor only adds the reading of the file."""
     path = database.topo_dir / "ith.cgd"

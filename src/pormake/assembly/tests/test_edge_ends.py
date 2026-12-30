@@ -54,6 +54,13 @@ def test_image_leads_from_the_first_to_the_second_node(topology):
         )
 
 
+def test_an_edge_can_be_looked_up_again_by_its_ends(topology):
+    slots = {edge: edge.slot for edge in resolve_edge_ends(topology)}
+    assert len(slots) == len(topology.edge_indices)
+    for edge in resolve_edge_ends(topology):
+        assert slots[edge] == edge.slot
+
+
 def test_pcu_joins_its_only_node_to_its_neighboring_images(database):
     edges = resolve_edge_ends(database.get_topo("pcu"))
     assert all(edge.nodes[0] == edge.nodes[1] for edge in edges)

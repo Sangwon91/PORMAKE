@@ -25,10 +25,13 @@ from pormake.rods_sheets.poses import find_poses
 from pormake.rods_sheets.tests.test_block_net import rod, star
 from pormake.rods_sheets.tests.test_build_periodic import (
     HEXAGONAL,
+    PILLARED,
     TETRAGONAL,
     layer,
 )
 from pormake.rods_sheets.tests.test_mixed_nets import blocks_on, honeycomb, net
+from pormake.rods_sheets.tests.test_mixed_nets import lengths as bond_lengths
+from pormake.rods_sheets.tests.test_periodic_metal_caps import two_faced
 
 CRYSTALS = Path(__file__).parents[4] / "tests/data/crystals"
 
@@ -97,6 +100,23 @@ def test_the_length_follows_from_what_is_joined(one, other, length):
     assert extension(one, other) == extension(other, one)
     found = one.length + other.length + extension(one, other)
     assert found == pytest.approx(length, abs=1e-6)
+
+
+def test_a_shared_point_on_a_finite_block_measures_from_the_middle():
+    """A point shared by two zinc atoms still uses the finite arm length."""
+    from pormake.rods_sheets.sites import block_sites
+
+    pair = pm.BuildingBlock.from_atoms(
+        ase.Atoms("Zn2X", [(-1.3, 0, 0), (1.3, 0, 0), (0, 1.04, 0)]),
+        "pair",
+        [(0, 1), (0, 2), (1, 2)],
+        joint_bonds=True,
+    )
+    sites = block_sites(pair)
+    np.testing.assert_allclose(sites.anchor_points, [[0, 0, 0]], atol=1e-10)
+    (arm,) = sites.arms
+    assert arm.length == pytest.approx(1.04)
+    assert extension(arm, NITROGEN) == 0
 
 
 def test_ends_are_strange_to_each_other_if_their_bonds_do_not_match():
@@ -224,6 +244,27 @@ def test_magnesium_gives_the_crystal(hcb, bb):
     )
     found = np.linalg.norm(dataset.std_lattice, axis=1)
     assert found == pytest.approx(crystal.cell.lengths(), rel=0.015)
+
+
+@pytest.mark.parametrize("edge", [1, 2, 3])
+def test_sheets_on_pcu_join_across_the_remaining_axis(database, edge):
+    """The Zn-N distance between sheets is that of COD 7038645."""
+    topology = database.get_topo("pcu")
+    sheet = two_faced()
+    bbs = [sheet] * topology.n_slots
+    bbs[edge] = None
+    built = PeriodicBuilder().build(topology, bbs)
+
+    # N has one Zn in its sheet and one in the next. The Zn end was cut
+    # halfway along the bond, the N end at its 0.71 Å radius.
+    distance = neighbor_list("d", PILLARED, {("Zn", "N"): 2.4}).mean()
+    at_n = (built.atoms.numbers[built.bonds] == 7).any(axis=1)
+    assert bond_lengths(built)[at_n] == pytest.approx([distance] * 2, abs=0.01)
+    _, _, image = topology.get_edge_ends(edge)
+    thickness = np.ptp(sheet.atoms.positions[sheet.anchors, 2])
+    expected = np.full(3, PILLARED.cell.lengths()[0])
+    expected[image != 0] = thickness + distance
+    assert built.atoms.cell.lengths() == pytest.approx(expected, abs=0.01)
 
 
 def test_rods_on_strands_have_the_same_lengths(bb):

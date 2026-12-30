@@ -307,6 +307,18 @@ def test_distance_roundoff_does_not_exchange_tied_atoms():
         ]
 
 
+@pytest.mark.parametrize("periodic", [False, True])
+def test_only_finite_blocks_offer_to_reassign_connections(periodic):
+    from pormake.assembly.bond_partners import describe_changes
+
+    [warning] = describe_changes(
+        [(End("Cu", "N"), End("O"))], periodic=periodic
+    )
+    assert "1 Cu-O (formerly Cu-N)" in warning
+    assert "parts.build()" in warning
+    assert ("permutations" in warning) == (not periodic)
+
+
 def test_the_copies_of_one_unit_had_different_partners(tmp_path):
     """One Ag had two C neighbors and the other had two N neighbors."""
     from pormake.assembly.bond_partners import describe_changes

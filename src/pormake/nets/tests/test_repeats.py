@@ -84,6 +84,16 @@ def test_what_is_given_for_a_slot_is_repeated(sql):
     )
 
 
+def test_opposite_edges_repeat_only_when_either_direction_is_allowed():
+    """Shifting the stack by half a cell exchanges two opposite edges."""
+    net = stack(2)
+    net.neighbor_list[net.edge_indices[1]].reverse()
+    task = describe_repetition(net)
+    assert fold(task, [2]) is None
+    smaller = fold(task, [2], either_way=True)
+    assert smaller.originals == {0: 0, 1: 0, 2: 2, 3: 2}
+
+
 def test_different_blocks_keep_a_net_from_folding(sql):
     net = sql * (2, 1)
     labels = (net.node_types < 0).astype(int)

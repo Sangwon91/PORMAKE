@@ -46,6 +46,32 @@ def test_hydrogen_contacts_across_a_joint(number, bonds):
         assert joint_energy(a, b, gap=5) == 0
 
 
+def test_off_axis_atoms_can_touch_only_near_alignment():
+    """Two carbon atoms sweep circles of radii 2 and 1, 3.2 Å apart axially."""
+
+    def carbon(radius):
+        return Tips(
+            planes=np.array(0j),
+            depths=np.array([1.1]),
+            offsets=np.array([complex(radius)]),
+            bonds=np.array([2]),
+            numbers=np.array([6]),
+        )
+
+    # At alignment their radial separation is 1 Å. A quarter turn
+    # increases it to sqrt(5) Å and the spheres no longer overlap.
+    overlap = 2 * VDW_RADII[6] - np.hypot(3.2, 1.0)
+    assert overlap > 0
+    for inner, outer in [(1, 2), (2, 1)]:
+        energy = turning_energy(carbon(inner), carbon(outer), gap=1.0)
+        np.testing.assert_allclose(
+            energy(np.radians([0, 90, 180])),
+            [CONTACT_WEIGHT * overlap**2, 0, 0],
+            rtol=1e-12,
+            atol=1e-14,
+        )
+
+
 def test_normals_of_an_aromatic_ring_are_perpendicular_to_it(database):
     ring = database.get_bb("E14")
     normals = connection_normals(ring)

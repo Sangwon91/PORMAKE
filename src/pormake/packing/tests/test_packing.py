@@ -305,6 +305,35 @@ def test_stack_begins_above_the_widest_gap(height, move):
     np.testing.assert_array_equal(cells, [[0, 0, int(move)], [0, 0, 0]])
 
 
+def test_the_lowest_layer_keeps_its_slots_when_listed_last(two_layers):
+    """Moving the origin by half a cell exchanges the two equal layers."""
+    shifted = copy.deepcopy(two_layers)
+    shifted.atoms.translate(shifted.atoms.cell[2] / 2)
+    shifted.wrap()
+    flat = pm.stack_layers(shifted, "eclipsed")
+    assert 2 * len(flat.atoms) == len(two_layers.atoms)
+    net = flat.info["topology"]
+    assert (net.n_nodes, net.n_edges) == (2, 3)
+    assert_owned(flat)
+
+
+def test_stacking_keeps_the_first_listed_node_on_its_ring(hcb):
+    """In a doubled honeycomb the last node meets the first across a face."""
+    layer = pm.make_supercell(hcb, (2, 1, 1))
+    node = layer.info["topology"].node_indices[-1]
+    reversed_layer = Framework(
+        layer.atoms[::-1],
+        len(layer.atoms) - 1 - layer.bonds,
+        layer.bond_types,
+        layer.info,
+        bond_images=layer.bond_images,
+    )
+    packed = pm.stack_layers(reversed_layer, "eclipsed")
+    center = packed.info["located_bbs"][node].connection_points.mean(axis=0)
+    position = packed.info["topology"].atoms.positions[node]
+    np.testing.assert_allclose(position, center, rtol=0, atol=1e-6)
+
+
 def test_unevenly_spaced_layers_are_stacked_together(two_layers):
     given = pickle.loads(pickle.dumps(two_layers))
     upper = max(
@@ -469,6 +498,7 @@ def test_copies_are_related_by_fractions_of_the_net_not_of_the_cell(
 
 
 def test_as_many_copies_as_have_room(pcu):
+    """A refusal tells how many copies fit and whether to invert them."""
     most, inverted, space = pm.max_interpenetration(pcu)
     assert most > 2
     assert not inverted
@@ -477,6 +507,9 @@ def test_as_many_copies_as_have_room(pcu):
     assert space >= CLASH_FRACTION
     with pytest.raises(ValueError, match=f"largest number that fits is {most}"):
         pm.interpenetrate(pcu, most + 1)
+    # Even alternating the copies would leave one too many upright.
+    with pytest.raises(ValueError, match=f"fits is {most}.*without inversion"):
+        pm.interpenetrate(pcu, 2 * most + 1, inverted=True)
     assert pm.max_interpenetration(pcu, limit=2).copies == 2
     assert pm.max_interpenetration(pcu, limit=1).copies == 1
 

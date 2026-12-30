@@ -140,6 +140,20 @@ def test_rods_and_flat_nodes(builder):
     assert built.info["located_bbs"][1].name == "star3"
 
 
+def test_strain_of_each_rod_is_relative_to_its_own_period(builder):
+    """Two rods 2% apart meet halfway, one stretched and one compressed."""
+    topology = honeycomb() * (2, 1, 1)
+    first, second = np.flatnonzero(topology.node_types == 0)
+    bbs = blocks_on(topology, {0: rod(3), 1: star(3)})
+    bbs[second] = rod(3, 1.02 * PERIOD)
+    built = builder.build(topology, bbs)
+
+    assert built.atoms.cell.lengths()[2] == pytest.approx(1.01 * PERIOD)
+    assert built.info["strains"] == pytest.approx(
+        {first: 0.01, second: 0.01 / 1.02}, abs=1e-6
+    )
+
+
 def test_linkers_between_rods_and_nodes(builder, database):
     linker = database.get_bb("E1")
     built = builder.build_by_type(
@@ -326,6 +340,7 @@ def test_pillars_may_be_nodes(builder, database):
 
 
 def test_rods_that_cross(builder):
+    """The arms span the gap and carry the two perpendicular rod planes."""
     topology = crossing()
     blocks = {0: rod(2), 1: rod(2)}
     edges = {(0, 0): rod(2), (1, 1): rod(2)}
@@ -334,6 +349,9 @@ def test_rods_that_cross(builder):
         [PERIOD, PERIOD, 2 * SPAN, 90, 90, 90], abs=1e-3
     )
     assert built.info["max_bend"] < 0.1
+    # Each straight arm leads back to a plane through the rod and the bond.
+    twists = [joint.twist for joint in built.info["junctions"]]
+    assert twists == pytest.approx([90] * 4, abs=0.1)
 
     big = builder.build_by_type(topology * (2, 2, 1), blocks, edges)
     assert len(big.atoms) == 4 * len(built.atoms)

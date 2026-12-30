@@ -196,17 +196,22 @@ def test_threads_let_a_layer_grow_whichever_vector_leads_to_the_next():
 
 
 @pytest.mark.parametrize("open_vectors", [[], [2], [0, 1]])
-def test_derivative_with_threads_agrees_with_finite_differences(open_vectors):
+@pytest.mark.parametrize("split", [False, True])
+def test_derivative_with_threads_agrees_with_finite_differences(
+    open_vectors, split
+):
     model, pieces = two_nets_in_each_other()
     rng = np.random.default_rng(3)
     start = model.moved(model.placed, 0.02 * rng.normal(size=model.n_motions))
     model.find_pairs(start)
     without = len(model.residuals(start)[0])
-    # The pieces need not be equally large.
-    model.hold(model.placed, [pieces[0], pieces[1][:-1]], open_vectors)
+    # Each piece after the first has a restraint on its own center.
+    one, other = pieces
+    groups = [one, other[:1], other[1:]] if split else [one, other[:-1]]
+    model.hold(model.placed, groups, open_vectors)
     residuals, jacobian = model.residuals(start)
     rows = len(residuals) - without
-    assert rows == 3 + 3 * len(open_vectors)
+    assert rows == 3 * (len(groups) - 1 + len(open_vectors))
     for _ in range(3):
         step = rng.normal(size=model.n_motions)
         ahead, behind = (

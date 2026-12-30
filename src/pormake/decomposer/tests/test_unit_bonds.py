@@ -1,4 +1,4 @@
-"""A hand-drawn square net with alternating paddlewheels and linear linkers."""
+"""Bonds and their images in hand-drawn layers and rods."""
 
 import logging
 from collections import Counter
@@ -12,6 +12,7 @@ import pormake as pm
 from pormake.decomposer.crystal import Crystal
 from pormake.decomposer.cutting import Cuts
 from pormake.decomposer.matching import Colors, Shape
+from pormake.decomposer.periods import with_shortest_periods
 from pormake.decomposer.units import _same_graph, find_units, lay_on, take_apart
 
 
@@ -224,6 +225,111 @@ def test_a_tie_or_repeated_pair_cannot_stand_for_another_bond(
     assert a.signature == b.signature
     assert lay_on(a, b, for_rebuild=True) is None
     assert not _same_graph(a, b)
+
+
+def test_a_shorter_period_keeps_only_contacts_inside_the_framework():
+    """Two Zn-N contacts become one. Contacts to guests at either end drop out."""
+    atoms = Atoms(
+        "OZnNZnNCu",
+        [
+            (0, 2.5, 0),
+            (0, 0, 0),
+            (1.5, 0, 1),
+            (0, 0, 3),
+            (1.5, 0, 4),
+            (4, 0, 1),
+        ],
+        cell=[10, 10, 6],
+        pbc=True,
+    )
+    home = (0, 0, 0)
+    crystal = Crystal(
+        "two periods",
+        atoms,
+        np.array([(1, 2), (1, 3), (3, 4), (3, 1)]),
+        np.array([home, home, home, (0, 0, 1)]),
+        contacts=[
+            (1, 0, home, 2.5),
+            (5, 2, home, 2.5),
+            (3, 2, home, 2.5),
+            (1, 4, (0, 0, -1), 2.5),
+        ],
+    )
+    parts = take_apart(crystal, Cuts(frozenset(), frozenset(), "blocks", ()))
+    small, count = with_shortest_periods(crystal, parts)
+
+    assert count == 2
+    assert sorted(small.atoms.symbols) == ["N", "Zn"]
+    ((i, j, image, distance),) = small.contacts
+    xyz = small.atoms.positions
+    vector = xyz[j] - xyz[i] + image @ small.atoms.cell.array
+    if small.atoms[i].symbol == "N":
+        vector = -vector
+    np.testing.assert_allclose(vector, [1.5, 0, -2], rtol=0, atol=1e-6)
+    assert distance == pytest.approx(2.5)
+
+
+def test_reversing_a_bond_does_not_split_identical_crossings():
+    """Two identical layers of zinc rods along x and carbon rods along y."""
+    sites = np.array(
+        [(1.4, 1.5, 0), (3.9, 1.5, 0), (0.2, 0.05, 1), (0.2, 1.55, 1.5)]
+    )
+    atoms = Atoms(
+        "Zn2C2" * 2,
+        np.vstack([sites, sites + np.array([0, 0, 6])]),
+        cell=[5, 3, 16],
+        pbc=True,
+    )
+    pairs = np.array([(0, 1), (1, 0), (2, 3), (3, 2), (0, 2), (1, 2)])
+    bonds = np.vstack([pairs, pairs + 4])
+    home = (0, 0, 0)
+    images = np.array([home, (1, 0, 0), home, (0, 1, 0), home, (1, 1, 0)] * 2)
+    # List the last Zn-C bond from the carbon. The two cuts at the
+    # crossing still join the same pair of rods in each layer.
+    bonds[-1] = bonds[-1, ::-1]
+    images[-1] *= -1
+    framework = pm.Framework(
+        atoms, bonds, ["S"] * len(bonds), {}, wrap=False, bond_images=images
+    )
+    parts = pm.decompose(framework, bonds="file")
+    assert sorted((u.formula, u.count) for u in parts.units) == [
+        ("C2", 2),
+        ("Zn2", 2),
+    ]
+    assert parts.n_frameworks == 2
+    for net in parts.frameworks:
+        assert net.coordination == {(u.name, 1): 1 for u in parts.units}
+    assert directed_bonds(parts.build()) == directed_bonds(framework)
+
+
+@pytest.mark.parametrize("backwards", [False, True])
+def test_crossings_related_by_whole_periods_share_a_joint(backwards):
+    """Diagonal rods of a square lattice meet at two kinds of crossings."""
+    atoms = Atoms("CoNi", [(0, 0, 0), (0, 0, 1.5)], cell=[2, 2, 8], pbc=True)
+    # The two periods generate exactly the shifts with even x + y.
+    first, second = (1, 1, 0), (1, -1, 0)
+    bonds = np.array([(0, 0), (1, 1)] + [(0, 1)] * 4)
+    images = np.array([first, second, (0, 0, 0), first, (2, 0, 0), (1, 0, 0)])
+    if backwards:
+        bonds = bonds[:, ::-1]
+        images = -images
+    crystal = Crystal("crossings", atoms, bonds, images)
+    cuts = Cuts(frozenset(range(2, 6)), frozenset(), "blocks", ())
+    (part,) = take_apart(crystal, cuts)
+    # In the two-element quotient the reverse of the odd shift is odd.
+    for i, near in enumerate(part.neighbors):
+        assert near == {(1 - i, (0, 0, 0)), (1 - i, (0, 1, 0))}
+    expected = {(0, 0, 0): [2, 3, 4], (0, 1, 0): [5]}
+    assert len(part.joints) == len(expected)
+    for joint in part.joints:
+        for side, index in enumerate(joint.fragments):
+            ends = part.fragments[index].ends
+            cuts_at_joint = sorted(
+                ends[pair[side]].bond for pair in joint.bonds
+            )
+            assert cuts_at_joint == expected[joint.image]
+    for fragment in part.fragments:
+        assert len(set(fragment.point_of)) == 4
 
 
 @pytest.mark.parametrize("image", [0, 1])
