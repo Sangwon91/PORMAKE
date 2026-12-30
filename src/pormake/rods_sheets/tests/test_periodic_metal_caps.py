@@ -169,15 +169,42 @@ def test_rods_with_finite_blocks(database, water, linker, periods):
         assert len(build_both(net, bbs, changed)) == 2 * 3 * periods
 
 
-def ladder():
-    """Return a finite block that is bonded to two periods of each rod."""
-    low, high = star(3).atoms, star(3).atoms
-    low.positions[:, 2] -= PERIOD / 2
-    high.positions[:, 2] += PERIOD / 2
-    n, bonds = len(low), star(3).bonds
-    return pm.BuildingBlock.from_atoms(
-        low + high, "ladder", [*bonds.tolist(), *(bonds + n).tolist(), (0, n)]
+def ladder(levels=2):
+    """Return a finite block bonded to each of several periods of a rod."""
+    rung = star(3)
+    atoms = ase.Atoms()
+    bonds = []
+    for k in range(levels):
+        n = len(atoms)
+        bonds.extend((rung.bonds + n).tolist())
+        if k:
+            bonds.append((n - rung.n_atoms, n))
+        atoms += rung.atoms
+        atoms.positions[n:, 2] += PERIOD * (k - (levels - 1) / 2)
+    return pm.BuildingBlock.from_atoms(atoms, "ladder", bonds)
+
+
+def test_every_cap_is_bonded_when_a_rod_is_missing_for_four_periods(database):
+    """Removing the rod leaves one C-H bond on each of three arms per level."""
+    net = honeycomb()
+    bbs = blocks_on(
+        net, {0: rod(3), 1: ladder(4)}, {(0, 1): database.get_bb("E201")}
     )
+    built = PeriodicBuilder().build(net, remove_nodes(net, bbs, 0))
+
+    degrees = np.bincount(built.bonds.ravel(), minlength=len(built.atoms))
+    assert degrees[built.atoms.numbers == 1].tolist() == [1] * 12
+    assert degrees[built.atoms.numbers == 6].tolist() == [2] * 12
+    carbons = set()
+    xyz = built.atoms.positions
+    for (i, j), shift in zip(built.bonds, built.bond_images, strict=True):
+        if built.atoms[i].symbol == "H" or built.atoms[j].symbol == "H":
+            carbon = j if built.atoms[i].symbol == "H" else i
+            assert built.atoms[carbon].symbol == "C"
+            carbons.add(carbon)
+            vector = xyz[j] - xyz[i] + shift @ built.atoms.cell.array
+            assert np.linalg.norm(vector) == pytest.approx(1.08, abs=0.01)
+    assert len(carbons) == 12
 
 
 @pytest.mark.parametrize("ends", [("C", "C", "C"), ("Zn", "C", "C")])

@@ -181,5 +181,5 @@ ci-trial: ## Try 200 deliberate errors on GitHub: make ci-trial BRANCH=name SEED
 ci-systems: ## Compare the five environments on a frozen branch
 	gh workflow run stable-systems.yaml --ref "$${BRANCH:?Give the branch to measure}"
 
-ci-checks: ## Measure the first draw of 200 errors without a trial seed
-	gh workflow run stable-checks.yaml --ref "$${BRANCH:?Give the branch to measure}" -f draw=1 -f errors=200
+ci-checks: ## Measure 200 errors without a trial seed (DRAW defaults to 1)
+	gh workflow run stable-checks.yaml --ref "$${BRANCH:?Give the branch to measure}" -f draw="$${DRAW:-1}" -f errors=200

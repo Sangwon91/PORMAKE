@@ -157,6 +157,20 @@ def test_an_edge_into_another_cell_is_noticed(finite):
     assert net.reason == "an edge of the net leads to a different cell"
 
 
+def test_an_edge_to_a_missing_connection_point_is_reported(finite):
+    """A valid start does not guarantee a valid destination."""
+    network = finite.net.network
+    edge, *others = network.edges
+    target = network.part.fragments[network.vertices[edge.ends[1]]]
+    *steps, last = edge.bonds
+    (start, _), *rest = last
+    wrong = replace(edge, bonds=(*steps, ((start, len(target.ends)), *rest)))
+
+    blocks, net, _ = conclude(with_edges(finite.net, [wrong, *others]))
+    assert not blocks.reason
+    assert "connection point" in net.reason
+
+
 def test_missing_and_double_edges_are_noticed(parts):
     edges = parts.net.network.edges
     for wrong in (edges[1:], [*edges, edges[0]]):

@@ -1,6 +1,7 @@
 import ase
 import numpy as np
 import pytest
+from scipy.spatial.transform import Rotation
 
 from pormake import BuildingBlock
 from pormake.assembly import linker_states
@@ -140,6 +141,27 @@ class TestLinkers:
             set(),
         )
         return linkers, scaled, edges, bbs, permutations
+
+    def test_linker_twists_agree_within_two_degrees(self, mounted):
+        """A small rotation about the axis preserves the linker on either side of zero."""
+        _, net, edges, blocks, permutations = mounted
+        single = Linkers(
+            edges[:1],
+            net.atoms.cell[:],
+            blocks,
+            permutations,
+            groups_by_slot(blocks),
+            set(),
+        )
+        angles = np.radians([1.9, 2.1, 357.9, 358.1])
+        turns = Rotation.from_rotvec(angles[:, None] * single.frames[0, 0])
+        images = LinkerImages(
+            single, np.zeros((4, 1), dtype=int), turns.as_matrix()
+        )
+        np.testing.assert_array_equal(
+            images.are_followed(np.arange(4), np.zeros(1)),
+            [True, False, False, True],
+        )
 
     def test_overlap_is_that_of_the_finished_structure(self, mounted):
         linkers, net, edges, bbs, permutations = mounted

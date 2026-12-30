@@ -26,6 +26,15 @@ ALONG = np.diag([1.0, -1.0, 1.0])
 GOLDEN = (1 + 5**0.5) / 2
 
 
+def test_rounding_at_zero_and_half_a_turn_preserves_the_twofold_axis():
+    """Fitting can put the cosine just outside either end of its range."""
+    large = np.nextafter(1.0, 2.0)
+    identity = np.eye(3) * large
+    half_turn = np.diag([-large, -large, 1.0])
+    with np.errstate(invalid="raise"):
+        assert block_symmetry.name_of(np.array([identity, half_turn])) == "C2"
+
+
 @pytest.mark.parametrize("limit", [1, 2, 3])
 def test_symmetry_averaging_stops_at_the_round_limit(monkeypatch, limit):
     """Even an unattainable accuracy cannot require an extra round."""

@@ -169,6 +169,30 @@ def test_displacements_are_those_that_were_made(low_symmetry):
     assert result.max_displacement == result.displacements[5]
 
 
+def test_positions_include_the_same_translation_as_the_offsets(low_symmetry):
+    """An isolated displacement shifts the best alignment by its share of the mean."""
+    crystal = low_symmetry
+    n = len(crystal.numbers)
+    change = np.zeros_like(crystal.positions)
+    change[0, 0] = 0.012
+    expected = change - change.mean(axis=0)
+    rng = np.random.default_rng(29)
+    for _ in range(5):
+        order = rng.permutation(n)
+        images = rng.integers(-2, 3, (n, 3)) @ crystal.lattice
+        moved = (crystal.positions + change)[order] + images + rng.random(3)
+        rebuilt = Periodic(crystal.numbers[order], moved, crystal.lattice)
+        result = compare(rebuilt, crystal, order)
+
+        np.testing.assert_allclose(
+            result.offsets[0], expected, atol=1e-6, rtol=0
+        )
+        # The returned positions follow the rebuilt order, up to whole cells.
+        residual = result.positions - (crystal.positions + expected)[order]
+        cells = residual @ np.linalg.inv(crystal.lattice)
+        np.testing.assert_allclose(cells, np.rint(cells), atol=1e-8, rtol=0)
+
+
 def test_strain_of_the_cell(low_symmetry):
     larger = Periodic(
         low_symmetry.numbers,

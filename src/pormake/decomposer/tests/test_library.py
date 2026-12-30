@@ -296,6 +296,19 @@ def test_damaged_lines_do_not_lock_the_library(library, cifs, tmp_path, damage):
     assert continued.add(cifs) == {}
 
 
+@pytest.mark.parametrize("field", ["units", "nets"])
+def test_an_incomplete_update_preserves_the_last_valid_entry(tmp_path, field):
+    """A line of valid JSON can still lack the details of a unit or a net."""
+    header = {"file": "x.cif", "options": {"verify": False}, "sha256": "a" * 64}
+    previous = dict(header, status="refused", reason="only molecules")
+    update = dict(header, status="done", reproduced=None, units=[], nets=[])
+    update[field] = [{}]
+    (tmp_path / "index.jsonl").write_text(
+        json.dumps(previous) + "\n" + json.dumps(update)
+    )
+    assert Library(tmp_path).entries == {"x.cif": previous}
+
+
 def test_files_whose_blocks_are_gone_are_read_again(cifs, tmp_path):
     library = Library(tmp_path)
     library.add(cifs / "a.cif", verify=False)

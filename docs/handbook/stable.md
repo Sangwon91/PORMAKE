@@ -173,6 +173,9 @@ changes that are in no commit.
   Tests that are written for a missed error prove nothing about the next one, so afterwards
   `--draw 2` takes 200 others, and so on. The notes say which draw it was.
   Start the first draw with `make ci-checks BRANCH=main` on the frozen branch.
+  After adding tests for a miss, use `make ci-checks BRANCH=main DRAW=2` for
+  the next assessment. Keep the same draw number when replacing changes
+  that the independent reviewer proved equivalent.
   In **Stable checks** on GitHub, leave the seed empty for
   a measurement. Giving a seed makes it a trial. The workflow divides the changes among
   18 jobs by the time their tests took and waits for all 18 results. Download **outcome**
@@ -243,6 +246,13 @@ contains 1,000 MOFs. These SHA-256 digests cover all three manifests.
 | Unknown MOFs | `af2b5d85efe61a1fb72c77b8628222da90566a51d7e9309024612cbec8397776` |
 | Unknown COFs | `76a3841b8596445c686eca20cc2f60d26d1b8874fa7b6d6cc7335525fbed6f91` |
 | Development MOFs | `711cffba10cb6bfb0de0fa600a730b7bbf89f525b24982692514c9f8de2f46f2` |
+
+The [first draw](https://github.com/Sangwon91/PORMAKE/actions/runs/52800255806)
+on `d4a83eec` found 154 of 200 errors. Even if tests found all five
+replacements for equivalent changes, the total could only reach 159.
+Five missed errors changed results on the separate set of structures.
+Both counts failed limit 6. The sample stayed closed. The next assessment
+uses draw 2 with the new tests.
 
 The custodian first collects six passing records for limits 3–8 in
 `FOLDER` on the frozen commit. `DATA` contains the development collection.

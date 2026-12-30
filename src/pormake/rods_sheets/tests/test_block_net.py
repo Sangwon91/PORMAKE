@@ -24,7 +24,7 @@ from pormake.rods_sheets.block_net import (
 from pormake.rods_sheets.poses import find_poses
 from pormake.rods_sheets.rod_patterns import _turns
 from pormake.rods_sheets.small_net import SmallNet
-from pormake.rods_sheets.wiring import Body, Puzzle, _State
+from pormake.rods_sheets.wiring import Body, Puzzle, _State, divide
 
 # Half a bond between two blocks, and the period of the rods (angstrom).
 HALF, PERIOD = 0.75, 4.0
@@ -92,6 +92,28 @@ def test_a_rod_and_a_linker_keep_their_reach_when_translated():
         for block, radius in ((node, 2), (linker, 1.5)):
             block.atoms.translate(shift)
             assert arrangement.reach(block) == pytest.approx(radius + HALF)
+
+
+def test_nearly_parallel_arms_follow_their_neighbors_in_any_order():
+    """Two crosses 3 degrees apart can point all eight arms exactly."""
+    cross = star(4)
+    other = cross.atoms.copy()
+    other.rotate(3, "z")
+    other.translate([0, 0, 1.75])
+    n = cross.n_atoms
+    bonds = [*cross.bonds.tolist(), *(cross.bonds + n).tolist(), (0, n)]
+    block = pm.BuildingBlock.from_atoms(cross.atoms + other, "pair", bonds)
+    arms = (
+        block.connection_points - block.atoms.positions[block.anchors]
+    ) / HALF
+
+    rng = np.random.default_rng(0)
+    for _ in range(4):
+        wanted = rng.permutation(arms)
+        best = divide(block, [1] * 8, wanted)[0]
+        order = np.ravel(best.parts)
+        assert sorted(order) == list(range(8))
+        np.testing.assert_allclose(arms[order] @ best.matrix, wanted, atol=1e-3)
 
 
 def test_all_trial_cells_close_the_joints_of_a_straight_chain():

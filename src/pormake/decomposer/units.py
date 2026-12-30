@@ -23,7 +23,16 @@ from ..platform.input_checks import SINGLE
 from .crystal import Crystal
 from .cutting import Cuts
 from .elements import HYDROGEN, formula, is_metal
-from .graph import HOME, BondGraph, Cell, Piece, add, reduce_cell, subtract
+from .graph import (
+    HOME,
+    BondGraph,
+    Cell,
+    Piece,
+    add,
+    lattice_basis,
+    reduce_cell,
+    subtract,
+)
 from .matching import Colors, Placement, Shape, isomorphism, superpose
 
 # Copies of a unit of which some atom except hydrogen is farther than this
@@ -144,19 +153,26 @@ class Part:
 
     @cached_property
     def neighbors(self) -> list[set[tuple[int, Cell]]]:
-        """list of set: The distinct copies of fragments next to each one."""
+        """list of set: Neighbors up to the periods of the two fragments."""
         near: list[set[tuple[int, Cell]]] = [set() for _ in self.fragments]
         for joint in self.joints:
             (a, b), image = joint.fragments, joint.image
             back = subtract(HOME, image)
-            near[a].add((b, self._reduced(image, a, b)))
-            near[b].add((a, self._reduced(back, a, b)))
+            lattice = _joint_lattice(self.fragments[a], self.fragments[b])
+            near[a].add((b, reduce_cell(image, lattice)))
+            near[b].add((a, reduce_cell(back, lattice)))
         return near
 
-    def _reduced(self, image: Cell, a: int, b: int) -> Cell:
-        """Return an image up to the translations of both fragments."""
-        lattice = self.fragments[a].lattice or self.fragments[b].lattice
-        return reduce_cell(image, lattice)
+
+def _joint_lattice(a: Fragment, b: Fragment) -> tuple[Cell, ...]:
+    """Return the shifts that preserve a pair of fragments up to translation.
+
+    Moving either end by its own period leaves that fragment unchanged.
+    The relative image can therefore change by any sum of their periods.
+    """
+    if a.lattice and b.lattice and a.lattice != b.lattice:
+        return lattice_basis([*a.lattice, *b.lattice])
+    return a.lattice or b.lattice
 
 
 def take_apart(crystal: Crystal, cuts: Cuts) -> list[Part]:
@@ -253,7 +269,7 @@ def _joints(
             add(fragments[a].cell_of[i], image), fragments[b].cell_of[j]
         )
         pair = points[End(bond, 0)][1], points[End(bond, 1)][1]
-        lattice = fragments[a].lattice or fragments[b].lattice
+        lattice = _joint_lattice(fragments[a], fragments[b])
         step = reduce_cell(step, lattice)
         back = reduce_cell(subtract(HOME, step), lattice)
         if (b, a, back) < (a, b, step):

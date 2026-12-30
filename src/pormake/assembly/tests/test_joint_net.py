@@ -35,6 +35,24 @@ def test_places_have_distinct_codes_with_short_integers():
     np.testing.assert_array_equal(short, codes)
 
 
+def test_a_chain_with_two_sites_is_centered_between_them():
+    """Each site sits halfway between the two images of its neighbor."""
+    joints = np.array([[0, 0, 1, 0, 0, 0, 0], [1, 1, 0, 1, 1, 0, 0]])
+    chain = JointNet(np.arange(2), joints, np.zeros((2, 3)))
+    np.testing.assert_allclose(
+        chain.x, [[-0.25, 0, 0], [0.25, 0, 0]], rtol=0, atol=1e-12
+    )
+
+
+def test_a_closed_ring_has_no_periodic_direction():
+    joints = np.array(
+        [[0, 0, 1, 0, 0, 0, 0], [1, 1, 2, 0, 0, 0, 0], [2, 1, 0, 1, 0, 0, 0]]
+    )
+    ring = JointNet(np.arange(3), joints, np.eye(3) / 4)
+    assert len(ring.connected) == 0
+    assert np.linalg.matrix_rank(ring.layers) == 3
+
+
 class TestParts:
     """Four atoms in two chains along the first vector, one above the other."""
 

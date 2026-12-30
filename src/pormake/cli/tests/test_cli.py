@@ -319,10 +319,14 @@ def test_long_names_of_blocks_stay_apart_from_their_fit(capsys):
     assert len({line.rindex(" ") for line in lines}) == 1
 
 
-def test_topology_can_skip_the_comparison(capsys):
-    """``--fits 0`` prints only what ``describe()`` prints."""
-    assert cli.main(["topology", "tbo", "--fits", "0"]) == 0
-    assert "Best fitting" not in capsys.readouterr().out
+def test_topology_can_skip_the_comparison(capsys, monkeypatch):
+    """The entry point keeps the subcommand and honors --fits 0."""
+    argv = ["pormake", "topology", "tbo", "--fits", "0"]
+    monkeypatch.setattr(sys, "argv", argv)
+    assert cli.main() == 0
+    out = capsys.readouterr().out
+    assert "56 nodes" in out and "96 edges" in out
+    assert "Best fitting" not in out
 
 
 def test_the_number_of_interpenetrating_nets_can_be_chosen(
@@ -603,7 +607,13 @@ def test_every_arrangement_can_be_written(layers, tmp_path, capsys):
         output = tmp_path / "rods.cif"
         args = ["build", "hcb", "-n", "0=Zn-dobpdc", "-o", str(output)]
         assert cli.main([*args, *options]) == 0
-        assert "mirror images" not in capsys.readouterr().out
+        out = capsys.readouterr().out
+        assert "mirror images" not in out
+        if "--arrangement" in options:
+            assert "arrangement 2 of 2" in out
+            assert "--arrangement" in out
+        else:
+            assert "--arrangement" not in out
         cells.append(ase.io.read(output).cell.cellpar())
     assert cells[0] == pytest.approx(cells[1])
 
