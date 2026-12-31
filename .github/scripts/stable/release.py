@@ -11,7 +11,7 @@ import json
 import re
 import sys
 from collections.abc import Mapping
-from dataclasses import asdict
+from dataclasses import asdict, replace
 from pathlib import Path
 
 import limits
@@ -127,11 +127,19 @@ def write_page(version: str, outcomes: Mapping[int, Outcome]) -> str:
 
 
 def report(version: str, out: Path) -> None:
-    """Write the two files of a version from the outcomes in a folder."""
+    """Write the two files of a version from the outcomes in a folder.
+
+    The files are public, so commands name the home folder as ``~``.
+    """
     files = sorted(out.glob("limit-*.json"))
-    outcomes = read_outcomes(
-        "[" + ",".join(path.read_text("utf-8") for path in files) + "]"
-    )
+    outcomes = {
+        number: replace(
+            outcome, command=outcome.command.replace(str(Path.home()), "~")
+        )
+        for number, outcome in read_outcomes(
+            "[" + ",".join(path.read_text("utf-8") for path in files) + "]"
+        ).items()
+    }
     RELEASES.mkdir(exist_ok=True)
     whole = [asdict(outcomes[number]) for number in sorted(outcomes)]
     (RELEASES / f"{version}.json").write_text(

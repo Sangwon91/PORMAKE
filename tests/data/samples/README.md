@@ -321,6 +321,31 @@ pass on the new commit, the custodian opens the sample once. Every file
 counts. If limit 1 fails, the sample joins the known crystals and 1.0.0
 needs a fresh draw.
 
+### Seventh assessment results
+
+On `f6a1d920`, limits 2 through 8 passed. The custodian then opened the
+sample once. Limit 1 passed with 6 defects among 757 crystals, 0.79 %.
+The exact one-sided 95 % upper bound is 1.56 %, so the true rate can be
+above the limit of 1 %. The intervals are two-sided 95 % Wilson intervals.
+
+| Group | Serious defects | Within 0.5 Å | Refused | Build by type refused |
+| --- | --- | --- | --- | --- |
+| Layers | 5/594 (0.36–1.96 %) | 444/594 (71.10–78.07 %) | 0 | 132 |
+| Three-dimensional | 1/163 (0.11–3.39 %) | 127/163 (70.94–83.60 %) | 0 | 7 |
+
+Five of the six defects appeared when `build_by_type` joined the blocks
+again. In the sixth, the independent check could not read the source file:
+
+- Two builds stopped with NumPy's `SVD did not converge`.
+- One result had H and O atoms 0.60 Å apart.
+- One stopped with `lattice image (5, 0, 0) has no CIF symmetry code`,
+  after warnings that the cell is too small for its atoms.
+- One stopped because two blocks would bond the same atoms twice.
+- The check of one source file stopped with `'n' is not a valid Element`.
+
+They are open. Corrections change the package, so they wait for 1.0.1.
+The [report](../../../docs/releases/1.0.0.md) has all numbers.
+
 ## Known crystals for regression checks
 
 The current [limit 2](../../../docs/handbook/stable.md#the-limits) uses
