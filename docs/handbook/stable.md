@@ -142,8 +142,8 @@ Two testers follow [their brief](../../.github/scripts/stable/testers.md).
 An independent [reader](../../.github/scripts/stable/readers.md) judges the
 checks and findings. Count five distinct tasks per tester for each of the
 [six questions](purpose.md#why-each-part-exists). Replace rejected tasks.
-One round suffices, even from an earlier commit. Every accepted task and
-every finding script must pass again with the present wheel.
+One round suffices, even from an earlier commit. Every accepted task must
+pass again with the present wheel. The scripts of findings run again too.
 
 A serious finding is corrected if its script failed with the original
 package and passes now, or the reader explains the correction in `solved`.

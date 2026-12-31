@@ -172,3 +172,9 @@ class TestDatabase:
     def test_other_names_are_unknown(self, database, name):
         with pytest.raises(BuildingBlockNotFoundError):
             database.get_building_block(name)
+
+
+def test_the_help_names_every_geometry():
+    """The table is not public, so its names must be in the text."""
+    for name in GEOMETRIES:
+        assert f'``"{name}"``' in single_atom.__doc__

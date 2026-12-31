@@ -100,8 +100,13 @@ def single_atom(
     symbol : str
         The element.
     geometry : str
-        Where the connection points are: one of :data:`GEOMETRIES`.
-        With ``bischelate`` the atom goes on an edge between two pairs of
+        Where the connection points are: ``"linear"``, ``"trigonal"``,
+        ``"tetrahedral"``, ``"square"``, ``"square_pyramidal"``,
+        ``"trigonal_bipyramidal"``, ``"octahedral"``,
+        ``"trigonal_prismatic"``, ``"pentagonal_bipyramidal"``, ``"cubic"``,
+        ``"square_antiprismatic"``, ``"tricapped_trigonal_prismatic"``,
+        ``"cuboctahedral"``, ``"icosahedral"`` or ``"bischelate"``.
+        With ``"bischelate"`` the atom goes on an edge between two pairs of
         donors in a square plane, with one point for each pair.
     arm : float, optional
         Distance in angstrom of the connection points from the atom. By

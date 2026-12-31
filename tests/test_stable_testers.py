@@ -231,14 +231,19 @@ def test_a_reader_can_verify_a_documentation_fix(program, tmp_path, solved):
     assert repeat(program, tmp_path)[0] == (2, 1, int(not solved))
 
 
-@pytest.mark.parametrize(
-    "verdict", [HARMLESS, SERIOUS | {"solved": "text changed"}]
-)
-def test_every_finding_script_must_pass_now(program, tmp_path, verdict):
+def test_a_wrong_finding_that_still_fails_blocks_nothing(program, tmp_path):
+    """A tester who was wrong must not stop a release forever."""
     write_round(
-        tmp_path, 1, [(3, "a text", FAILS)], verdicts={"tester-2/1": verdict}
+        tmp_path, 1, [(3, "a text", FAILS)], verdicts={"tester-2/1": HARMLESS}
     )
-    assert repeat(program, tmp_path)[0][0] == 0
+    assert repeat(program, tmp_path)[0] == (2, 0, 0)
+
+
+def test_a_serious_finding_that_still_fails_is_left(program, tmp_path):
+    write_round(
+        tmp_path, 1, [(3, "a text", FAILS)], verdicts={"tester-2/1": SERIOUS}
+    )
+    assert repeat(program, tmp_path)[0] == (2, 1, 1)
 
 
 def test_four_findings_require_another_round(program, tmp_path):

@@ -369,8 +369,8 @@ class Repeated:
             total += counted
             notes += why
             valid &= passed
-        serious, left, passed, why = self._judge(folder, findings, judged, pool)
-        if not valid or not passed:
+        serious, left, why = self._judge(folder, findings, judged, pool)
+        if not valid:
             total = 0
         head = f"{folder.name} — {total} tasks, {serious} serious defects, originally on {original}"
         if not judged.reader:
@@ -442,8 +442,11 @@ class Repeated:
 
     def _judge(
         self, folder, findings, judged, pool
-    ) -> tuple[int, int, bool, list[str]]:
-        """Return how many findings are serious and are still there, with notes on all."""
+    ) -> tuple[int, int, list[str]]:
+        """Return how many findings are serious and are still there, with notes on all.
+
+        The script of a tester who was wrong may fail forever, so only serious ones decide.
+        """
         scripts = [
             (name, each.script)
             for name, each in findings.values()
@@ -475,7 +478,7 @@ class Repeated:
                 f"{judged.reader or 'No reader'}: "
                 f"{' '.join(filter(None, (verdict.reason, verdict.solved)))} ({shown})"
             )
-        return serious, left, not any(now.values()), notes
+        return serious, left, notes
 
 
 def read_json(path: Path) -> dict:

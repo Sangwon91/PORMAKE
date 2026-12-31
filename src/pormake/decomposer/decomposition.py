@@ -84,8 +84,9 @@ def decompose(
     bonds : {"auto", "file", "distances"}, optional
         Whether bonds are taken from the file. By default they are if it lists
         them with their types, as files written by PORMAKE do. Additional bonds
-        inferred from interatomic distances are included as well; see
-        :func:`read_crystal`.
+        inferred from interatomic distances are included as well, unless the
+        atoms merely collide. ``"file"`` takes the list as it is, and
+        ``"distances"`` ignores it.
     solvent : {"keep", "remove"}, optional
         How to handle terminal neutral molecules coordinated to a metal atom.
         They are part of the cluster unless they are removed.

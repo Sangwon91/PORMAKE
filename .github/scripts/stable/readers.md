@@ -101,5 +101,6 @@ a reader checks the change and describes it in the verdict.
 ```
 
 The program repeats every accepted task and every finding script with the present package.
-All must pass for this round to count. A fourth serious finding requires another round,
+All accepted tasks must pass for this round to count. Among the findings, only the serious
+ones decide, since the script of a tester who was wrong may fail forever. A fourth serious finding requires another round,
 even when all four have been corrected.
