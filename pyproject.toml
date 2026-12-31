@@ -43,7 +43,8 @@ dependencies = [
 pormake = "pormake.cli:main"
 
 [project.urls]
-Homepage = "https://github.com/Sangwon91/PORMAKE"
+Homepage = "https://pormake.dartwork.io"
+Documentation = "https://pormake.dartwork.io/docs"
 Repository = "https://github.com/Sangwon91/PORMAKE"
 Issues = "https://github.com/Sangwon91/PORMAKE/issues"
 Changelog = "https://github.com/Sangwon91/PORMAKE/blob/main/CHANGELOG.md"

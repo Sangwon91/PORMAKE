@@ -2,6 +2,12 @@
 
 **Por**ous materials **Make**r: choose a net and a few building blocks, and get the crystal.
 
+[![Zirconium, copper or zinc clusters and a linker are chosen on pormake.dartwork.io, and the crystal changes](https://raw.githubusercontent.com/Sangwon91/PORMAKE/main/docs/assets/site.webp)](https://pormake.dartwork.io)
+
+**Try it in your browser at [pormake.dartwork.io](https://pormake.dartwork.io). There is nothing to install.** Build a crystal in the [constructor](https://pormake.dartwork.io/constructor), copy a script from the [examples](https://pormake.dartwork.io/examples), or read the [guides](https://pormake.dartwork.io/docs).
+
+## The idea
+
 ![A net and two building blocks give the crystal HKUST-1](https://raw.githubusercontent.com/Sangwon91/PORMAKE/main/docs/assets/idea.svg)
 
 PORMAKE is a Python library. It puts building blocks on the nodes and edges of a net, works out the cell, and writes a CIF file. The result can be a MOF, a COF, a ZIF, or another framework, known or hypothetical. PORMAKE computes geometry only, not energy, so relax the structure with another program before computing properties.
@@ -18,6 +24,8 @@ The sentence at the top is all you need to know to begin. The rest answers the q
 6. **Can I work without a script, or with thousands of structures?** There is a command-line tool, a local web page, and a skill for AI agents. Scripts for version 1.0 will run with every version 1.x.
 
 [What PORMAKE can do, and why](https://github.com/Sangwon91/PORMAKE/blob/main/docs/features.md) lists every function under these questions.
+
+[![Eight frameworks at the same scale, from a honeycomb layer and MOF-74 to HKUST-1 and UiO-66 with defects](https://raw.githubusercontent.com/Sangwon91/PORMAKE/main/docs/assets/site-crystals.webp)](https://pormake.dartwork.io/examples)
 
 ## Installation
 
@@ -86,6 +94,8 @@ AI agents know only old versions of PORMAKE. The folder [`skills/pormake`](https
 
 | You want to | Read |
 | --- | --- |
+| Build a crystal without installing anything | [Constructor](https://pormake.dartwork.io/constructor) on pormake.dartwork.io |
+| Learn step by step, or look up a function | [Guides and API reference](https://pormake.dartwork.io/docs) on pormake.dartwork.io |
 | See what is possible, and which function does it | [What PORMAKE can do, and why](https://github.com/Sangwon91/PORMAKE/blob/main/docs/features.md) |
 | Build something like an example | [Examples](https://github.com/Sangwon91/PORMAKE/blob/main/docs/examples.md), from HKUST-1 to crystals that are taken apart |
 | Evaluate a structure | [Numbers of a build](https://github.com/Sangwon91/PORMAKE/blob/main/docs/examples.md#numbers-of-a-build) |

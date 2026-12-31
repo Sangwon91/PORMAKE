@@ -28,7 +28,7 @@ PYTEST := uv run pytest
 	check verify format lint format-check types architecture \
 	test test-browser test-network test-page browsers coverage coverage-table \
 	web notebook data-nets data-bonds data-rods data-combinations check-combinations \
-	data-metal-bonds data-space-groups picture data-interface \
+	data-metal-bonds data-space-groups picture site-pictures data-interface \
 	data-results \
 	build check-wheel version changelog stable stable-report release-check ci ci-trial ci-systems ci-checks
 
@@ -135,6 +135,9 @@ data-space-groups: ## Compare the tables of space groups with pymatgen (ARGS=--w
 
 picture: ## Draw the picture of the README
 	uv run python $(SCRIPTS)/draw_idea.py
+
+site-pictures: ## Take the pictures of pormake.dartwork.io for the README, with Google Chrome
+	uv run --with playwright python $(SCRIPTS)/shoot_site.py
 
 data-interface: ## Record new names, options and blocks that scripts can use
 	uv run python tests/interface.py
