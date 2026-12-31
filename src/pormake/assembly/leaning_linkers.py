@@ -569,7 +569,7 @@ class _Bends:
         images: NDArray[np.int64],
         rotation: NDArray[np.float64],
     ) -> NDArray[np.float64]:
-        """Return the rotations of blocks that are images of another one.
+        """Turn each image with the first block, preserving its hand.
 
         Parameters
         ----------
@@ -590,7 +590,23 @@ class _Bends:
         products = np.zeros((len(chosen), 3, 3))
         for v in (shapes.points, shapes.directions):
             products += np.einsum("kpi,pj->kij", v[targets], v[source])
-        turned = best_rotations(products @ (rotation @ action.turns[chosen]))
+        turns = action.turns[chosen]
+        turned = best_rotations(products @ (rotation @ turns))
+        if self.model.stepped[body] and len(images) > 1:
+            # Nearly parallel bonds can give the wrong twist when a copy
+            # exchanges the ends. If that would fail the symmetry check,
+            # use the fit of the whole block. In each image's frame the
+            # extra rotation is Q.T @ rotation @ Q, even for a reflection.
+            comparison = self.given.comparison
+            members = action.members[chosen]
+            rows = comparison.rows[members]
+            aligned = comparison.corrections[rows, images]
+            whole = aligned @ np.swapaxes(turns, 1, 2) @ rotation @ turns
+            # The trace of the relative rotation is 1 + 2 cos(angle).
+            trace = np.einsum("kij,kij->k", turned, whole)
+            limit = 1 + 2 * math.cos(math.radians(TURN_LIMITS[-1]))
+            missed = (trace <= limit) & np.isfinite(comparison.turns[members])
+            turned[missed] = whole[missed]
         turned[images == body] = rotation
         return turned
 

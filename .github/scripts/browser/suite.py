@@ -12,6 +12,8 @@ from js import process
 TESTS = [
     "decomposer/tests/test_whole_crystal.py::test_layers_keep_their_distance_in_a_crystal",
     "decomposer/tests/test_whole_crystal.py::test_a_stack_is_the_same_however_a_file_describes_it",
+    "decomposer/tests/test_networks.py::test_a_bent_layer_fits_in_its_measured_cell",
+    "decomposer/tests/test_bonding.py::test_off_center_metal_names_the_omitted_contact",
     "assembly/tests/test_joint_net.py",
     "assembly/tests/test_contacts.py",
     "assembly/tests/test_strands.py",
@@ -27,6 +29,8 @@ TESTS = [
     "decomposer/tests/test_rods.py",
     "packing/tests/test_supercells.py",
     "rods_sheets/tests/test_larger_cells.py",
+    "rods_sheets/tests/test_pairings.py::test_only_possible_ends_are_kept_when_splitting_a_linker",
+    "rods_sheets/tests/test_pairings.py::test_second_orientation_fits_across_a_period",
     "assembly/tests/test_build_uio66.py",
     "assembly/tests/test_capping.py::test_caps_of_neighboring_periods_are_turned_together",
     "assembly/tests/test_capping.py::test_a_node_that_is_bonded_to_its_own_copy_can_be_removed",

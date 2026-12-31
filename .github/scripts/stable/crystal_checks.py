@@ -44,17 +44,65 @@ def _orbit(positions, cell, tolerance):
         yield positions[i] - delta[i, list(group)].mean(axis=0)
 
 
+def _cif_text(path: Path) -> str:
+    """Keep a pasted data_ line inside its semicolon-delimited text field.
+
+    Pymatgen splits blocks before reading fields. Join lines inside affected
+    fields as its tokenizer does, keeping both delimiters in column one.
+    Reject broken delimiters instead of hiding the rest of the file.
+    """
+    text = path.read_text(encoding="utf-8", errors="replace")
+    parts = re.split(r"(?m)^;", text)
+    if len(parts) % 2 == 0:
+        raise ValueError("unterminated CIF text field")
+    for i in range(1, len(parts), 2):
+        after = parts[i + 1]
+        if after and not after[0].isspace():
+            raise ValueError("invalid closing delimiter in CIF text field")
+        if "data_" in parts[i]:
+            parts[i] = parts[i].removesuffix("\n").replace("\n", " ") + "\n"
+    return ";".join(parts)
+
+
+def _check_loops(text: str) -> None:
+    """Reject partial rows before older pymatgen versions can drop them.
+
+    The CIF tokenizer keeps unquoted words in slot zero. A quoted tag
+    or a whole text field is one value, even if it contains a loop.
+    """
+    tokens = CifBlock._process_string(text)
+    while tokens:
+        if tokens.popleft()[0].lower() != "loop_":
+            continue
+        width = 0
+        while tokens and tokens[0][0].startswith("_"):
+            tokens.popleft()
+            width += 1
+        size = 0
+        while tokens and not tokens[0][0].lower().startswith(
+            ("_", "loop_", "data_")
+        ):
+            tokens.popleft()
+            size += 1
+        if not width or not size or size % width:
+            raise ValueError("incomplete CIF loop")
+
+
 def read_sites(path: Path):
     """Use pymatgen's CIF reader before it combines disordered sites.
 
     Count rows separately even if two alternative elements share a position.
     Keep fractional coordinates as written, without snapping to thirds.
     """
-    parser = CifParser(path, frac_tolerance=0)
-    name, data = next(
-        (k, v) for k, v in parser.as_dict().items() if "_atom_site_fract_x" in v
-    )
-    block = CifBlock(data, [], name)
+    text = _cif_text(path)
+    _check_loops(text)
+    parser = CifParser.from_str(text, frac_tolerance=0)
+    for name, data in parser.as_dict().items():
+        if "_atom_site_fract_x" in data:
+            block = CifBlock(data, [], name)
+            break
+    else:
+        raise ValueError("no CIF block with fractional coordinates")
     lattice = parser.get_lattice(block)
     operations = parser.get_symops(block)
     columns = [data[f"_atom_site_fract_{a}"] for a in "xyz"]

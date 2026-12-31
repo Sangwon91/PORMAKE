@@ -756,7 +756,7 @@ def main(arguments: Sequence[str]) -> None:
             parser.error(str(exc))
         return
     if options.final or options.sealed:
-        parser.error("only the sixth sample can be a final run")
+        parser.error("a final run needs an unused sealed sample")
     if options.sample != "tests" and not options.data:
         parser.error("--data is required for the MOF and COF collections")
     if options.processes < 1 or (

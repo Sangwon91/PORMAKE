@@ -53,6 +53,10 @@ changes that are in no commit.
 - **Crystals (1 and 2).** The names of two samples, `third` and `fourth`, are in
   [`tests/data/samples`](../../tests/data/samples/README.md) since before the first run. Composition, bonds and connections are compared by code that uses pymatgen,
   spglib and networkx, and nothing of PORMAKE but its answers.
+  A line beginning with `data_` inside a semicolon-delimited CIF text field
+  stays part of that field. The reader checks the number of values in
+  every loop before extracting coordinates. An incomplete row or an
+  unterminated text field stops the comparison.
   A short metal–carbon distance can be a diagonal through a donor. Require
   an obtuse metal–donor–carbon angle and four nonmetal neighbors of carbon,
   or a closed metal–O–C–C–O ring with that angle at both oxygens and a
@@ -236,7 +240,7 @@ and commit after an interruption. Earlier results cannot qualify a new commit.
 
 ## The sixth sample
 
-[Decision 0018](../adr/0018-sixth-sample.md) covers one assessment of
+[Decision 0018](../adr/0018-sixth-sample.md) covered one assessment of
 1.0.0 with 950 MOFs and 58 COFs. The [curators](../../tests/data/samples/README.md#the-sixth-sample)
 checked the new materials for earlier use. The development list still
 contains 1,000 MOFs. These SHA-256 digests cover all three manifests.
@@ -251,27 +255,26 @@ The [first draw](https://github.com/Sangwon91/PORMAKE/actions/runs/52800255806)
 on `d4a83eec` found 154 of 200 errors. Even if tests found all five
 replacements for equivalent changes, the total could only reach 159.
 Five missed errors changed results on the separate set of structures.
-Both counts failed limit 6. The sample stayed closed. The next assessment
-uses draw 2 with the new tests.
+Both counts failed limit 6. The sample stayed closed.
 
-The custodian first collects six passing records for limits 3–8 in
-`FOLDER` on the frozen commit. `DATA` contains the development collection.
-`SEALED` holds the two private manifests and their original files.
+On `286062c7`, [draw 2](https://github.com/Sangwon91/PORMAKE/actions/runs/52852960202)
+found 166 of 200 errors. None of the misses changed a comparison structure.
+Limits 3–8 passed. The custodian then measured all 2,008 structures once.
+The [results by group](../../tests/data/samples/README.md#sixth-assessment-results)
+include every refusal. Two limits failed.
 
-```bash
-make stable ARGS="crystals --sample sixth --final --data DATA --sealed SEALED --out FOLDER"
-```
+- **Limit 1.** Six unknown MOFs had a serious defect. The independent CIF
+  check raised four exceptions and flagged one missing C–K bond. One
+  worker exceeded 600 seconds. No COF had a serious defect.
+- **Limit 2.** The accuracy gap was 4.66 percentage points before adjustment
+  and 7.53 points after adjustment for the kind of building block.
+  The limit was five points after adjustment.
 
-The command checks every file before the first build. It never takes a
-subset. An interrupted run resumes only with the same directory, program,
-commit, installed library versions and journal. A receipt in the
-sealed folder protects the completed part of the journal against loss
-or replacement. Each pending row must match a unique expected crystal.
-A complete final row counts even if its last newline was lost.
-Completed runs stay closed. The release check needs
-both results from this sample and one commit for limits 1–8 and 10.
-The five-point gap and zero-defect rules still apply. Include every
-refusal and report the limits of the evidence at the actual sample sizes.
+The sixth sample is retired. The crystal command refuses it even with a
+fresh journal. The release check rejects its results for both a candidate
+and a release. Reports keep the original denominators. Corrections and
+diagnostic checks cannot change the decision. Another assessment requires
+a new plan and independent structures.
 
 ## The procedure
 
@@ -282,7 +285,8 @@ refusal and report the limits of the evidence at the actual sample sizes.
    correcting it. A new commit needs its own measurements.
 4. **Stop** when no independent sample remains or testers still find a serious defect in
    the fifth round. The version is not stable. Before another assessment, review a new plan.
-   The third, fourth and fifth samples are [retired](#after-the-fourth-sample).
+   The [third through fifth samples](#after-the-fourth-sample) and the
+   [sixth sample](#the-sixth-sample) are retired.
 5. **Record.** `make stable-report` writes `docs/releases/` with every value, commit and command.
    This changes no file of the package, so what was measured stays valid.
 6. **Publish** a candidate, `1.0.0rc1`, only to measure 9, and let a project that depends on

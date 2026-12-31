@@ -26,7 +26,7 @@ derived from the records; if they disagree, the record is right.
 | [0015](0015-larger-cells-for-rods.md) | Try larger cells where rods and sheets do not fit | Join them on doubled cells as well if a bond is bent by more than 10 degrees or nothing fits, and take what is clearly better | Proposed | — | — |
 | [0016](0016-one-question-per-document.md) | Give each document one question, and each fact one owner | Six questions say why each function is there, the README keeps one example, and a test compares the list of functions with the code | Proposed | — | — |
 | [0017](0017-fifth-sample.md) | Fix the fifth sample before measuring it | Use all eligible COFs up to 250 in one sealed 1.0.0 assessment and retain the zero-defect limit | Proposed | — | — |
-| [0018](0018-sixth-sample.md) | Use new experimental structures for the sixth assessment | Match direct deposits to development and fix an independent COF count for one assessment | Proposed | — | — |
+| [0018](0018-sixth-sample.md) | Use new experimental structures for the sixth assessment | Match direct deposits to development and fix an independent COF count for one assessment | Accepted | — | — |
 
 A proposed record takes effect when the owner merges it. The records list only
 alternatives that the design notes, commit messages or research notes of the project

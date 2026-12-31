@@ -71,7 +71,9 @@ def find_reasons(
             i in outcomes and outcomes[i].sample == limits.SIXTH.identity
             for i in (1, 2)
         ):
-            reasons.append("the sixth sample requires both results for 1.0.0")
+            reasons.append(
+                "1.0.0 needs both crystal results from an eligible sample"
+            )
         if len({outcomes[i].commit for i in needed - {9} if i in outcomes}) > 1:
             reasons.append("the crystal assessment needs one frozen commit")
     return reasons

@@ -232,6 +232,47 @@ between one and four structures each.
 The authors supported the models with powder diffraction. Multiple
 arrangements can fit a powder pattern. The assessment tests the
 reported coordinates and makes no claim that each position is unique.
-Report the per-structure estimates and a sensitivity analysis giving
-each paper equal weight. The private records preserve the source tables,
+The private records preserve the source tables,
 exclusions and individual identities.
+
+### Sixth assessment results
+
+On `286062c7`, the [sixth assessment](../../../docs/handbook/stable.md#the-sixth-sample)
+failed limits 1 and 2. Each row includes refusals. The intervals are
+two-sided 95% Wilson intervals for individual structures.
+
+| Group | Serious defects | Within 0.5 Å | Default refused | Still refused after retry | Build by type refused |
+| --- | --- | --- | --- | --- | --- |
+| Unknown MOFs | 6/950 (0.29–1.37%) | 654/950 (65.83–71.71%) | 2 | 0 | 152 |
+| Development MOFs | 0/1,000 (0–0.38%) | 735/1,000 (70.68–76.14%) | 52 | 1 | 37 |
+| COF powder models | 0/58 (0–6.21%) | 28/58 (35.93–60.84%) | 0 | 0 | 0 |
+
+The MOF accuracy difference was 73.50% minus 68.84%, or 4.66 percentage
+points. The fixed adjustment gave 7.53 points with an approximate 95%
+interval of 3.75 to 11.20 points at the observed mix. The decision uses
+the point estimate. The two MOF sets differ in connectivity and solvent
+treatment. The intervals cannot correct for these differences.
+
+| MOFs within 0.5 Å | Finite blocks | Rods or sheets | Unclassified | All |
+| --- | --- | --- | --- | --- |
+| Unknown layers | 136/298 | 56/64 | — | 192/362 |
+| Unknown three-dimensional | 176/270 | 286/317 | 0/1 | 462/588 |
+| All unknown | 312/568 | 342/381 | 0/1 | 654/950 |
+| Development layers | 1/1 | 1/2 | — | 2/3 |
+| Development three-dimensional | 477/707 | 219/247 | 0/1 | 696/955 |
+| Development with unresolved connectivity | 20/25 | 17/17 | — | 37/42 |
+| All development | 498/733 | 237/266 | 0/1 | 735/1,000 |
+
+The independent connectivity screen classified the rows. The columns
+use the units found by decomposition. The largest contribution to the
+gap came from unknown layers with finite blocks. Only one development
+layer had finite blocks, too few for a separate reference rate.
+
+Among the COFs, 20 of 45 layers and 8 of 13 three-dimensional models
+were within 0.5 Å. Weighting the 36 papers equally gave 44.68% compared
+with 48.28% by structure. Leaving out one paper at a time gave 44.44%
+to 50.91% by structure. The serious defect count stayed zero throughout.
+The intervals above do not account for dependence within papers.
+
+The sample is closed. Keep these measurements for diagnosis and regression
+tests only. No later correction changes the result.

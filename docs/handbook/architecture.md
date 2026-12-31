@@ -220,6 +220,12 @@ except for the fit of the nodes to the net. A custom scaler or locator, or
 `optimize_orientation=False`, switches this stage off, for the same reason as above.
 `settle=False` does so on request.
 
+A stepped linker has two nearly parallel bonds. Fitting the ends alone can
+give a poor twist when a symmetry operation exchanges them. If that turn and
+the turn fitted to the whole block differ by at least the smallest
+[`TURN_LIMITS`](numerics.md#settling) angle, `leaning_linkers.py` uses the
+whole block fit when available. The same symmetry check still applies.
+
 For the crossing check, a sphere encloses both ends of a strand before and after it moves.
 `contacts.py` finds overlapping spheres in [batches](numerics.md#settling) of periodic images.
 `strands.py` follows each pair in its given image over the whole path. Two passages in opposite
@@ -452,6 +458,14 @@ builder distinguishes slots of different counts when finding a smaller cell
 and checks the number of connection points on each side before ranking
 arrangements. A net without those counts leaves that choice to geometry.
 The separate test of reconstruction from bonds still infers the arrangement.
+
+When a linker has several connection points at each end, the search
+assigns them to the two ends in order. Each partial assignment must fit
+distinct ports of at least one orientation on that side, including ports
+in neighboring periods. Adding another point cannot repair a distance
+that already failed. Trying the first end first keeps the order used to
+break ties. The cache compares exact distances because rounding can put
+two orientations on the same side of a tolerance when only one fits.
 
 ## Invariants
 

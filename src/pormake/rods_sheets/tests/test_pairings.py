@@ -179,3 +179,56 @@ def test_the_search_for_joints_ends_when_the_time_is_over(edge):
     firsts, seconds, linker, lattice = edge
     with pytest.raises(TimeoutError):
         find_joints(firsts, seconds, [(0, 0)], linker, lattice, check=stop)
+
+
+def test_only_possible_ends_are_kept_when_splitting_a_linker():
+    """Four nearby points form each end. Both orders fit the same ports."""
+    points = np.array(
+        [[0.0, 0.0, 0.0], [0.0, 4.0, 0.0], [0.0, 0.0, 7.0], [0.0, -4.0, 11.0]]
+    )
+    # Alternate the ends so neither is the first half of the list.
+    across = np.array([20.0, 0.0, 0.0])
+    own = sites(np.stack([points, points + across], axis=1).reshape(-1, 3))
+    own.directions[:, 0] = [-1.0, 1.0] * 4
+    linker = Linker(own)
+    left, right = (Side(sites(points), list(range(4))) for _ in range(2))
+    left.sites.directions[:, 0] = 1.0
+    right.sites.directions[:, 0] = -1.0
+    lattice = np.array([[0.0, 0.0, 100.0]])
+    [joints] = find_joints([left], [right], [(0, 0)], linker, lattice)
+
+    first, second = (0, 2, 4, 6), (1, 3, 5, 7)
+    assert [joint.links[0].order for joint in joints] == [
+        first + second,
+        second + first,
+    ]
+    np.testing.assert_allclose(
+        [j.displacement for j in joints], [across, -across], atol=1e-9
+    )
+    # There are 70 balanced splits, but no mixed end can span 20 angstrom.
+    assert len(linker.known_ways) <= 2
+
+
+def test_second_orientation_fits_across_a_period():
+    """Only one orientation has a neighbour within the distance tolerance."""
+    points = np.array([[0.0, 0.0, 0.0], [0.0, 0.0, 2.0]])
+    own = sites(np.vstack([points, points + np.array([20.0, 0.0, 0.0])]))
+    own.directions[:, 0] = [-1.0, -1.0, 1.0, 1.0]
+    right = Side(sites(points), [0, 1])
+    right.sites.directions[:, 0] = -1.0
+    lattice = np.array([[0.0, 0.0, 10.0]])
+    lefts = []
+    for error in (1e-5, -1e-5):
+        side = sites(points.copy())
+        side.directions[:, 0] = 1.0
+        side.points[1, 2] += PORT_TOLERANCE + error - 10.0
+        lefts.append(Side(side, [0, 1]))
+
+    missed, found = find_joints(
+        lefts, [right], [(0, 0), (1, 0)], Linker(own), lattice
+    )
+    assert not missed
+    assert found
+    for joint in found:
+        [link] = joint.links
+        assert sorted(abs(n) for (n,) in link.first_shifts) == [0, 1]
