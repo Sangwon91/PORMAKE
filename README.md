@@ -21,8 +21,6 @@ The sentence at the top is all you need to know to begin. The rest answers the q
 
 ## Installation
 
-> This page describes the release candidate of version 1.0. Without a version number you still get 0.2.3, which has [a page of its own](https://github.com/Sangwon91/PORMAKE/tree/v0.2.3). To install the candidate, use `pormake==1.0.0rc1` instead of `pormake`.
-
 PORMAKE needs Python 3.12 or newer and runs on Linux, macOS and Windows. With [uv](https://docs.astral.sh/uv/), which also gets the right Python:
 
 ```bash

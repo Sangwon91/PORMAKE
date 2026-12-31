@@ -7,7 +7,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-## [1.0.0rc1] - 2026-12-31
+## [1.0.0] - 2026-12-31
 
 ### Changes that affect existing scripts
 
@@ -996,8 +996,8 @@ _Released on PyPI._
 
 - Initial public release on PyPI.
 
-[Unreleased]: https://github.com/Sangwon91/PORMAKE/compare/v1.0.0rc1...HEAD
-[1.0.0rc1]: https://pypi.org/project/pormake/1.0.0rc1/
+[Unreleased]: https://github.com/Sangwon91/PORMAKE/compare/v1.0.0...HEAD
+[1.0.0]: https://pypi.org/project/pormake/1.0.0/
 [0.2.3]: https://pypi.org/project/pormake/0.2.3/
 [0.2.2]: https://pypi.org/project/pormake/0.2.2/
 [0.2.1]: https://pypi.org/project/pormake/0.2.1/
