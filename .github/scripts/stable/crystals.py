@@ -17,10 +17,10 @@ import signal
 import subprocess
 import sys
 import time
+from collections import defaultdict
 from collections.abc import Sequence
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from dataclasses import asdict, dataclass, field, fields
-from fractions import Fraction
 from importlib import metadata
 from itertools import islice
 from pathlib import Path
@@ -35,7 +35,7 @@ SAMPLES = record.ROOT / "tests/data/samples"
 FINITE = "finite"
 PERIODIC = "rods or sheets"
 DEVELOPMENT = "development"
-MOF = "unknown MOFs"
+MOF = "MOFs"
 COF = "COFs"
 
 
@@ -51,7 +51,6 @@ class Result:
     distances: list = field(default_factory=list)
     seconds: float = 0.0
     crashed: bool = False
-    collection: str = ""
 
 
 def _refusal(result, stage, error):
@@ -263,7 +262,6 @@ def run(path):
             Path(directory),
         )
     result.seconds = round(time.monotonic() - start, 3)
-    result.collection = path.parent.name
     return result
 
 
@@ -303,6 +301,43 @@ def cases(options):
     raise ValueError("expected a development or test sample")
 
 
+def known_files(data, retired, temporary):
+    """Verify each manifest before measuring any file. Use only the bytes checked."""
+    jobs = []
+    seen = set()
+
+    def keep(group, path, raw):
+        digest = hashlib.sha256(raw).hexdigest()
+        if digest in seen:
+            raise ValueError("repeated known crystal")
+        seen.add(digest)
+        target = temporary / path.parent.name / path.name
+        target.parent.mkdir(exist_ok=True)
+        target.write_bytes(raw)
+        jobs.append((group, target))
+        return digest
+
+    for name, expected in limits.LISTS.items():
+        group = COF if name.startswith("cofs") else MOF
+        if name == "mofs-development":
+            group = DEVELOPMENT
+        lines = []
+        for _, path in _files(data, name, group):
+            digest = keep(group, path, path.read_bytes())
+            lines.append(f"{digest}  {path.name}\n")
+        if (
+            hashlib.sha256("".join(sorted(lines)).encode()).hexdigest()
+            != expected
+        ):
+            raise ValueError(f"unexpected {name} manifest")
+    for (folder, kind), expected in limits.RETIRED.items():
+        for path, raw in sealed_sample.verified_files(
+            retired / folder, kind, expected
+        ):
+            keep(MOF if kind == "mofs" else COF, path, raw)
+    return jobs
+
+
 def signature(sample):
     """Bind checkpoints to this commit, package, program and sample."""
     if record.git(
@@ -318,7 +353,7 @@ def signature(sample):
         platform.platform(),
     ):
         digest.update(name.encode())
-    if sample == limits.SIXTH.name:
+    if sample in ("seventh", "known"):
         for package in (
             "ase",
             "networkx",
@@ -404,7 +439,7 @@ def collect(jobs, out, sample, processes, progress=None):
     if not jobs:
         raise ValueError("empty sample")
     out.mkdir(parents=True, exist_ok=True)
-    path = out / "crystals.jsonl"
+    path = out / ("known.jsonl" if sample == "known" else "crystals.jsonl")
     program = signature(sample)
     keyed = {}
     for group, file in jobs:
@@ -414,10 +449,10 @@ def collect(jobs, out, sample, processes, progress=None):
         ).hexdigest()
         keyed[key] = group, file
     expected = None
-    if sample == limits.SIXTH.name:
+    if sample in ("seventh", "known"):
         expected = {k: (group, f.name) for k, (group, f) in keyed.items()}
         if len(set(expected.values())) != len(jobs):
-            raise ValueError("duplicate crystal in the sixth sample")
+            raise ValueError("duplicate crystal in the sample")
     done = _resume(path, expected, progress)
     can_advance = progress is not None
     rows = {}
@@ -489,7 +524,7 @@ def _interval(hits, total):
 
 
 def _notes(group, rows):
-    """Report all refusals, group sizes, accuracies and individual defects."""
+    """Keep individual names and worker messages in the private journal."""
     results = list(rows.values())
     size = len(results)
     notes = []
@@ -526,164 +561,78 @@ def _notes(group, rows):
             f"{group}, {kind} {_interval(len(subset), size)}. "
             f"Within 0.5 Å {_interval(good, len(subset))}"
         )
-    for name, r in rows.items():
-        retry = (
-            " (ambiguous='accept')"
-            if r.kind and any(s.startswith("default ") for s in r.refused)
-            else ""
-        )
-        notes.extend(
-            f"{group}, {name}{retry}, {' '.join(error.split())}"
-            for error in r.defects
-        )
     return notes
 
 
-def gap(unknown, development, notes=None):
-    """Standardize to the unknown mix. Every trial is in the denominator.
-
-    A refusal before decomposition has no kind. Count it as a miss on
-    the higher reference share for unknowns. Allocate development misses
-    proportionally. A development crash gets full credit so that it
-    cannot lower the comparison. Use exact fractions up to the final
-    conversion, since 5 points is itself an allowed result.
-
-    For a descriptive 95% interval conditional on the group sizes, combine
-    the Wilson distances in quadrature (Newcombe's method), reversing the
-    two sides for a quantity that enters with a minus sign.
-    """
-    if not unknown or not development:
-        raise ValueError("empty comparison sample")
-    scale = Fraction(sum(bool(r.kind) for r in development), len(development))
-    extra = Fraction(
-        sum(r.crashed and not r.kind for r in development), len(development)
-    )
-    reference = {}
-    for kind in (FINITE, PERIODIC):
-        group = [r for r in development if r.kind == kind]
-        if not group:
-            raise ValueError(f"no development measurements for {kind}")
-        reference[kind] = (
-            sum(r.accurate or r.crashed for r in group),
-            len(group),
-        )
-    higher = max(reference, key=lambda k: Fraction(*reference[k]))
-    difference = Fraction()
-    lower, upper = [], []
-    for kind, (hits, total) in reference.items():
-        subset = [r for r in unknown if (r.kind or higher) == kind]
-        if not subset:
-            continue
-        good = sum(r.accurate for r in subset)
-        weight = Fraction(100 * len(subset), len(unknown))
-        difference += weight * (
-            scale * Fraction(hits, total) + extra - Fraction(good, len(subset))
-        )
-        left, right = _score(hits, total)
-        low, high = _score(good, len(subset))
-        lower.extend([weight * scale * left, weight * high])
-        upper.extend([weight * scale * right, weight * low])
-    value = float(difference)
-    if notes is not None:
-        credited = sum(r.crashed and not r.accurate for r in development)
-        if credited:
-            notes.append(
-                f"The comparison credits {credited} development crashes "
-                "as successes in addition to the measured shares."
-            )
-        notes.append(
-            f"Difference {value:.2f} points, approximate 95% interval "
-            f"{value - math.hypot(*lower):.2f} to "
-            f"{value + math.hypot(*upper):.2f} at the observed mix."
-        )
-    return value
-
-
-def _same_source(unknown, development):
-    """Give the comparison without the extra disordered collection."""
-    name = "structure_11660"
-    sample = [r for r in unknown if r.collection == name]
-    controls = [r for r in development if r.collection == name]
-    if not sample or not all(
-        any(r.kind == k for r in controls) for k in (FINITE, PERIODIC)
-    ):
-        return []
-    value = gap(sample, controls)
-    return [
-        f"Within {name} only ({len(sample)} unknown and {len(controls)} "
-        f"development MOFs), the difference is {value:.2f} points."
-    ]
-
-
-def summarize(rows, final, sample=None):
-    """Return the two sets of values and notes without deciding the verdict."""
+def summarize(rows, sample):
+    """Keep every row in the denominator, including refusals and worker failures."""
     if not rows:
         raise ValueError("empty sample")
-    groups = {
-        k: {n: r for (g, n), r in rows.items() if g == k}
-        for k in (MOF, COF, DEVELOPMENT, "tests")
-    }
-    unknown = list(groups[MOF].values())
-    cofs = list(groups[COF].values())
-    development = list(groups[DEVELOPMENT].values())
-    if final and not cofs:
-        raise ValueError("empty COF sample")
-    first, second = [], []
-    if final and sample == limits.SIXTH.name:
-        raw = 100 * (
-            sum(r.accurate for r in development) / len(development)
-            - sum(r.accurate for r in unknown) / len(unknown)
-        )
-        second.append(f"Raw gap {raw:.3f} percentage points before adjustment.")
-        first.append(
-            f"All {len(cofs)} eligible COFs in the sealed sixth sample were used. "
-            "The original target was 250. Report uncertainty by material class. "
-            "Sampling and shared publications limit generalization."
-        )
-    if final:
-        first.append(f"Sample {sample}, final run.")
-        second.append(f"Sample {sample}, final run.")
-        second.extend(_same_source(unknown, development))
+    groups = defaultdict(dict)
+    for (group, name), result in rows.items():
+        groups[group][name] = result
+    errors = sum(bool(r.defects) for r in rows.values())
+    rate = 100 * errors / len(rows)
+    notes = [f"Serious defects in {errors}/{len(rows)} crystals."]
     for group, subset in groups.items():
-        if subset:
-            notes = second if group == DEVELOPMENT else first
-            notes.extend(_notes(group, subset))
-    examined = unknown + cofs if final else list(rows.values())
-    errors = sum(bool(r.defects) for r in examined)
-    if not final:
-        first = [
-            "Trial only. The comparison needs both MOF samples.",
-            *first,
-            *second,
-        ]
-    return [
-        (
+        notes.extend(_notes(group, subset))
+    if sample == "seventh":
+        from scipy.stats import binomtest
+
+        upper = (
+            binomtest(errors, len(rows), alternative="less")
+            .proportion_ci(confidence_level=0.95, method="exact")
+            .high
+        )
+        notes.append(
+            f"Exact one-sided 95% upper bound for serious defects: {upper:.4%}."
+        )
+        for group in ("2D", "3D"):
+            subset = groups[group]
+            count = sum(bool(r.defects) for r in subset.values())
+            notes.append(
+                f"{group}, serious defects in {count}/{len(subset)} crystals."
+            )
+        return (
             1,
             {
-                "MOFs": len(unknown) if final else len(development),
-                "COFs": len(cofs),
-                "serious defects": errors,
+                "new crystals": len(rows),
+                "three-dimensional ones": len(groups["3D"]),
+                "serious defects in %": rate,
             },
-            first,
-        ),
-        (
-            2,
-            {
-                "unknown MOFs": len(unknown),
-                "MOFs of the development": len(development),
-                "points below the development": gap(
-                    unknown, development, second
-                )
-                if final
-                else None,
-            },
-            second,
-        ),
-    ]
+            notes,
+        )
+
+    losses = []
+    for group, (original, total) in limits.REFERENCE.items():
+        subset = groups[group]
+        if sample == "known" and len(subset) != total:
+            raise ValueError(f"incomplete known sample for {group}")
+        if len(subset) == total:
+            hits = sum(r.accurate for r in subset.values())
+            loss = 100 * (original - hits) / total
+            losses.append(loss)
+            notes.append(
+                f"{group}, within 0.5 Å first {original}/{total}, now {hits}/{total}. "
+                f"Loss {loss:.3f} percentage points."
+            )
+    if sample != "known":
+        notes.insert(
+            0, "Trial only. Incomplete groups have no accuracy comparison."
+        )
+    return (
+        2,
+        {
+            "known crystals": len(rows),
+            "serious defects in %": rate,
+            "largest loss of accuracy in points": max(losses, default=None),
+        },
+        notes,
+    )
 
 
 def _assess(options):
-    """Require the complete agreed sample and report both criteria together."""
+    """Open just the new sample after the six prerequisites pass."""
     out = options.out
     commit = sealed_sample.prerequisites(out)
     with (
@@ -692,86 +641,79 @@ def _assess(options):
         ) as progress,
         TemporaryDirectory() as temp,
     ):
-        jobs = sealed_sample.snapshot(
-            options.sealed,
-            Path(temp),
-            _files(options.data, "mofs-development", DEVELOPMENT),
-            MOF,
-            COF,
-        )
+        jobs = sealed_sample.snapshot(options.sealed, Path(temp))
         rows = collect(jobs, out, options.sample, options.processes, progress)
         progress.verify()
-        if len(rows) != len(jobs) or sealed_sample.prerequisites(out) != commit:
-            raise ValueError("incomplete or changed sixth assessment")
-        for number, values, notes in summarize(rows, True, options.sample):
-            record.write_outcome(
-                out, number, values, notes, sample=limits.SIXTH.identity
-            )
+        if (
+            len(rows) != limits.SEVENTH.count
+            or sealed_sample.prerequisites(out) != commit
+        ):
+            raise ValueError("incomplete or changed seventh assessment")
+        record.write_outcome(
+            out,
+            *summarize(rows, options.sample),
+            sample=limits.SEVENTH.identity,
+        )
 
 
 def main(arguments: Sequence[str]) -> None:
-    """Keep rehearsals separate from the sealed sixth assessment."""
+    """Keep rehearsals separate from both measurements."""
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--out", type=Path, required=True)
     parser.add_argument("--data", type=Path)
+    parser.add_argument("--retired", type=Path)
     parser.add_argument("--sealed", type=Path)
     parser.add_argument(
         "--sample",
-        choices=[
-            DEVELOPMENT,
-            COF,
-            "tests",
-            "third",
-            "fourth",
-            "fifth",
-            limits.SIXTH.name,
-        ],
+        choices=[DEVELOPMENT, COF, "tests", "known", "seventh"],
         default=DEVELOPMENT,
     )
     parser.add_argument("--final", action="store_true")
     parser.add_argument("--limit", type=int)
     parser.add_argument("--processes", type=int, default=2)
     options = parser.parse_args(arguments)
-    if options.sample in ("third", "fourth", "fifth") or (
-        options.sample == limits.SIXTH.name
-        and limits.SIXTH.identity in limits.RETIRED_SAMPLES
+    if options.processes < 1 or (
+        options.limit is not None and options.limit < 1
     ):
-        parser.error(
-            f"{options.sample} was already measured. See the sample history."
-        )
-    if options.sample == limits.SIXTH.name:
-        if not (
-            options.final
-            and options.data
-            and options.sealed
-            and options.limit is None
-            and options.processes > 0
-        ):
+        parser.error("--limit and --processes must be positive")
+    if options.sample == "seventh":
+        if not (options.final and options.sealed and options.limit is None):
             parser.error(
-                "use the complete sixth sample with --data, --sealed and --final"
+                "use the complete seventh sample with --sealed and --final"
             )
         try:
             _assess(options)
-        except (OSError, ValueError, TypeError) as exc:
+        except OSError as exc:
+            parser.error(f"cannot access assessment files: {exc.strerror}")
+        except (ValueError, TypeError) as exc:
             parser.error(str(exc))
         return
     if options.final or options.sealed:
         parser.error("a final run needs an unused sealed sample")
     if options.sample != "tests" and not options.data:
         parser.error("--data is required for the MOF and COF collections")
-    if options.processes < 1 or (
-        options.limit is not None and options.limit < 1
-    ):
-        parser.error("--limit and --processes must be positive")
-    if options.sample in (DEVELOPMENT, COF) and options.limit is None:
-        options.limit = 60
-    jobs = cases(options)
-    out = options.out
-    rows = collect(
-        jobs[: options.limit], out, options.sample, options.processes
+    with TemporaryDirectory() as temp:
+        if options.sample == "known":
+            if not options.retired:
+                parser.error("--retired is required for the known sample")
+            jobs = known_files(options.data, options.retired, Path(temp))
+        else:
+            if options.sample != "tests" and options.limit is None:
+                options.limit = 60
+            jobs = cases(options)
+        rows = collect(
+            jobs[: options.limit],
+            options.out,
+            options.sample,
+            options.processes,
+        )
+    trial = options.sample != "known" or options.limit is not None
+    record.write_outcome(
+        options.out,
+        *summarize(rows, "trial" if trial else options.sample),
+        is_trial=trial,
+        sample="" if trial else limits.KNOWN,
     )
-    for number, values, notes in summarize(rows, False, options.sample):
-        record.write_outcome(out, number, values, notes, is_trial=True)
 
 
 if __name__ == "__main__":

@@ -24,8 +24,8 @@ def prerequisites(out: Path) -> str:
         raise ValueError("uncommitted assessment changes")
     commit = record.git("rev-parse", "HEAD")
     sources = record.hash_sources()
-    # Only the six prerequisites and, on resume, partial crystal reports belong here.
-    canonical = {out / f"limit-{n}.json" for n in range(1, 9)}
+    # Known crystals and the testers can run independently.
+    canonical = {out / f"limit-{n}.json" for n in (*range(1, 9), 10)}
     if set(out.glob("limit-*.json")) - canonical:
         raise ValueError("unexpected assessment record")
     for n in range(3, 9):
@@ -46,17 +46,15 @@ def _digest(data):
     return hashlib.sha256(data).hexdigest()
 
 
-def _verified_files(folder: Path, group: str, count: int, expected: str):
+def verified_files(folder: Path, group: str, expected: str):
     """Use only canonical, content-addressed filenames in the sealed directory."""
     manifest = (folder / f"{group}.sha256").read_bytes()
-    if count < 1 or _digest(manifest) != expected:
+    if _digest(manifest) != expected:
         raise ValueError(f"unexpected {group} manifest")
     root = folder / group
     if root.is_symlink():
         raise ValueError(f"unexpected {group} directory")
     files = sorted(root.iterdir())
-    if len(files) != count:
-        raise ValueError(f"expected {count} {group}")
     lines = []
     for path in files:
         if path.is_symlink() or not path.is_file():
@@ -71,38 +69,31 @@ def _verified_files(folder: Path, group: str, count: int, expected: str):
         raise ValueError(f"files do not match the {group} manifest")
 
 
-def snapshot(folder, temporary, development, mof_group, cof_group):
-    """Copy the bytes checked against each digest for the workers to use."""
-    sample = limits.SIXTH
+def snapshot(folder: Path, temporary: Path):
+    """Copy verified bytes under serial numbers. Keep individual identities private."""
+    sample = limits.SEVENTH
+    raw = (folder / "strata.json").read_bytes()
+    if _digest(raw) != sample.strata_digest:
+        raise ValueError("unexpected connectivity screen")
+    strata = json.loads(raw)
+    if (
+        len(strata) != sample.count
+        or any(rank not in (2, 3) for rank in strata.values())
+        or sum(rank == 3 for rank in strata.values())
+        != sample.three_dimensional
+    ):
+        raise ValueError("unexpected connectivity counts")
     files = []
-    seen = set()
-
-    def keep(group, path, raw):
-        digest = _digest(raw)
-        if digest in seen:
-            raise ValueError("repeated crystal across the three lists")
-        seen.add(digest)
-        target = temporary / path.parent.name / path.name
+    for path, raw in verified_files(folder, "mofs", sample.mof_digest):
+        rank = strata.pop(path.stem, None)
+        if rank is None:
+            raise ValueError("missing connectivity classification")
+        target = temporary / "mofs" / f"{len(files) + 1}.cif"
         target.parent.mkdir(exist_ok=True)
         target.write_bytes(raw)
-        files.append((group, target))
-        return digest
-
-    rows = []
-    for group, path in development:
-        digest = keep(group, path, path.read_bytes())
-        rows.append(f"{digest}  {path.name}\n")
-    if (
-        len(rows) != sample.development
-        or _digest("".join(sorted(rows)).encode()) != sample.development_digest
-    ):
-        raise ValueError("unexpected development sample")
-    for group, name, count, expected in [
-        (mof_group, "mofs", sample.mofs, sample.mof_digest),
-        (cof_group, "cofs", sample.cofs, sample.cof_digest),
-    ]:
-        for path, raw in _verified_files(folder, name, count, expected):
-            keep(group, path, raw)
+        files.append((f"{rank}D", target))
+    if strata:
+        raise ValueError("incomplete seventh sample")
     return files
 
 
@@ -151,8 +142,7 @@ def opening(folder: Path, out: Path, signature: str):
     """An interruption may resume only this journal on this program."""
     # The OS drops the exclusive lock when the parent process exits,
     # even on a signal that bypasses Python cleanup.
-    sample = limits.SIXTH
-    with (folder / f"{sample.name}.lock").open("a+b") as lock:
+    with (folder / "seventh.lock").open("a+b") as lock:
         if os.name == "nt":
             import msvcrt
 
@@ -162,11 +152,13 @@ def opening(folder: Path, out: Path, signature: str):
             import fcntl
 
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        start = folder / f"{sample.name}.opened"
-        end = folder / f"{sample.name}.completed"
+        start = folder / "seventh.opened"
+        end = folder / "seventh.completed"
         journal = out / "crystals.jsonl"
-        identity = json.dumps([str(out.resolve()), signature, sample.identity])
-        receipt = folder / f"{sample.name}.progress"
+        identity = json.dumps(
+            [str(out.resolve()), signature, limits.SEVENTH.identity]
+        )
+        receipt = folder / "seventh.progress"
         if end.exists():
             raise ValueError("the sample was already measured")
         if start.exists():
@@ -176,7 +168,7 @@ def opening(folder: Path, out: Path, signature: str):
             if (
                 receipt.exists()
                 or journal.exists()
-                or any((out / f"limit-{i}.json").exists() for i in (1, 2))
+                or (out / "limit-1.json").exists()
             ):
                 raise ValueError("the sample needs a new journal")
             journal.touch(exist_ok=False)

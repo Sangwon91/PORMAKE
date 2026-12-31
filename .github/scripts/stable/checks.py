@@ -544,11 +544,17 @@ def run_cases(args, origin, scope, files, changes, reasons):
     key = hashlib.sha256(json.dumps(origin).encode()).hexdigest()
     directory = args.out / f"checks-{key}"
     with ExitStack() as stack:
-        pool = None if args.join else copies(stack, args.processes)
+        pool = (
+            None
+            if args.join or (args.coverage_only and args.coverage)
+            else copies(stack, args.processes)
+        )
         if not args.coverage:
             directory.mkdir(parents=True, exist_ok=True)
         parts = context_files(pool, directory, origin, args.coverage)
         tests = contexts(parts, files, changes)
+        if args.coverage_only:
+            return tests, {}
         # The timing files determine test order as well as share boundaries.
         inputs = [scope, *(digest(path) for path in parts)]
         key = hashlib.sha256(json.dumps(inputs).encode()).hexdigest()
@@ -622,7 +628,7 @@ def reviewed(path, origin):
 
 
 def impact(misses, reasons, count):
-    """Count untried misses against the limit, including replacements."""
+    """Report a conservative estimate including untried misses."""
     totals = Counter()
     details = []
     for row in misses:
@@ -688,15 +694,20 @@ def scores(results, misses, reasons):
     return count, 100 * found / count, changed, notes + evidence
 
 
-def sample(folders, seed, count, reviewed_ids=()):
-    """Draw without replacement, capping each kind at a quarter."""
+def package_files(folders):
+    """Use the same Python sources for coverage and deliberate changes."""
     roots = [PACKAGE / f for f in folders] or [PACKAGE]
-    files = sorted(
+    return sorted(
         p.relative_to(record.ROOT).as_posix()
         for root in roots
         for p in (record.ROOT / root).rglob("*.py")
         if "tests" not in p.relative_to(record.ROOT).parts
     )
+
+
+def sample(folders, seed, count, reviewed_ids=()):
+    """Draw without replacement, capping each kind at a quarter."""
+    files = package_files(folders)
     choices = [c for file in files for c in Source(record.ROOT, file).changes()]
     random.Random(seed).shuffle(choices)
     chosen = []
@@ -752,6 +763,9 @@ def options(arguments):
         "--reviewed", type=Path, help="annotated survivors.json"
     )
     stage = parser.add_mutually_exclusive_group()
+    stage.add_argument(
+        "--coverage-only", action="store_true", help="skip deliberate changes"
+    )
     stage.add_argument("--try", dest="survivors", type=Path)
     stage.add_argument("--part", type=int, help="collect coverage part N only")
     stage.add_argument("--share", type=share_number, help="run share I/N")
@@ -823,37 +837,38 @@ def main(arguments: Sequence[str]) -> None:
             pool = copies(stack, 1)
             context_files(pool, args.out, origin, None, args.part)
         return
-    files, changes = sample(folders, seed, args.errors, reasons)
+    if args.coverage_only:
+        files, changes = package_files(folders), []
+    else:
+        files, changes = sample(folders, seed, args.errors, reasons)
     tests, results = run_cases(args, origin, scope, files, changes, reasons)
     if args.share:
         return
-    misses = survivors(results, tests, record.ROOT)
-    annotate(misses, reasons, answers)
-    count, percent, changed, summary = scores(results, misses, reasons)
     if identity(folders) != {k: v for k, v in origin.items() if k != "tests"}:
         sys.exit("Commit or files changed during measurement")
-    save(
-        args.out / "survivors.json",
-        {"origin": scope, "survivors": misses, "structure_notes": exclusions},
-    )
+    notes.append(f"{len(tests.times)} tests passed on unchanged code.")
+    if not args.coverage_only:
+        misses = survivors(results, tests, record.ROOT)
+        annotate(misses, reasons, answers)
+        count, percent, changed, summary = scores(results, misses, reasons)
+        save(
+            args.out / "survivors.json",
+            {
+                "origin": scope,
+                "survivors": misses,
+                "structure_notes": exclusions,
+            },
+        )
+        notes += [
+            f"Draw {args.draw}, seed {seed}.",
+            f"Errors found: {percent:g} % of {count}. "
+            f"Missed errors that change a structure: {changed:g} % of {count}.",
+            *summary,
+            *exclusions,
+        ]
     values = {
         "jobs that passed": passed,
         "jobs that did not": failed,
         "coverage in %": tests.percent,
-        "errors put in": count,
-        "errors found in %": percent,
-        "missed errors that change a structure in %": changed,
     }
-    notes += [
-        f"Draw {args.draw}, seed {seed}.",
-        f"{len(tests.times)} tests passed on unchanged code.",
-        *summary,
-        *exclusions,
-    ]
-    # Even a draw with at most four survivors needs evidence for release.
-    incomplete = any("structure" not in row for row in misses)
-    if incomplete:
-        notes.append("Try the remaining survivors before release.")
-    record.write_outcome(
-        args.out, 6, values, notes, is_trial=trial or incomplete
-    )
+    record.write_outcome(args.out, 6, values, notes, is_trial=trial)

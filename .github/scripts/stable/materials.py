@@ -182,6 +182,9 @@ def ratios(costs, baseline):
     return {
         "time compared with the record": max(times, default=0),
         "memory compared with the record": max(peaks, default=0),
+        "slowest build in seconds": max(
+            (row["time"] for row in costs.values()), default=0
+        ),
     }
 
 

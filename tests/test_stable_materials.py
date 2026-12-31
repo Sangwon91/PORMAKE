@@ -105,6 +105,7 @@ def test_failed_repeat_and_outlier(materials):
     costs, errors, notes = materials.summarize(names, rows)
     assert list(costs) == list(errors) == ["MOF-5"]
     assert costs["MOF-5"]["time"] == 1
+    assert materials.ratios(costs, costs)["slowest build in seconds"] == 1
     assert "crash" in notes[0]
 
 

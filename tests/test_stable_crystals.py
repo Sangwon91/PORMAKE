@@ -40,15 +40,9 @@ def gate():
 
 
 def errors(gate, result):
-    """Measure one unknown with two reference kinds and one COF."""
-    rows = {
-        (gate.MOF, "case"): result,
-        (gate.COF, "cof"): gate.Result(gate.FINITE),
-        (gate.DEVELOPMENT, "rod"): gate.Result(gate.PERIODIC),
-        (gate.DEVELOPMENT, "finite"): gate.Result(gate.FINITE),
-    }
-    first, _ = gate.summarize(rows, True)
-    return first[1]["serious defects"]
+    """Several failures of one crystal still count only once."""
+    _, values, _ = gate.summarize({("2D", "case"): result}, "seventh")
+    return values["serious defects in %"] / 100
 
 
 @pytest.mark.parametrize(
@@ -134,9 +128,7 @@ def test_empty_sample_stops_measurement(gate, tmp_path):
     with pytest.raises(ValueError, match="empty"):
         gate.collect([], tmp_path, "tests", 1)
     with pytest.raises(ValueError, match="empty"):
-        gate.summarize({}, True)
-    with pytest.raises(ValueError, match="empty"):
-        gate.gap([], [])
+        gate.summarize({}, "known")
     assert not list(tmp_path.iterdir())
 
 
@@ -169,7 +161,7 @@ def test_used_samples_cannot_qualify_again(
                 *flags,
             ]
         )
-    assert "already measured" in capsys.readouterr().err
+    assert "invalid choice" in capsys.readouterr().err
     assert not list(tmp_path.iterdir())
 
 
@@ -195,21 +187,50 @@ def test_documented_refusal_and_retry(gate, monkeypatch):
     assert errors(gate, result) == 1
 
 
-def test_weights_and_refusals(gate):
-    """The difference is in percentage points at the unknown proportions."""
-    yes = gate.Result(gate.FINITE, True)
-    no = gate.Result(gate.FINITE)
-    rod = gate.Result(gate.PERIODIC, True)
-    refused = gate.Result(refused=["default refused"])
-    # Reference rates of 1/2 and 1. Unknown rates of 1/3 and 1.
-    dev = [yes, no, rod, rod]
-    unknown = [yes, no, no, rod]
-    assert gate.gap(unknown, dev) == pytest.approx(12.5)
-    assert gate.gap([yes, no, refused, rod], dev) == pytest.approx(25)
-    assert gate.gap(unknown, [*dev, refused]) == pytest.approx(0)
-    notes = []
-    assert gate.gap([no] * 20, [yes] + [no] * 19 + [rod], notes) == 5
-    assert "95% interval" in notes[0]
+@pytest.mark.parametrize(
+    ("lost", "expected"), [(38, 1), (39, 3900 / 3800), (-38, -1)]
+)
+def test_largest_loss_is_measured_per_group(gate, lost, expected):
+    rows = {}
+    for group, hits, total in [
+        ("MOFs", 2525 - lost, 3800),
+        ("COFs", 350, 647),
+        ("development", 750, 1000),
+    ]:
+        for i in range(total):
+            rows[group, str(i)] = gate.Result(accurate=i < hits)
+    rows["MOFs", "3799"].refused.append("default refused")
+    rows["development", "999"].defects.append("crash")
+    _, values, _ = gate.summarize(rows, "known")
+    assert values == {
+        "known crystals": 5447,
+        "serious defects in %": 100 / 5447,
+        "largest loss of accuracy in points": expected,
+    }
+    rows.pop(("COFs", "646"))
+    with pytest.raises(ValueError, match="incomplete"):
+        gate.summarize(rows, "known")
+
+
+def test_new_defects_count_every_file_and_report_uncertainty(gate):
+    rows = {
+        ("2D" if i < 594 else "3D", str(i)): gate.Result() for i in range(757)
+    }
+    for i in range(7):
+        rows["2D", str(i)].defects.extend(["first", "second"])
+    _, values, notes = gate.summarize(rows, "seventh")
+    rule = gate.limits.LIMITS[1]["serious defects in %"]
+    assert rule.allows(values["serious defects in %"])
+    assert "7/594" in str(notes) and "0/163" in str(notes)
+    rows["3D", "756"].defects.append("time limit")
+    _, values, _ = gate.summarize(rows, "seventh")
+    assert not rule.allows(values["serious defects in %"])
+    _, _, notes = gate.summarize({("3D", "a"): gate.Result()}, "seventh")
+    assert "95.0000%" in str(notes)
+    _, _, notes = gate.summarize(
+        {("2D", str(i)): gate.Result() for i in range(757)}, "seventh"
+    )
+    assert f"{1 - 0.05 ** (1 / 757):.4%}" in str(notes)
 
 
 def test_a_wrong_claim_of_accuracy_counts(gate, cif):
@@ -290,9 +311,7 @@ def test_resume_and_trial(gate, tmp_path, monkeypatch):
     gate.main(arguments)
     assert calls == ["a", "b", "b"]
     assert not list(out.glob("limit-*.json"))
-    for limit in (1, 2):
-        trial = json.loads((out / f"trial-{limit}.json").read_text())
-        assert trial["limit"] == limit
+    assert json.loads((out / "trial-2.json").read_text())["limit"] == 2
 
 
 def test_by_type_bonds_even_with_same_atom_counts(gate, cif):
@@ -838,43 +857,6 @@ def test_only_a_documented_builder_error_can_refuse(gate, monkeypatch, refusal):
     assert bool(result.refused) is refusal
     assert result.crashed is not refusal
     assert errors(gate, result) == int(not refusal)
-
-
-@pytest.mark.parametrize("known", [True, False])
-def test_development_crash_cannot_help(gate, known):
-    """Even a worker dying before it reports the kind costs no reference hit."""
-    failed = gate.Result()
-    gate._attempt(failed, "verify", lambda: int("failed"))
-    if known:
-        failed.kind = gate.FINITE
-    yes = gate.Result(gate.FINITE, True)
-    rod = gate.Result(gate.PERIODIC, True)
-    assert gate.gap([yes, rod], [yes, rod, failed]) == 0
-
-
-def test_outcome_records_sample_and_source(gate):
-    """Show the same-source sensitivity check apart from the fixed limit."""
-    yes = gate.Result(gate.FINITE, True)
-    rod = gate.Result(gate.PERIODIC, True)
-    no = gate.Result(gate.FINITE)
-    yes.collection = rod.collection = "structure_11660"
-    no.collection = "disorder_360"
-    rows = {
-        (gate.MOF, "a"): yes,
-        (gate.MOF, "b"): rod,
-        (gate.COF, "c"): yes,
-        (gate.DEVELOPMENT, "d"): yes,
-        (gate.DEVELOPMENT, "e"): rod,
-        (gate.DEVELOPMENT, "f"): no,
-    }
-    first, second = gate.summarize(rows, True, "third")
-    for notes in (first[2], second[2]):
-        assert any("third" in line and "final" in line for line in notes)
-    assert second[1]["points below the development"] == -25
-    assert any(
-        "structure_11660" in line and "0.00 points" in line
-        for line in second[2]
-    )
 
 
 @pytest.mark.parametrize("change", ["hydrogen", "supercell", "stretch"])
@@ -1484,20 +1466,20 @@ def test_bridge_evidence_at_distance_boundaries(gate, cc, mo, allowed):
                 checks.distances(s, result)
 
 
-def test_sixth_never_takes_an_arbitrary_subset(gate, sixth_inputs, capsys):
+def test_seventh_never_takes_an_arbitrary_subset(gate, seventh_inputs, capsys):
     """An incomplete sample cannot qualify."""
-    data, _, _, args, calls = sixth_inputs
+    data, _, args, calls = seventh_inputs
     args.remove("--final")
     for flags in ([], ["--final", "--limit", "5"]):
         with pytest.raises(SystemExit):
             gate.main(args + flags)
-        assert "complete sixth" in capsys.readouterr().err
+        assert "complete seventh" in capsys.readouterr().err
     assert not calls
-    assert not (data / "sixth.opened").exists()
+    assert not (data / "seventh.opened").exists()
 
 
 @pytest.fixture
-def sixth_inputs(gate, tmp_path, monkeypatch):
+def seventh_inputs(gate, tmp_path, monkeypatch):
     """Construct a tiny sealed sample and independent comparison records."""
     import hashlib
 
@@ -1508,14 +1490,6 @@ def sixth_inputs(gate, tmp_path, monkeypatch):
     data.mkdir()
     out = tmp_path / "results"
     out.mkdir()
-    dev = tmp_path / "dev"
-    dev.mkdir()
-    paths = []
-    for i in range(2):
-        p = dev / f"{i}.cif"
-        p.write_text(f"reference {i}")
-        paths.append((gate.DEVELOPMENT, p))
-    monkeypatch.setattr(gate, "_files", lambda *_: iter(paths))
 
     def sha(b):
         return hashlib.sha256(b).hexdigest()
@@ -1530,20 +1504,13 @@ def sixth_inputs(gate, tmp_path, monkeypatch):
         (data / (group + ".sha256")).write_bytes(raw)
         return sha(raw)
 
-    sealed = limits.CrystalSample(
-        "sixth",
-        2,
-        manifest("mofs", [b"a", b"b"]),
-        1,
-        manifest("cofs", [b"c"]),
-        2,
-        sha(
-            "".join(
-                sorted(f"{sha(p.read_bytes())}  {p.name}\n" for _, p in paths)
-            ).encode()
-        ),
-    )
-    monkeypatch.setattr(limits, "SIXTH", sealed)
+    contents = [b"a", b"b", b"c", b"d", b"e"]
+    strata = json.dumps(
+        {sha(b): 2 if b == b"a" else 3 for b in contents}
+    ).encode()
+    (data / "strata.json").write_bytes(strata)
+    sealed = limits.Sample(5, 4, manifest("mofs", contents), sha(strata))
+    monkeypatch.setattr(limits, "SEVENTH", sealed)
     monkeypatch.setattr(
         record, "git", lambda *args: "fixed" if args[0] == "rev-parse" else ""
     )
@@ -1558,22 +1525,20 @@ def sixth_inputs(gate, tmp_path, monkeypatch):
     def run(p):
         calls.append(p.read_bytes())
         return gate.Result(
-            gate.PERIODIC if p.name == "0.cif" else gate.FINITE, True
+            gate.PERIODIC if p.name == "1.cif" else gate.FINITE, True
         )
 
     monkeypatch.setattr(gate, "run", run)
     args = [
         "--sample",
-        "sixth",
+        "seventh",
         "--final",
         "--sealed",
         str(data),
-        "--data",
-        str(dev),
         "--out",
         str(out),
     ]
-    return data, dev, out, args, calls
+    return data, out, args, calls
 
 
 @pytest.mark.parametrize(
@@ -1583,25 +1548,25 @@ def sixth_inputs(gate, tmp_path, monkeypatch):
         "digest",
         "contents",
         "extra",
-        "dev",
+        "strata",
         "earlier",
         "failed",
         "no-check",
     ],
 )
-def test_sixth_stops_before_a_build(gate, sixth_inputs, fault):
-    data, dev, out, args, calls = sixth_inputs
+def test_seventh_stops_before_a_build(gate, seventh_inputs, fault):
+    data, out, args, calls = seventh_inputs
     source = next((data / "mofs").glob("*.cif"))
     if fault == "missing":
         source.unlink()
     elif fault == "digest":
-        (data / "cofs.sha256").write_text("changed")
+        (data / "mofs.sha256").write_text("changed")
     elif fault == "contents":
         source.write_bytes(b"other")
     elif fault == "extra":
-        (data / "cofs" / "extra.cif").write_bytes(b"extra")
-    elif fault == "dev":
-        (dev / "1.cif").write_bytes(b"other")
+        (data / "mofs" / "extra.cif").write_bytes(b"extra")
+    elif fault == "strata":
+        (data / "strata.json").write_bytes(b"other")
     else:
         p = out / "limit-6.json"
         row = json.loads(p.read_text())
@@ -1618,20 +1583,23 @@ def test_sixth_stops_before_a_build(gate, sixth_inputs, fault):
     assert not (out / "limit-1.json").exists()
 
 
-def test_sixth_writes_two_linked_results_and_closes(
-    gate, sixth_inputs, monkeypatch
+def test_seventh_binds_both_digests_and_closes(
+    gate, seventh_inputs, monkeypatch
 ):
     limits = gate.limits
 
-    _, _, out, args, calls = sixth_inputs
+    _, out, args, calls = seventh_inputs
     gate.main(args)
     assert len(calls) == 5
-    a, b = [json.loads((out / f"limit-{n}.json").read_text()) for n in (1, 2)]
-    assert a["sample"] == b["sample"] == limits.SIXTH.identity
-    assert a["values"] == {"MOFs": 2, "COFs": 1, "serious defects": 0}
-    assert b["values"]["points below the development"] == 0
-    assert "Raw gap" in str(b["notes"])
-    assert "sixth sample" in str(a["notes"])
+    a = json.loads((out / "limit-1.json").read_text())
+    assert a["sample"] == limits.SEVENTH.identity
+    assert a["values"] == {
+        "new crystals": 5,
+        "three-dimensional ones": 4,
+        "serious defects in %": 0,
+    }
+    assert not (out / "limit-2.json").exists()
+    assert "Exact one-sided 95%" in str(a["notes"])
     monkeypatch.setattr(
         gate.sealed_sample,
         "snapshot",
@@ -1642,11 +1610,28 @@ def test_sixth_writes_two_linked_results_and_closes(
     assert len(calls) == 5
 
 
-def test_only_the_interrupted_sixth_assessment_resumes(
-    gate, sixth_inputs, monkeypatch
+def test_a_new_output_folder_cannot_reopen_the_sample(
+    gate, seventh_inputs, capsys
+):
+    import shutil
+
+    _, out, args, calls = seventh_inputs
+    other = out.with_name("other")
+    shutil.copytree(out, other)
+    gate.main(args)
+    args[-1] = str(other)
+    with pytest.raises(SystemExit):
+        gate.main(args)
+    assert "already measured" in capsys.readouterr().err
+    assert len(calls) == 5
+    assert not (other / "crystals.jsonl").exists()
+
+
+def test_only_the_interrupted_seventh_assessment_resumes(
+    gate, seventh_inputs, monkeypatch
 ):
     """Complete records stay counted once, even after interruption."""
-    _, _, _, args, calls = sixth_inputs
+    _, _, args, calls = seventh_inputs
     collect = gate.collect
 
     def interrupt(jobs, *options):
@@ -1703,13 +1688,13 @@ def test_interrupt_keeps_all_finished_answers(gate, tmp_path, monkeypatch):
     with monkeypatch.context() as m:
         m.setattr(gate, "as_completed", stop)
         with pytest.raises(KeyboardInterrupt):
-            gate.collect(jobs, tmp_path, "sixth", 1)
-    answer = gate.collect(jobs, tmp_path, "sixth", 1)
+            gate.collect(jobs, tmp_path, "seventh", 1)
+    answer = gate.collect(jobs, tmp_path, "seventh", 1)
     assert calls == [source]
     assert answer[gate.MOF, source.name].defects == ["missing bond"]
 
 
-def test_process_exit_releases_sixth_lock(gate, tmp_path):
+def test_process_exit_releases_seventh_lock(gate, tmp_path):
     """A killed assessment must allow the same journal to resume."""
     import subprocess
 
@@ -1734,10 +1719,10 @@ with sealed_sample.opening(folder,folder,'same'):
 
 
 @pytest.mark.parametrize("field", ["key", "name", "group"])
-def test_sixth_rejects_foreign_checkpoints_before_new_work(
-    gate, sixth_inputs, monkeypatch, field
+def test_seventh_rejects_foreign_checkpoints_before_new_work(
+    gate, seventh_inputs, monkeypatch, field
 ):
-    _, _, out, args, calls = sixth_inputs
+    _, out, args, calls = seventh_inputs
     collect = gate.collect
 
     def interrupt(jobs, *options):
@@ -1779,16 +1764,16 @@ Path(sys.argv[1]).write_text('{"accurate":true}')
 
 @pytest.mark.parametrize("extra", ["limit-old-8.json", "limit-9.json"])
 def test_conflicting_prerequisites_leave_the_sample_closed(
-    gate, sixth_inputs, extra
+    gate, seventh_inputs, extra
 ):
-    data, _, out, args, calls = sixth_inputs
+    data, out, args, calls = seventh_inputs
     row = json.loads((out / "limit-8.json").read_bytes())
     row["values"]["time compared with the record"] = 100
     (out / extra).write_text(json.dumps(row))
     with pytest.raises(SystemExit):
         gate.main(args)
     assert not calls
-    assert not (data / "sixth.opened").exists()
+    assert not (data / "seventh.opened").exists()
 
 
 @pytest.mark.parametrize("sample", ["fifth", "sixth"])
@@ -1810,7 +1795,7 @@ def test_a_used_sample_cannot_start_again_in_an_empty_directory(
                 str(tmp_path),
             ]
         )
-    assert "already measured" in capsys.readouterr().err
+    assert "invalid choice" in capsys.readouterr().err
     assert not list(tmp_path.iterdir())
 
 
@@ -1827,9 +1812,9 @@ def test_a_complete_last_answer_without_lf_is_still_counted(gate, tmp_path):
 
 @pytest.mark.parametrize("change", ["empty", "replace", "drop", "erase defect"])
 def test_sealed_resume_preserves_completed_work(
-    gate, sixth_inputs, monkeypatch, change
+    gate, seventh_inputs, monkeypatch, change
 ):
-    _, _, out, args, calls = sixth_inputs
+    _, out, args, calls = seventh_inputs
     collect = gate.collect
 
     def stop(jobs, *options):
@@ -1859,19 +1844,6 @@ def test_sealed_resume_preserves_completed_work(
     assert len(calls) == 2
 
 
-def test_retirement_stops_the_active_assessment_before_opening(
-    gate, sixth_inputs, monkeypatch
-):
-    data, _, _, args, calls = sixth_inputs
-    monkeypatch.setattr(
-        gate.limits, "RETIRED_SAMPLES", (gate.limits.SIXTH.identity,)
-    )
-    with pytest.raises(SystemExit):
-        gate.main(args)
-    assert not calls
-    assert not (data / "sixth.opened").exists()
-
-
 @pytest.mark.parametrize(
     "bad",
     [
@@ -1881,7 +1853,7 @@ def test_retirement_stops_the_active_assessment_before_opening(
         {"defects": "missing"},
     ],
 )
-def test_incomplete_or_invalid_checkpoint_cannot_change_the_gap(gate, bad):
+def test_incomplete_or_invalid_checkpoint_cannot_change_the_result(gate, bad):
     data = dataclasses.asdict(gate.Result())
     with pytest.raises(ValueError):
         gate._checkpoint({})
@@ -1889,26 +1861,26 @@ def test_incomplete_or_invalid_checkpoint_cannot_change_the_gap(gate, bad):
         gate._checkpoint({**data, **bad})
 
 
-def test_sixth_checkpoint_includes_installed_libraries(gate, monkeypatch):
+def test_seventh_checkpoint_includes_installed_libraries(gate, monkeypatch):
     monkeypatch.setattr(
         gate.record, "git", lambda *a: "fixed" if a[0] == "rev-parse" else ""
     )
     monkeypatch.setattr(gate.record, "hash_sources", lambda: "source")
     monkeypatch.setattr(gate.metadata, "version", lambda package: "old")
-    signature = gate.signature("sixth")
+    signature = gate.signature("seventh")
     monkeypatch.setattr(
         gate.metadata,
         "version",
         lambda package: "new" if package == "ase" else "old",
     )
-    assert gate.signature("sixth") != signature
+    assert gate.signature("seventh") != signature
 
 
 def test_sealed_resume_keeps_an_answer_flushed_before_the_receipt(
-    gate, sixth_inputs, monkeypatch
+    gate, seventh_inputs, monkeypatch
 ):
     """A signal can arrive between the data write and the receipt replacement."""
-    _, _, out, args, calls = sixth_inputs
+    _, out, args, calls = seventh_inputs
     cls = gate.sealed_sample.Journal
     save = cls.remember
 
@@ -1927,10 +1899,10 @@ def test_sealed_resume_keeps_an_answer_flushed_before_the_receipt(
 
 
 def test_prefix_must_survive_verification_of_the_inputs(
-    gate, sixth_inputs, monkeypatch
+    gate, seventh_inputs, monkeypatch
 ):
     """An interruption cannot open a window to lose previously counted work."""
-    _, _, out, args, calls = sixth_inputs
+    _, out, args, calls = seventh_inputs
     collect = gate.collect
 
     def stop(jobs, *options):
@@ -1954,12 +1926,12 @@ def test_prefix_must_survive_verification_of_the_inputs(
 
 
 def test_a_second_worker_cannot_record_a_prefix_with_a_hole(
-    gate, sixth_inputs, monkeypatch
+    gate, seventh_inputs, monkeypatch
 ):
     """Keep both completed results if the first sync fails after flush."""
     import threading
 
-    _, _, out, args, calls = sixth_inputs
+    _, out, args, calls = seventh_inputs
     start = threading.Barrier(2, timeout=10)
     run = gate.run
 
@@ -1987,3 +1959,82 @@ def test_a_second_worker_cannot_record_a_prefix_with_a_hole(
     assert len((out / "crystals.jsonl").read_bytes().splitlines()) >= 2
     gate.main(args)
     assert len(calls) == len(set(calls)) == 5
+
+
+def test_known_run_checks_lists_resumes_and_keeps_trials_separate(
+    gate, tmp_path, monkeypatch
+):
+    """Exercise both file layouts and all three references with invented inputs."""
+    import hashlib
+
+    def digest(data):
+        return hashlib.sha256(data).hexdigest()
+
+    data = tmp_path / "data"
+    out = tmp_path / "out"
+    monkeypatch.setattr(gate, "SAMPLES", tmp_path)
+    monkeypatch.setattr(gate, "signature", lambda _: "fixed")
+    monkeypatch.setattr(gate.record, "git", lambda *_: "")
+    monkeypatch.setattr(gate.record, "hash_sources", lambda: "present")
+    lists = {}
+    for name in gate.limits.LISTS:
+        folder = data / (
+            "curated-cofs"
+            if name.startswith("cofs")
+            else "core-mof-2019-asr/structure_11660"
+        )
+        folder.mkdir(parents=True, exist_ok=True)
+        source = folder / f"{name}.cif"
+        source.write_bytes(name.encode())
+        (tmp_path / f"{name}.txt").write_text(source.name + "\n")
+        lists[name] = digest(
+            f"{digest(source.read_bytes())}  {source.name}\n".encode()
+        )
+    retired = {}
+    for folder, kind in gate.limits.RETIRED:
+        root = tmp_path / folder
+        (root / kind).mkdir(parents=True)
+        raw = f"{folder}/{kind}".encode()
+        key = digest(raw)
+        (root / kind / f"{key}.cif").write_bytes(raw)
+        manifest = f"{key}  {kind}/{key}.cif\n".encode()
+        (root / f"{kind}.sha256").write_bytes(manifest)
+        retired[folder, kind] = digest(manifest)
+    monkeypatch.setattr(gate.limits, "LISTS", lists)
+    monkeypatch.setattr(gate.limits, "RETIRED", retired)
+    monkeypatch.setattr(
+        gate.limits,
+        "REFERENCE",
+        {"MOFs": (3, 4), "COFs": (2, 4), "development": (1, 1)},
+    )
+    calls = []
+
+    def run(path):
+        calls.append(path.read_bytes())
+        return gate.Result(accurate=True)
+
+    monkeypatch.setattr(gate, "run", run)
+    args = [
+        "--sample",
+        "known",
+        "--data",
+        str(data),
+        "--retired",
+        str(tmp_path),
+        "--out",
+        str(out),
+    ]
+    gate.main([*args, "--limit", "2"])
+    assert len(calls) == 2 and (out / "trial-2.json").exists()
+    assert not (out / "limit-2.json").exists()
+    gate.main([*args, "--processes", "8"])
+    assert len(set(calls)) == len(calls) == 9
+    result = json.loads((out / "limit-2.json").read_text())
+    assert result["values"]["known crystals"] == 9
+    assert result["values"]["largest loss of accuracy in points"] == 0
+    assert result["sample"] == gate.limits.KNOWN
+    assert not (out / "crystals.jsonl").exists()
+    source.write_bytes(b"changed")
+    with pytest.raises(ValueError, match="manifest"):
+        gate.main(args)
+    assert len(calls) == 9

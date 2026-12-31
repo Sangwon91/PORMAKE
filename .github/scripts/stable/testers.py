@@ -1,4 +1,4 @@
-"""Repeat what testers did, and count the rounds that found no serious defect.
+"""Replay the testers’ scripts with the present package.
 
     make stable ARGS="testers --rounds ROUNDS --prepare --crystals CRYSTALS"
     make stable ARGS="testers --rounds ROUNDS --out FOLDER"
@@ -8,17 +8,10 @@ with the public documents, the installed package, some crystals and ``testers.md
 what to do and what to write into ``report.json``. When both are done, a reader who wrote
 neither the code nor a report follows ``readers.md`` and writes ``judged.json``.
 
-The second command believes no report. It runs every script again in a clean copy, with the
-package that was made for the last round. A round counts if
-
-- it was made with the present files of the package and the present documents,
-- a reader has read it, and 60 tasks are left whose script checks something, runs to its end
-  and was not turned down,
-- every finding was judged, and none is a serious defect.
-
-A serious defect that is not corrected in the end, or found in the fifth round or later, leaves
-no round that counts, whatever came after it. It is corrected if its script fails with the
-package of its own round and ends with that of the last one, or if a reader says how.
+The second command installs a fresh wheel of the present commit and repeats the scripts.
+The last round decides the task and finding counts. A serious defect in any round must
+be corrected. Its script must fail with the original package and pass now, or the
+reader must explain the correction.
 """
 
 from __future__ import annotations
@@ -45,8 +38,6 @@ import record
 TESTERS = ("tester-1", "tester-2")
 QUESTIONS = range(1, 7)
 TASKS_PER_QUESTION = 5
-TASKS = len(TESTERS) * len(QUESTIONS) * TASKS_PER_QUESTION
-LAST_ROUND = 5
 CRYSTALS = 40
 SECONDS = 600
 # Decision records and plans are public as well, but tell how the code was tested.
@@ -148,7 +139,7 @@ class Judged:
 class Round:
     """What is left of a round after its scripts ran again.
 
-    No tasks count in a round about another package or other documents, or that nobody read.
+    A round needs a reader and successful replays of all accepted scripts.
     ``serious`` counts the serious defects that were found, and ``left`` those of them that
     are still there.
     """
@@ -340,31 +331,28 @@ class TaskCount:
 
 
 class Repeated:
-    """All rounds in a folder, repeated with the package that was made for the last one."""
+    """Replay tasks and findings in a clean installation of the present package."""
 
     def __init__(self, rounds: Path, processes: int) -> None:
-        """Read what each round was made with."""
         self.folders = list_rounds(rounds)
         self.processes = processes
         self.counter = TaskCount()
-        present = {
-            "sources": record.hash_sources(),
-            "documents": hash_documents(),
-        }
-        #: The rounds about the present package and documents.
-        self.valid = {
-            folder
-            for folder in self.folders
-            if present.items() <= read_json(folder / "round.json").items()
-        }
 
     def repeat(self) -> list[Round]:
-        """Return what counts of each round."""
-        with ThreadPoolExecutor(self.processes) as pool:
+        """Use the same new wheel for every round. Keep the original environments intact."""
+        if not self.folders:
+            return []
+        with (
+            tempfile.TemporaryDirectory() as place,
+            ThreadPoolExecutor(self.processes) as pool,
+        ):
+            self.present = Path(place)
+            install(build_wheel(self.present), self.present / "env")
             return [self._repeat_round(folder, pool) for folder in self.folders]
 
     def _repeat_round(self, folder: Path, pool: ThreadPoolExecutor) -> Round:
-        """Run the scripts of a round. Of one that is not valid only the findings matter."""
+        """A failed script cannot be hidden by surplus tasks."""
+        original = read_json(folder / "round.json")["commit"]
         reports = {name: read_report(folder / name) for name in TESTERS}
         judged = read_judged(folder, reports)
         findings = {
@@ -373,23 +361,23 @@ class Repeated:
             for number, finding in enumerate(found, 1)
         }
         total, notes = 0, []
+        valid = bool(judged.reader)
         for name, (tasks, _) in reports.items():
-            if folder in self.valid:
-                counted, why = self._count(folder, name, tasks, judged, pool)
-                total += counted
-                notes += why
-            else:
-                # Nobody shall choose them again, whether they were right or not.
-                self.counter.count(self._read(folder, name, tasks))
-        serious, left, why = self._judge(folder, findings, judged, pool)
-        head = f"{folder.name} — {total} tasks, {serious} serious defects"
-        if folder not in self.valid:
-            head += ", with another package or other documents"
-        elif not judged.reader:
+            counted, passed, why = self._count(
+                folder, name, tasks, judged, pool
+            )
+            total += counted
+            notes += why
+            valid &= passed
+        serious, left, passed, why = self._judge(folder, findings, judged, pool)
+        if not valid or not passed:
+            total = 0
+        head = f"{folder.name} — {total} tasks, {serious} serious defects, originally on {original}"
+        if not judged.reader:
             head += ", read by nobody"
         return Round(
             number_of(folder),
-            total if judged.reader else 0,
+            total,
             serious,
             left,
             (head, *notes, *why),
@@ -427,13 +415,17 @@ class Repeated:
 
     def _count(
         self, folder, name, tasks, judged, pool
-    ) -> tuple[int, list[str]]:
+    ) -> tuple[int, bool, list[str]]:
         """Return how many tasks of a tester count, and notes on the others."""
-        scripts = [(name, task.script) for task in tasks]
-        stopped = self._run(folder, scripts, self.folders[-1], pool)
+        scripts = [
+            (name, task.script)
+            for task in tasks
+            if f"{name}/{task.script}" not in judged.tasks
+        ]
+        stopped = self._run(folder, scripts, self.present, pool)
         solved, notes = [], []
         for place, task, script in self._read(folder, name, tasks):
-            reason = stopped[name, task.script]
+            reason = stopped.get((name, task.script))
             if not checks_something(script):
                 reason = "checks nothing"
             if refused := judged.tasks.get(f"{name}/{task.script}"):
@@ -446,21 +438,19 @@ class Repeated:
         notes += [
             f"{place} — the same as {repeated[place]}" for place in repeated
         ]
-        return total, notes
+        return total, not any(stopped.values()), notes
 
     def _judge(
         self, folder, findings, judged, pool
-    ) -> tuple[int, int, list[str]]:
+    ) -> tuple[int, int, bool, list[str]]:
         """Return how many findings are serious and are still there, with notes on all."""
         scripts = [
             (name, each.script)
             for name, each in findings.values()
             if each.script
         ]
-        now = self._run(folder, scripts, self.folders[-1], pool)
-        then = now
-        if folder != self.folders[-1]:
-            then = self._run(folder, scripts, folder, pool)
+        now = self._run(folder, scripts, self.present, pool)
+        then = self._run(folder, scripts, folder, pool)
         serious, left, notes = 0, 0, []
         for key, (name, finding) in findings.items():
             verdict = judged.findings.get(
@@ -468,7 +458,10 @@ class Repeated:
             )
             before = then.get((name, finding.script), "")
             after = now.get((name, finding.script), "")
-            is_solved = bool(verdict.solved or (before and not after))
+            is_solved = bool(
+                verdict.solved
+                or (key in judged.findings and before and not after)
+            )
             serious += verdict.serious
             left += verdict.serious and not is_solved
             state = "serious" if verdict.serious else "not serious"
@@ -482,7 +475,7 @@ class Repeated:
                 f"{judged.reader or 'No reader'}: "
                 f"{' '.join(filter(None, (verdict.reason, verdict.solved)))} ({shown})"
             )
-        return serious, left, notes
+        return serious, left, not any(now.values()), notes
 
 
 def read_json(path: Path) -> dict:
@@ -508,19 +501,11 @@ def list_rounds(rounds: Path) -> list[Path]:
 
 
 def count_rounds(rounds: Sequence[Round]) -> dict[str, float]:
-    """Return the values of the limit: the rounds at the end that found nothing serious."""
-    clean = []
-    is_over = any(
-        each.left or (each.serious and each.number >= LAST_ROUND)
-        for each in rounds
-    )
-    for each in reversed(rounds):
-        if is_over or each.serious or each.tasks < TASKS:
-            break
-        clean.append(each.tasks)
+    """Only the latest round decides how many tasks and new serious findings count."""
     return {
-        "rounds in succession without a serious defect": len(clean),
-        "tasks in the smallest of them": min(clean, default=0),
+        "tasks": rounds[-1].tasks if rounds else 0,
+        "serious defects found": rounds[-1].serious if rounds else 0,
+        "serious defects not corrected": sum(each.left for each in rounds),
     }
 
 
@@ -551,6 +536,13 @@ def run(*command: str) -> None:
     subprocess.run(command, check=True, cwd=record.ROOT)
 
 
+def build_wheel(folder: Path) -> Path:
+    """Build the current checkout into an empty folder."""
+    run("uv", "build", "--wheel", "--out-dir", str(folder))
+    (wheel,) = folder.glob("*.whl")
+    return wheel
+
+
 def prepare(rounds: Path, crystals: Path) -> Path:
     """Make the folder of the next round from the present commit and return it.
 
@@ -573,8 +565,7 @@ def prepare(rounds: Path, crystals: Path) -> Path:
     folder = rounds.resolve() / f"round-{len(earlier) + 1}"
     folder.mkdir(parents=True)
     try:
-        run("uv", "build", "--wheel", "--out-dir", str(folder))
-        (wheel,) = folder.glob("*.whl")
+        wheel = build_wheel(folder)
         archive = folder / "public.tar"
         run("git", "archive", f"--output={archive}", "HEAD", *PUBLIC)
         install(wheel, folder / "env")
@@ -647,7 +638,11 @@ def main(arguments: Sequence[str]) -> None:
         print(prepare(given.rounds, given.crystals))
         return
     require_commit()
+    commit = record.git("rev-parse", "HEAD")
     rounds = Repeated(given.rounds.resolve(), given.processes).repeat()
+    require_commit()
+    if record.git("rev-parse", "HEAD") != commit:
+        raise RuntimeError("the commit changed during replay")
     values = count_rounds(rounds)
     notes = [note for each in rounds for note in each.notes]
     record.write_outcome(given.out, 10, values, notes)

@@ -523,12 +523,12 @@ the older decomposer. Please check these points:
 - The [sixth assessment](docs/handbook/stable.md#the-sixth-sample) of 1.0.0
   recorded six serious defects among 950 new MOFs and none among 58 COFs.
   The adjusted MOF accuracy gap was 7.53 percentage points. The crystal
-  command and the release check now reject reuse of this sample.
+  command and the release check now reject reuse of this sample as new evidence.
 
-- The [fifth assessment](docs/handbook/stable.md#after-the-fourth-sample)
+- The [fifth assessment](tests/data/samples/README.md#the-fifth-sample)
   of 1.0.0 found three serious defects among 950 unseen MOFs and 89 COFs.
   The adjusted MOF accuracy gap was 12.26 percentage points. The crystal
-  command and the release check now reject reuse of this sample.
+  command and the release check now reject reuse of this sample as new evidence.
 
 - `parts.net.blocks_by_type` also works on unnamed nets, with different units on one type of a
   known net, and with finite nodes between parallel rods or sheets. `is_own` tells when it uses
@@ -613,7 +613,7 @@ the older decomposer. Please check these points:
   in MIL-68-In keep their names `node1a` and `node1b` because their bonds
   match across periods.
 
-- The [Handbook](docs/handbook/stable.md#how-they-are-measured) incorrectly
+- The [Handbook](tests/data/samples/README.md#known-crystals-for-regression-checks) incorrectly
   said the development sample included files from `disorder_360`. The source
   correction leaves the recorded accuracy differences unchanged.
 
@@ -622,7 +622,7 @@ the older decomposer. Please check these points:
   occupancy and symmetry operation and the whole group was selected.
 
 - The independent crystal check recognizes the diagonal through oxygen
-  in a [complete carboxylate bridge](docs/handbook/stable.md#how-they-are-measured).
+  in a [complete carboxylate bridge](docs/handbook/verification.md#independent-checks-on-crystal-structures).
 
 - A discarded or unusually close carbon could hide an oxygen donor on a
   different carbon. When inferring bonds, the reader keeps the supported
@@ -635,7 +635,7 @@ the older decomposer. Please check these points:
   `NetDescription.linker_counts` in a `PORMAKE_LINKERS` comment.
 
 - The independent crystal check no longer reports a fifth Ge–O contact as impossible
-  when it closes a five-membered ring with the [geometry of FJ-19](docs/handbook/stable.md#how-they-are-measured).
+  when it closes a five-membered ring with the [geometry of FJ-19](docs/handbook/verification.md#independent-checks-on-crystal-structures).
 
 - Building a net with nearly repeating nodes could raise an `IndexError`.
   The symmetry search now keeps only shifts and turns that still map the
