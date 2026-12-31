@@ -11,7 +11,7 @@ The reason for these rules is in [ADR 0016](../adr/0016-one-question-per-documen
 
 | Text | Its question | Only here | Not here |
 | --- | --- | --- | --- |
-| [README](../../README.md) | Do I need this, and does it work in five minutes? | The idea in one picture, the first structure | A second example, options, tables of numbers. It stays below 200 lines |
+| [README](../../README.md) | Do I need this, and does it work in five minutes? | The idea in one picture, the way to the [site](https://pormake.dartwork.io), the first structure | A second example, options, tables of numbers. It stays below 200 lines |
 | [features.md](../features.md) | What is possible, why is it there, and what is it called? | One line for each function, under the question that it answers | How it is used or how it works |
 | [examples.md](../examples.md) | How do I build something like this? | Code that runs, and what it prints | Why a method was chosen, limits of the search |
 | Docstrings | What does this argument take and return? | Types, units, defaults, errors | Stories |
@@ -83,6 +83,10 @@ A picture that explains shows one change: before and after, or net and crystal, 
 that changed. It is drawn from what PORMAKE returns and can be made again: `make picture` draws the one
 of the README. Take pictures from an article only if its publisher allows it; drawing them anew
 is safer.
+
+The README also shows two pictures of [pormake.dartwork.io](https://pormake.dartwork.io), to lead
+readers there. They are not explanations. `make site-pictures` takes them from the public site
+with Google Chrome; run it again when the site looks different.
 
 ## When you add a function
 

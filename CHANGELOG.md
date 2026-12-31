@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Documentation
+
+- PORMAKE has a site: [pormake.dartwork.io](https://pormake.dartwork.io) builds crystals in the
+  browser and has examples, guides and an API reference. The README and the page on PyPI lead to it.
+
 ## [1.0.0] - 2026-12-31
 
 ### Changes that affect existing scripts
