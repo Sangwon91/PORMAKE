@@ -827,6 +827,16 @@ angle alone would give the metal a bond across the ring. Conversely, the
 distances alone would give a large metal beyond the end of an acetylide
 a bond to the farther carbon.
 
+If the metal projects onto a short C–C segment but only the distance
+ratio excludes the farther carbon, warn about the omitted contact.
+The nearer carbon must be the only atom screening the farther one and
+must keep its metal bond in that image. Each carbon needs three nonmetal
+neighbors. Require both metal–carbon distances to be between 0.80 and
+1.00 times the sum of the radii. This uses the lower bound for ordinary
+metal bonds and restricts the warning to close contacts. A typed bond
+list takes precedence. The warning identifies an uncertain coordination
+choice and leaves the graph unchanged.
+
 A nearby carbon can also hide an oxygen that belongs to a different
 carbon outside the metal's candidate shell. Check every atom that would
 screen that oxygen before removing any bonds. Keep the metal–O bond only
@@ -903,6 +913,7 @@ belong to the metal, as in a terminal Zr–H bond of 1.85 Å.
 | `DONOR_BOND_SCALE`, `MAX_LONG_BOND` | 1.28, 2.8 | `bonding.py` | The same between a metal atom and a donor such as N or O. These distances in the bundled blocks have a gap from 1.28 to 1.36 |
 | `_BEHIND` | 1.05 | `bonding.py` | Except for C–C and pairs of like donors within `BOND_SCALE`, the farther atom lies behind the nearer one above this ratio of distances in units of the respective sums of radii. For carbon behind a donor the ratio is 1. Peroxide and nitrate donors differed by up to a factor of 1.02 in 335 crystals |
 | `_SIDE_ON` | 1.10 | `bonding.py` | Largest ratio of the farther to the nearer metal–carbon distance for a side-on pair. All 418 triangles in 23 development crystals lay below it. The largest ratios were 1.063 in a ferrocene ring and 1.053 and 1.058 in copper and silver alkynes. In the test geometries the diagonal gives 1.155 in titanacyclobutane and 1.180 in platinacyclobutane. A beta-agostic titanium ethyl gives 1.169 |
+| `_SHORT_CC` | 0.93 | `bonding.py` | Warn about an omitted side-on contact for a C–C length from 0.82 up to but excluding 0.93 times the sum of radii. The lower bound comes from `SOUND_RANGE` and the upper bound follows the rigid bond test in `forms.py` |
 | `_LENGTH_ERROR` | 0.1 | `listed_bonds.py` | A list of bonds is not used if one of its lengths differs by more (angstrom) from the distance of the two atoms. PORMAKE writes three decimals. A larger error means that the list and the atoms do not belong together, or that the image of an atom is wrong |
 | `CONTACT_SCALE` | 1.35 | `bonding.py` | Contacts up to this are reported as doubtful, not bonded. For two carbon atoms it is 2.05 Å, closer than atoms of different molecules ever are |
 | `MIN_BOND`, `MIN_BOND_DISORDERED` | 0.6, 0.82 | `positions.py` | Lower limits in units of the sum of the radii. The second applies between disordered nonmetals and when choosing between sites of the same element (O, Cl, Br or I) even at full occupancy. The latter three form single bonds, so Br sites 1.56 Å apart and I sites 1.76 Å apart are alternatives. It gives 1.08 Å for O–O, below the 1.21 Å of dioxygen. The 1,284 crystals had 306 O–O pairs between the two limits, including split sites at 0.90 Å on Zr and 1.02 Å on Sm |

@@ -3,7 +3,7 @@
 | | |
 | --- | --- |
 | Number | 0018 |
-| Status | Proposed for acceptance on merge |
+| Status | Accepted in [PR 227](https://github.com/Sangwon91/PORMAKE/pull/227). The [single assessment](../handbook/stable.md#the-sixth-sample) is complete |
 | Decision date | 2026-12-31 |
 | Decider | The project owner |
 | Source | The owner requested a new assessment with independent experimental data and all eligible COFs available after a further search |

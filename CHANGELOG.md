@@ -493,10 +493,37 @@ the older decomposer. Please check these points:
 
 ### Changed
 
+- On the extracted net of a layer of finite blocks, `verify()` now lets
+  the blocks shift and turn to fit their bonds in the measured cell.
+  In the [two test layers](docs/handbook/verification.md), the largest
+  displacement of a heavy atom fell from over 1 Å to below 0.1 Å.
+  The method uses no measured orientations. Direct rebuilding with
+  `parts.build()` is unchanged.
+
+- When copies of a stepped linker have their ends numbered in opposite
+  directions, the search for symmetric arrangements now uses the atoms
+  of the linker to correct a poor fit of the two ends. In a doubled layer
+  of `sql` with `N17` and `E6`, a change of atom order could move a heavy
+  atom by more than 2 Å in the rebuilt structure.
+
+- When inferring bonds, PORMAKE now names a short metal–carbon contact
+  it omitted when a metal may coordinate both ends of a short C–C bond.
+  Check the two carbon sites against the original structure. The warning
+  leaves the inferred bonds unchanged.
+
+- The search for linkers between parallel blocks now stops exploring a
+  division of the connection points as soon as one end cannot fit.
+  Orientations just inside and outside the distance tolerance no longer
+  share the same cached result.
+
+- The independent CIF check now reads files with a `data_` line inside
+  a multiline text field. It rejects incomplete loop rows even with
+  versions of pymatgen that silently omit the last values.
+
 - The [sixth assessment](docs/handbook/stable.md#the-sixth-sample) of 1.0.0
-  uses 950 new experimental MOFs, 58 new COFs and the original 1,000
-  development MOFs. Its fixed sample counts apply only to the paired
-  results on one commit. Earlier failures remain on record.
+  recorded six serious defects among 950 new MOFs and none among 58 COFs.
+  The adjusted MOF accuracy gap was 7.53 percentage points. The crystal
+  command and the release check now reject reuse of this sample.
 
 - The [fifth assessment](docs/handbook/stable.md#after-the-fourth-sample)
   of 1.0.0 found three serious defects among 950 unseen MOFs and 89 COFs.

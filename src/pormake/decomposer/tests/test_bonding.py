@@ -153,6 +153,124 @@ def test_projection_at_the_end_of_an_acetylide(offset):
     assert (("La0", "C2") in pairs) == (offset > 0)
 
 
+def _off_center_metal(symbol="K", x=0.10, height=2.35, cc=1.35):
+    """The two carbons of a planar ethene share a short edge."""
+    y = np.sqrt(0.75)
+    return ase.Atoms(
+        symbol + "C2H4",
+        [
+            (x, 0, height),
+            (0, 0, 0),
+            (cc, 0, 0),
+            (-0.5, y, 0),
+            (-0.5, -y, 0),
+            (cc + 0.5, y, 0),
+            (cc + 0.5, -y, 0),
+        ],
+        cell=CELL,
+        pbc=True,
+    )
+
+
+@pytest.mark.parametrize("symbol,height", [("K", 2.35), ("Ca", 2.12)])
+def test_off_center_metal_names_the_omitted_contact(symbol, height):
+    """The short contact at the far end remains uncertain in any image."""
+    atoms = _off_center_metal(symbol, height=height)
+    distance = np.hypot(height, 1.25)
+    rng = np.random.default_rng(518)
+    for _ in range(8):
+        order = rng.permutation(len(atoms))
+        shifts = rng.integers(-2, 3, (len(atoms), 3))
+        moved = atoms.copy()
+        moved.positions += shifts @ CELL
+        crystal = read_crystal(moved[order])
+        m, a, b = np.argsort(order)[:3]
+        shell = {(j, shift) for j, shift, _ in crystal.graph.neighbors[m]}
+        assert shell == {(a, tuple(shifts[0] - shifts[1]))}
+        assert (b, tuple(shifts[1] - shifts[2])) in {
+            (j, shift) for j, shift, _ in crystal.graph.neighbors[a]
+        }
+        assert len(crystal.warnings) == 1
+        (warning,) = crystal.warnings
+        assert f"{symbol}{m}–C{b}" in warning
+        assert f"{distance:.3f} Å" in warning
+        assert f"C{a}–C{b}" in warning
+        assert "omitted" in warning and "Check" in warning
+
+
+@pytest.mark.parametrize(
+    "x,height,cc,retained",
+    [
+        (0.675, 2.35, 1.35, {1, 2}),  # Both ends are equally close.
+        (-0.1, 2.25, 1.35, {1}),  # The first carbon screens the other.
+        (0.1, 2.55, 1.35, {1}),  # The second lies beyond the radius sum.
+        (0.1, 2.10, 1.35, {1}),  # The first is too close.
+        (0.1, 2.35, 1.53, {1}),  # An ordinary single bond.
+    ],
+)
+def test_no_possible_side_on_contact(x, height, cc, retained):
+    """A known pair, a diagonal or a long contact needs no warning."""
+    crystal = read_crystal(_off_center_metal("K", x, height, cc))
+    assert {j for j, _, _ in crystal.graph.neighbors[0]} == retained
+    assert not crystal.warnings
+
+
+def test_no_possible_side_on_contact_at_saturated_carbon():
+    """Four nonmetal neighbors rule out even an unusually short C–C bond."""
+    atoms = _off_center_metal()
+    atoms += ase.Atoms("H", [(1.35, 0, -1.1)])
+    crystal = read_crystal(atoms)
+    assert len(crystal.graph.neighbors[2]) == 4
+    assert not crystal.warnings
+
+
+def test_no_possible_side_on_contact_through_an_oxygen():
+    """An oxygen on the farther carbon also screens the metal."""
+    atoms = _off_center_metal()
+    atoms[5].symbol = "O"
+    atoms.positions[5] = [1.90, 0, 1.13]
+    crystal = read_crystal(atoms)
+    assert {j for j, _, _ in crystal.graph.neighbors[0]} == {1, 5}
+    assert not crystal.warnings
+
+
+def test_off_center_metal_needs_the_correct_carbon_image():
+    """K sees opposite ends of different molecules across a skew cell."""
+    atoms = _off_center_metal(x=-1.55, height=1.80)
+    atoms.cell[2] = (-4.54, 0, 3.90)
+    crystal = read_crystal(atoms)
+    assert {(a, image) for a, image, _ in crystal.graph.neighbors[0]} == {
+        (1, (0, 0, 0)),
+        (2, (0, 0, 1)),
+    }
+    assert not crystal.warnings
+
+
+def test_off_center_metal_respects_a_typed_bond_list(tmp_path):
+    """A listed contact needs no inference unless distances are requested."""
+    from pormake import Framework
+
+    atoms = _off_center_metal()
+    atoms.positions += 4
+    edges = [(0, 1), (0, 2), (1, 2), (1, 3), (1, 4), (2, 5), (2, 6)]
+    built = Framework(
+        atoms,
+        np.array(edges),
+        ["S"] * len(edges),
+        {},
+        bond_images=np.zeros((len(edges), 3), dtype=int),
+    )
+    path = tmp_path / "typed.cif"
+    built.write_cif(path)
+    for mode in ("auto", "file"):
+        crystal = read_crystal(path, bonds=mode)
+        assert len(crystal.bonds) == len(edges)
+        assert not crystal.warnings
+    crystal = read_crystal(path, bonds="distances")
+    assert len(crystal.bonds) == len(edges) - 1
+    assert any("omitted" in w and "2.662 Å" in w for w in crystal.warnings)
+
+
 def test_hydrogen_has_one_bond():
     pairs, _ = bonded("OHO", [(0, 0, 0), (1.05, 0, 0), (2.2, 0, 0)])
     assert pairs == {("O0", "H1")}

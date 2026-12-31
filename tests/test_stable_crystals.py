@@ -151,7 +151,7 @@ def test_the_rehearsal_holds_no_crystal_of_a_sample(gate):
         assert known.isdisjoint(set().union(*names.values()))
 
 
-@pytest.mark.parametrize("sample", ["third", "fourth", "fifth"])
+@pytest.mark.parametrize("sample", ["third", "fourth", "fifth", "sixth"])
 @pytest.mark.parametrize("flags", [[], ["--final"]])
 def test_used_samples_cannot_qualify_again(
     gate, sample, flags, tmp_path, capsys
@@ -510,6 +510,113 @@ def test_collapsed_cell_reports_the_short_joint(gate, collapsed_cell):
             checks._lengths(collapsed_cell.atoms, edges, other)
     checks._lengths(collapsed_cell.atoms, edges, notes)
     assert any("C-C measures 0.40 angstrom" in m for m in notes)
+
+
+_TEXT_CIF = """data_info
+loop_
+_note_id
+_note_text
+1 '_looks_like_a_tag'
+2 'data_not_a_header'
+3 'loop_'
+
+data_crystal
+_cell_length_a 9
+_cell_length_b 10
+_cell_length_c 11
+_cell_angle_alpha 90
+_cell_angle_beta 90
+_cell_angle_gamma 90
+loop_
+_symmetry_equiv_pos_as_xyz
+'x,y,z'
+'-x,-y,-z'
+_publ_section_comment
+;Input follows
+{body}
+;
+loop_
+_atom_site_label
+_atom_site_type_symbol
+_atom_site_fract_x
+_atom_site_fract_y
+_atom_site_fract_z
+_atom_site_occupancy
+C1 C 0.3333 0.125 0.25 1
+O1 O 0 0 0 0
+
+data_trailer
+_note 'another real block'
+"""
+
+
+@pytest.mark.parametrize(
+    "body", ["data_example", "data_example\nloop_\n_a\n_b\n1"]
+)
+def test_source_reads_sites_after_block_names_in_text(gate, tmp_path, body):
+    """The quoted header and even a broken loop are just text.
+
+    The real loop gives two inversion partners, without rounding 0.3333,
+    and one unoccupied site. The checker must still catch a moved atom.
+    """
+    import crystal_checks as checks
+
+    path = tmp_path / "example.cif"
+    expected = [[0.3333, 0.125, 0.25], [0.6667, 0.875, 0.75]]
+    atoms = Atoms("C2", scaled_positions=expected, cell=[9, 10, 11], pbc=True)
+    parts = SimpleNamespace(
+        crystal=SimpleNamespace(atoms=atoms, labels=["C1", "C1"]),
+        set_aside=[
+            SimpleNamespace(label="O1", symbol="", reason="empty", count=1)
+        ],
+        contents=[
+            SimpleNamespace(
+                kind="framework", atoms=(0, 1), formula="C2", count=1
+            )
+        ],
+    )
+    for indent in ("", "\n \t"):
+        for newline in ("\n", "\r\n"):
+            path.write_text(
+                _TEXT_CIF.format(body=indent + body), newline=newline
+            )
+            result = checks.source(path, parts)
+            np.testing.assert_allclose(result.frac_coords, expected, atol=1e-10)
+    atoms.positions[1, 1] += 0.01
+    with pytest.raises(checks.Difference, match="moved atom"):
+        checks.source(path, parts)
+
+
+@pytest.mark.parametrize(
+    ("tail", "error"),
+    [
+        ("_details\n;open text\ndata_other\n", "unterminated CIF text"),
+        ("_details\n;open text\n;bad end\n", "closing delimiter"),
+        ("loop_\n_a\n_b\n1 2 3\n", "incomplete CIF loop"),
+        ("loop_\n_a\n_b\n1\n", "incomplete CIF loop"),
+        ("loop_\n_a\n_b\n", "incomplete CIF loop"),
+    ],
+)
+def test_bad_text_or_loop_after_real_sites_fails(gate, tmp_path, tail, error):
+    """A readable crystal must not excuse damaged text or an incomplete loop."""
+    import crystal_checks as checks
+
+    path = tmp_path / "broken.cif"
+    path.write_text(_TEXT_CIF.format(body="notes") + tail)
+    with pytest.raises(ValueError, match=error):
+        checks.read_sites(path)
+
+
+def test_source_needs_coordinates_outside_text(gate, tmp_path):
+    """A quoted atom table cannot supply the missing structure."""
+    import crystal_checks as checks
+
+    path = tmp_path / "no-sites.cif"
+    path.write_text(
+        "data_info\n_note\n;example\ndata_x\n_atom_site_fract_x 0\n;\n"
+    )
+    with pytest.raises(ValueError, match="no CIF block"):
+        checks.read_sites(path)
 
 
 def test_no_evidence_for_omission(gate, tmp_path):
@@ -1377,23 +1484,16 @@ def test_bridge_evidence_at_distance_boundaries(gate, cc, mo, allowed):
                 checks.distances(s, result)
 
 
-def test_sixth_never_takes_an_arbitrary_subset(gate, tmp_path, capsys):
+def test_sixth_never_takes_an_arbitrary_subset(gate, sixth_inputs, capsys):
     """An incomplete sample cannot qualify."""
-    args = [
-        "--sample",
-        "sixth",
-        "--data",
-        str(tmp_path),
-        "--sealed",
-        str(tmp_path),
-        "--out",
-        str(tmp_path),
-    ]
+    data, _, _, args, calls = sixth_inputs
+    args.remove("--final")
     for flags in ([], ["--final", "--limit", "5"]):
         with pytest.raises(SystemExit):
             gate.main(args + flags)
         assert "complete sixth" in capsys.readouterr().err
-    assert not list(tmp_path.iterdir())
+    assert not calls
+    assert not (data / "sixth.opened").exists()
 
 
 @pytest.fixture
@@ -1691,13 +1791,16 @@ def test_conflicting_prerequisites_leave_the_sample_closed(
     assert not (data / "sixth.opened").exists()
 
 
-def test_fifth_cannot_start_again_in_an_empty_directory(gate, tmp_path, capsys):
+@pytest.mark.parametrize("sample", ["fifth", "sixth"])
+def test_a_used_sample_cannot_start_again_in_an_empty_directory(
+    gate, tmp_path, capsys, sample
+):
     """An empty directory cannot make previously measured crystals unseen."""
     with pytest.raises(SystemExit, match="2"):
         gate.main(
             [
                 "--sample",
-                "fifth",
+                sample,
                 "--final",
                 "--data",
                 str(tmp_path),

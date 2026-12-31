@@ -96,18 +96,23 @@ def test_a_value_that_is_missing_stops_a_release(outcomes, reasons):
         ("v0.2.4", set()),
     ],
 )
-def test_a_limit_that_was_not_measured_stops_a_release(outcomes, tag, needed):
+def test_a_limit_that_was_not_measured_stops_a_release(
+    outcomes, tag, needed, monkeypatch
+):
     """The kind of the version decides which limits it needs."""
     from release import find_reasons
 
     if tag.startswith("v1.0.0"):
-        from limits import SIXTH
+        import limits
 
+        # Exercise the missing-limit check with a fictional, unused sample.
+        sample = dataclasses.replace(limits.SIXTH, cofs=3)
+        monkeypatch.setattr(limits, "SIXTH", sample)
         for n in (1, 2):
             outcomes[n] = dataclasses.replace(
-                outcomes[n], sample=SIXTH.identity
+                outcomes[n], sample=sample.identity
             )
-        outcomes[1].values["COFs"] = SIXTH.cofs
+        outcomes[1].values["COFs"] = sample.cofs
     assert not find_reasons(tag, outcomes, "abc")
     missing = {
         number
@@ -315,19 +320,24 @@ def test_fifth_commitments_match_the_published_sample():
 
 
 @pytest.mark.parametrize("tag", ["v1.0.0rc1", "v1.0.0"])
-def test_retired_sample_cannot_qualify_even_with_passing_values(outcomes, tag):
+@pytest.mark.parametrize("name,count", [("fifth", 89), ("sixth", 58)])
+def test_retired_sample_cannot_qualify_even_with_passing_values(
+    outcomes, tag, name, count
+):
     """The original denominators still belong in the historical report."""
-    from limits import FIFTH
+    from limits import FIFTH, SIXTH
     from release import find_reasons, write_page
 
+    sample = {"fifth": FIFTH, "sixth": SIXTH}[name]
     for number in (1, 2):
         outcomes[number] = dataclasses.replace(
-            outcomes[number], sample=FIFTH.identity
+            outcomes[number], sample=sample.identity
         )
-    outcomes[1].values["COFs"] = FIFTH.cofs
-    assert "| COFs | exactly 89 | 89 | yes |" in write_page("1.0.0", outcomes)
+    outcomes[1].values["COFs"] = count
+    report = write_page("1.0.0", outcomes)
+    assert f"| COFs | exactly {count} | {count} | yes |" in report
     assert find_reasons(tag, outcomes, "abc") == [
-        "the fifth crystal sample is retired"
+        f"the {name} crystal sample is retired"
     ]
 
 

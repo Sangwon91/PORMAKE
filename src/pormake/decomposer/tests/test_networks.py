@@ -225,6 +225,42 @@ def test_layers_without_metal_atoms(disguise, layer, net):
     assert proof.worst("ideal net").without_twist < 0.1
 
 
+@pytest.mark.parametrize(
+    "whole,seed",
+    [
+        (np.eye(3, dtype=int), 0),
+        (SHEARED, 0),
+        (DOUBLED, 0),
+        # A different atom order can exchange the ends of a stepped linker
+        # between translated copies, both along an axis and on the diagonal.
+        (DOUBLED, 3),
+        ([[1, 1, 0], [-1, 1, 0], [1, 0, 1]], 3),
+    ],
+)
+@pytest.mark.parametrize(
+    "net,node,linker", [("hcb", "N19", "E3"), ("sql", "N17", "E6")]
+)
+def test_a_bent_layer_fits_in_its_measured_cell(
+    layer, disguise, whole, seed, net, node, linker
+):
+    """An edge between node centers need not point along either cut bond."""
+    database = pm.Database()
+    built = pm.Builder().build_by_type(
+        layer(net),
+        {0: database.get_bb(node)},
+        {(0, 0): database.get_bb(linker)},
+        gap=6.0,
+        max_enlarged_atoms=0,
+    )
+    parts = pm.decompose(disguise(built.atoms, whole, seed))
+    assert parts.net.periodicity == 2
+    assert not parts.net.has_rods
+    own = parts.verify().worst("own net")
+    assert not own.reason
+    assert own.cell_change < 1e-6
+    assert own.max_heavy_displacement < 0.1
+
+
 def test_chains_have_no_regular_net_but_are_built_as_they_are():
     atoms = terephthalate((0, 0, 0), (1, 0, 0), (0, 1, 0))
     atoms += ase.Atoms("Zn", [(0, 0, 0)])

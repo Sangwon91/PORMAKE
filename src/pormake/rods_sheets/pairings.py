@@ -91,14 +91,18 @@ def find_joints(
     ]
     if not fitting:
         return joints
-    search = _Search(firsts, seconds, linker, lattice, crosswise)
+    search = _Search(firsts, seconds, linker, lattice, crosswise, check)
     for batch in search.batches([(k, *pairs[k]) for k in fitting]):
         if check is not None:
             check()
         for number, trials in search.lay(batch):
             one, two = pairs[number]
             joints[number] = _complete(
-                trials, firsts[one].ports, seconds[two].ports, linker, lattice
+                trials,
+                firsts[one].ports,
+                seconds[two].ports,
+                search.splits,
+                lattice,
             )
     return joints
 
@@ -139,8 +143,8 @@ class _Ports:
         self.shifts = np.repeat(nearby, self.n_home, axis=0)
         points = side.sites.points[self.ports] + self.shifts @ lattice
         self.distances = np.linalg.norm(points[:, np.newaxis] - points, axis=-1)
-        # The same for a block in another orientation.
-        self.key = self.distances.round(4).tobytes()
+        # Even distances that round alike can straddle PORT_TOLERANCE.
+        self.key = self.distances.tobytes()
 
     def ways(self, linker: Linker, end: tuple[int, ...]) -> _Ways:
         """Return the places for one end of a linker.
@@ -163,14 +167,18 @@ class _Ports:
         lengths = np.linalg.norm(points[:, np.newaxis] - points, axis=-1)
         ways = [[place] for place in range(self.n_home)]
         for k in range(1, len(points)):
-            ways = [
-                [*way, place]
-                for way in ways
-                for place in self._next(way, lengths[k, :k])
-            ]
+            ways = self.extend(ways, lengths[k, :k])
         n = self.n_home
         ways.sort(key=lambda way: ([c % n for c in way], [c // n for c in way]))
         return ways
+
+    def extend(
+        self, ways: list[list[int]], lengths: NDArray[np.float64]
+    ) -> list[list[int]]:
+        """Add one place at the given distances from the earlier places."""
+        return [
+            [*way, place] for way in ways for place in self._next(way, lengths)
+        ]
 
     def _next(self, way: list[int], lengths: NDArray[np.float64]) -> list[int]:
         """Return the places at some distances from those that were chosen."""
@@ -187,6 +195,67 @@ class _Ports:
         ]
 
 
+type _Split = tuple[tuple[int, ...], tuple[int, ...]]
+type _Places = list[tuple[_Ports, list[list[int]]]]
+
+
+def _splits(
+    linker: Linker,
+    sides: list[list[_Ports]],
+    check: Callable[[], None] | None,
+) -> list[_Split]:
+    """Divide the linker points in order, keeping only ends that can fit.
+
+    Adding a point keeps all distances already tested. When an end has
+    no places left on any orientation, no completion can use it. Visit
+    the first end first to preserve the order of the combinations.
+    """
+    if linker.size == 1:
+        return linker.splits
+    points = linker.sites.points
+    distances = np.linalg.norm(points[:, np.newaxis] - points, axis=-1)
+
+    def add(end: tuple[int, ...], k: int, places: _Places) -> _Places:
+        """Keep the placements that also fit point k at this end."""
+        if len(end) == linker.size:
+            return []
+        if not end:
+            return places
+        lengths = distances[k, list(end)]
+        return [
+            (ports, more)
+            for ports, ways in places
+            if (more := ports.extend(ways, lengths))
+        ]
+
+    def starts(group: list[_Ports]) -> _Places:
+        """One search serves all orientations with the same distances."""
+        distinct: dict[bytes, _Ports] = {}
+        for ports in group:
+            distinct.setdefault(ports.key, ports)
+        return [
+            (ports, [[k] for k in range(ports.n_home)])
+            for ports in distinct.values()
+        ]
+
+    firsts, seconds = map(starts, sides)
+    stack: list[tuple[_Split, _Places, _Places]] = [(((), ()), firsts, seconds)]
+    splits = []
+    while stack:
+        if check is not None:
+            check()
+        (first, second), one, two = stack.pop()
+        k = len(first) + len(second)
+        if k == len(points):
+            splits.append((first, second))
+            continue
+        if right := add(second, k, two):
+            stack.append(((first, (*second, k)), one, right))
+        if left := add(first, k, one):
+            stack.append((((*first, k), second), left, two))
+    return splits
+
+
 class _Trials(NamedTuple):
     """Single linkers between two blocks that are free to move apart.
 
@@ -195,7 +264,7 @@ class _Trials(NamedTuple):
     numbers : numpy.ndarray of int, shape (t,)
         The question each of them belongs to.
     splits : numpy.ndarray of int, shape (t,)
-        Which of the :attr:`Linker.splits` says what its two ends are.
+        Index of the division into ends in this search.
     ports : numpy.ndarray of int, shape (t, 2 * q)
         Connection points of the two blocks, those of the first one first.
     shifts : numpy.ndarray of int, shape (t, 2 * q, d)
@@ -231,6 +300,7 @@ class _Search:
         linker: Linker,
         lattice: NDArray[np.float64],
         crosswise: bool,
+        check: Callable[[], None] | None,
     ) -> None:
         """Find the places for both ends of the linker on every block."""
         self.linker, self.lattice, self.crosswise = linker, lattice, crosswise
@@ -243,12 +313,17 @@ class _Search:
         kinds = [self.arms.index(arm) for arm in arms]
         n = len(firsts[0].sites.arms)
         self.kinds = np.array(kinds[:n]), np.array(kinds[n:])
+        groups = [
+            [_Ports(side, lattice) for side in sides]
+            for sides in (firsts, seconds)
+        ]
+        self.splits = _splits(linker, groups, check)
         self.ways = [
             [
-                [ports.ways(linker, split[end]) for split in linker.splits]
-                for ports in (_Ports(side, lattice) for side in sides)
+                [ports.ways(linker, split[end]) for split in self.splits]
+                for ports in group
             ]
-            for end, sides in enumerate((firsts, seconds))
+            for end, group in enumerate(groups)
         ]
 
     def batches(
@@ -282,7 +357,7 @@ class _Search:
         """Yield all linkers for each question that has any."""
         laid = [
             trials
-            for split in range(len(self.linker.splits))
+            for split in range(len(self.splits))
             if (trials := self._lay(questions, split)) is not None
         ]
         if not laid:
@@ -383,7 +458,7 @@ class _Search:
             Changes of element and surroundings, used only on ties.
         """
         q = self.linker.size
-        order = sum(self.linker.splits[split], ())
+        order = sum(self.splits[split], ())
         own = self.linker.sites.ordered(order)
         kinds = np.hstack(
             [self.kinds[0][ports[:, :q]], self.kinds[1][ports[:, q:]]]
@@ -450,7 +525,7 @@ def _complete(
     trials: _Trials,
     first_ports: list[int],
     second_ports: list[int],
-    linker: Linker,
+    splits: list[_Split],
     lattice: NDArray[np.float64],
 ) -> list[Joint]:
     """Return the joints that single linkers make up, best first."""
@@ -458,7 +533,7 @@ def _complete(
     for found in _sets(trials, first_ports, second_ports, lattice):
         if not any(found.is_like(other) for other in sets):
             sets.append(found)
-    q = linker.size
+    q = trials.ports.shape[1] // 2
     joints = []
     for found in ranked(
         sets,
@@ -471,7 +546,7 @@ def _complete(
             ports = trials.ports[k].tolist()
             periods = [*map(tuple, trials.shifts[k].tolist())]
             link = Link(
-                order=sum(linker.splits[trials.splits[k]], ()),
+                order=sum(splits[trials.splits[k]], ()),
                 first=tuple(ports[:q]),
                 second=tuple(ports[q:]),
                 first_shifts=tuple(periods[:q]),

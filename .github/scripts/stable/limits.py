@@ -179,9 +179,6 @@ FIFTH = CrystalSample(
     "711cffba10cb6bfb0de0fa600a730b7bbf89f525b24982692514c9f8de2f46f2",
 )
 
-# Keep the original rules for reports, but never reuse this measured sample.
-RETIRED_SAMPLES = (FIFTH.identity,)
-
 SIXTH = CrystalSample(
     "sixth",
     950,
@@ -191,3 +188,6 @@ SIXTH = CrystalSample(
     1000,
     FIFTH.development_digest,
 )
+
+# Historical reports retain their own counts. Neither sample can qualify again.
+RETIRED_SAMPLES = (FIFTH.identity, SIXTH.identity)

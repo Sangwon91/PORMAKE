@@ -56,6 +56,8 @@ CONTACT_SCALE = 1.35
 _BEHIND = 1.05
 # Adjacent carbons held side by side have similar metal–carbon distances.
 _SIDE_ON = 1.10
+# As for a rigid C–C bond in forms.py, in units of the radius sum.
+_SHORT_CC = 0.93
 
 # The donors that bring two metal ions close to each other: N, O and F.
 _SMALL_DONORS = frozenset({7, 8, 9})
@@ -66,6 +68,8 @@ _DONORS = frozenset({7, 8, 9, PHOSPHORUS, 16, 17, 34, 35, 53})
 # A pair of atoms that are a little too far apart for a bond: both, the image of the
 # second one, and the distance (angstrom).
 type Contact = tuple[int, int, Cell, float]
+# An omitted metal–carbon contact and the retained carbon, relative to the metal.
+type _SideOnContact = tuple[Contact, Copy]
 # For every atom the atoms bonded to it with their images, and how long the bonds are in
 # units of the sum of the radii.
 type _Near = Mapping[int, dict[Copy, float]]
@@ -102,30 +106,44 @@ class Bonds:
     competing : list of OxygenChoice
         Metal, oxygen and carbon indices where the oxygen has an independent
         ligand bond but a questionable metal–carbon contact lies closer.
+    side_on : list
+        Short contacts to the second carbon of a possible side-on pair.
     """
 
     ends: NDArray[np.int64]
     images: NDArray[np.int64]
     contacts: list[Contact]
     competing: list[OxygenChoice]
+    side_on: list[_SideOnContact]
 
     def competition_warnings(
         self, labels: Sequence[str], *, added: set[Bond] | None = None
     ) -> list[str]:
-        """Name an inferred donor that depends on a doubtful carbon site."""
+        """Warn about uncertain contacts only where distances decided."""
         choices = [
             (item.bond[0], item.bond[1], item.carbon)
             for item in self.competing
             if added is None or item.bond in added
         ]
-        if not choices:
-            return []
-        i, o, c = min(choices)
-        return [
-            f"The inferred {labels[i]}–{labels[o]} bond has a competing "
-            f"contact with {labels[c]}. Check the carbon positions and "
-            "metal coordination against the original structure."
-        ]
+        warnings = []
+        if choices:
+            i, o, c = min(choices)
+            warnings.append(
+                f"The inferred {labels[i]}–{labels[o]} bond has a competing "
+                f"contact with {labels[c]}. Check the carbon positions and "
+                "metal coordination against the original structure."
+            )
+        # A typed bond list decides which carbon contacts to include.
+        if added is not None:
+            return warnings
+        contacts = {
+            f"Bond inference omitted the short {labels[i]}–{labels[b]} "
+            f"contact ({distance:.3f} Å) because {labels[i]} is closer "
+            f"to {labels[a]}. Check whether the metal coordinates both "
+            f"ends of {labels[a]}–{labels[b]} in the original structure."
+            for (i, b, _, distance), (a, _) in self.side_on
+        }
+        return warnings + sorted(contacts)
 
 
 def find_bonds(
@@ -198,7 +216,7 @@ def find_bonds(
 
     _keep_one_bond_per_hydrogen(numbers, near, metal)
     _part_bridged_phosphorus(numbers, near, metal)
-    competing = _drop_atoms_behind_others(numbers, near, metal)
+    competing, side_on = _drop_atoms_behind_others(numbers, near, metal)
     if excluded:
         for entry in competing:
             if entry.bond in excluded:
@@ -221,6 +239,7 @@ def find_bonds(
         np.array([bond[2] for bond in bonds], dtype=int).reshape(-1, 3),
         contacts,
         competing,
+        side_on,
     )
 
 
@@ -281,14 +300,16 @@ def _part_bridged_phosphorus(
 
 def _drop_atoms_behind_others(
     numbers: NDArray[np.integer], near: _Near, metal: Sequence[bool]
-) -> list[OxygenChoice]:
+) -> tuple[list[OxygenChoice], list[_SideOnContact]]:
     """Remove screened neighbors in both directions after testing each metal.
 
     For two like donors in ordinary bonding range, a metal above their bond
     can bind both even when it lies nearer one end. Carbon also needs similar
-    distances to rule out the diagonal of a metallacycle.
+    distances to rule out the diagonal of a metallacycle. Return oxygen
+    choices and possible side-on carbon contacts for the warnings.
     """
     competing = []
+    side_on = []
     for i in [i for i in near if metal[i]]:
         behind: dict[Copy, list[Copy]] = defaultdict(list)
         for (b, cell_b), far in near[i].items():
@@ -319,6 +340,7 @@ def _drop_atoms_behind_others(
 
         # Evaluate all competing sites before removing anything. A discarded
         # carbon cannot in turn decide which ligand oxygen the metal loses.
+        side_on.extend(_possible_side_on(numbers, near, i, behind))
         remove = []
         for key in behind:
             choice = _oxygen_choice(numbers, near, i, key, behind)
@@ -328,7 +350,44 @@ def _drop_atoms_behind_others(
                 competing.append(choice)
         for key in remove:
             _remove(near, i, *key)
-    return competing
+    return competing, side_on
+
+
+def _possible_side_on(
+    numbers: NDArray[np.integer],
+    near: _Near,
+    metal: int,
+    behind: Mapping[Copy, list[Copy]],
+) -> list[_SideOnContact]:
+    """Find short M–C contacts lost only because the distances differ.
+
+    A metal can project onto a short C–C bond even if it lies much closer
+    to one end. Keep the inferred graph. Flag the uncertainty only if the
+    nearer carbon survives as the sole screen, both have three nonmetal
+    neighbors and both M–C distances are within the radii.
+    """
+    contacts = []
+    radius = covalent_radii[CARBON]
+    scale = covalent_radii[numbers[metal]] + radius
+    shell = near[metal]
+    for (b, shift), screens in behind.items():
+        if numbers[b] != CARBON or len(screens) != 1 or screens[0] in behind:
+            continue
+        a, image = screens[0]
+        close, far = shell[a, image], shell[b, shift]
+        if numbers[a] != CARBON or not METAL_RANGE[0] <= close < far <= 1:
+            continue
+        cc = near[b][a, subtract(image, shift)]
+        if not SOUND_RANGE[0] <= cc < _SHORT_CC:
+            continue
+        if (far**2 - close**2) * scale**2 > (2 * radius * cc) ** 2:
+            continue
+        if all(
+            sum(not is_metal(int(numbers[j])) for j, _ in near[c]) == 3
+            for c in (a, b)
+        ):
+            contacts.append(((metal, b, shift, float(far * scale)), (a, image)))
+    return contacts
 
 
 def _oxygen_choice(

@@ -14,8 +14,9 @@ There are five checks for every framework, each of which says something else:
 ``"own net"``
     PORMAKE builds the framework from nothing but the blocks and the net, which has the
     cell and the places of the vertices from the crystal. How the blocks are turned is
-    left to PORMAKE. Neither blocks nor net say how a linker is turned about its axis,
-    so this part of the displacements is told apart from the others.
+    left to PORMAKE. In a layer of finite blocks the joints settle within the
+    measured in-plane cell. Neither blocks nor net say how a linker is turned
+    about its axis, so this part of the displacements is told apart from the others.
 ``"ideal net"``
     The same on the net that this one is named after, in its regular geometry. A net
     that is not among the known ones is drawn from its connections alone. All lengths
@@ -494,8 +495,9 @@ def prove(frameworks: Sequence[FrameworkNet], seconds: float = 60.0) -> Proof:
         The frameworks with their nets and units.
     seconds : float, optional
         Time after which no further search begins and those that run are given
-        up. Blocks and net are checked in any case. The settled builds come
-        last, so that only they are missing if they take too long.
+        up. Blocks and net are checked in any case. The settled builds on
+        ideal nets come last. A layer of finite blocks can also spend time
+        fitting its joints on its own net.
 
     Returns
     -------
@@ -693,7 +695,10 @@ def _check_net(
                 topology = framework.ideal_topology
                 name = "" if framework.is_drawn else name
         slots = fill_slots(crystal, with_single_edges(network), framework.units)
-        settles = kind == SETTLED
+        # The neighbors of a node in a layer can be coplanar even when
+        # its bonds lean out of the plane. Fit the joints in the given
+        # cell without using the observed turns of the blocks.
+        settles = kind == SETTLED or (kind == "own net" and network.rank == 2)
         check_time()
         whole, atoms = build_again(
             topology,
