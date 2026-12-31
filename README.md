@@ -21,6 +21,8 @@ The sentence at the top is all you need to know to begin. The rest answers the q
 
 ## Installation
 
+> This page describes version 1.0.1, which is not released yet. PyPI has version 1.0.0 with [a page of its own](https://github.com/Sangwon91/PORMAKE/tree/v1.0.0). To install the new version today, use `git+https://github.com/Sangwon91/PORMAKE.git` instead of `pormake`.
+
 PORMAKE needs Python 3.12 or newer and runs on Linux, macOS and Windows. With [uv](https://docs.astral.sh/uv/), which also gets the right Python:
 
 ```bash
