@@ -2117,7 +2117,7 @@ wheels = [
 
 [[package]]
 name = "pormake"
-version = "1.0.0rc1"
+version = "1.0.0"
 source = { editable = "." }
 default-groups = ["dev", "types"]
 dependencies = [

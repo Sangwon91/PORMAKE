@@ -459,6 +459,26 @@
     "sample": ""
   },
   {
+    "limit": 9,
+    "values": {
+      "installations": 9,
+      "operating systems": 3,
+      "versions of Python": 3,
+      "installations that failed": 0
+    },
+    "commit": "b49c8e319e5d9251f535deebc0eb2c777a7a87a7",
+    "sources": "375fe1f22b3d5afbf2d5c02790aa883a909d1ac3be471f06614bb8b5c7021174",
+    "command": "make stable ARGS=\"installation compare --out results reports\"",
+    "python": "3.12.16",
+    "platform": "Linux-7.0.0-1024-azure-x86_64-with-glibc2.43",
+    "date": "2026-12-31",
+    "notes": [
+      "Requested pormake==1.0.0rc1 with pip and uv.",
+      "Expected package hash (SHA-256): 296070c20330d62c4fdc91c2ced647599fa884ede8e15b9903f818a46b749335"
+    ],
+    "sample": ""
+  },
+  {
     "limit": 10,
     "values": {
       "tasks": 60,

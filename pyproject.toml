@@ -1,6 +1,6 @@
 [project]
 name = "pormake"
-version = "1.0.0rc1"
+version = "1.0.0"
 description = "Python library for the construction of porous materials using topology and building blocks"
 license = "MIT AND CC-BY-4.0"
 license-files = ["LICENSE.md", "LICENSES/*.txt"]
@@ -21,7 +21,7 @@ keywords = [
     "topology",
 ]
 classifiers = [
-    "Development Status :: 4 - Beta",
+    "Development Status :: 5 - Production/Stable",
     "Intended Audience :: Science/Research",
     "Operating System :: MacOS",
     "Operating System :: POSIX :: Linux",
