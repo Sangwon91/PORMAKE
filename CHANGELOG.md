@@ -521,7 +521,7 @@ the older decomposer. Please check these points:
   versions of pymatgen that silently omit the last values.
 
 - `decompose` refuses a CIF file that gives a negative occupancy and names the
-  site. It left the atom out without a clear warning before.
+  site. It went on without the atom before, and only the summary said so.
 
 - A bond type outside ASCII, such as `σ`, is refused. Other programs read it
   from the CIF file as an empty string.
