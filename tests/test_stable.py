@@ -185,6 +185,26 @@ def test_what_is_written_is_read_again(tmp_path, monkeypatch, outcomes):
     release.check("v1.0.0")
 
 
+def test_the_report_does_not_name_the_home_folder(
+    tmp_path, monkeypatch, outcomes
+):
+    """The report is public, and the home folder holds the name of a user."""
+    import release
+
+    monkeypatch.setattr(release, "RELEASES", tmp_path / "releases")
+    folder = Path.home() / "records"
+    outcome = dataclasses.replace(
+        outcomes[1], command=f'make stable ARGS="--data {folder}"'
+    )
+    text = json.dumps(dataclasses.asdict(outcome))
+    (tmp_path / "limit-1.json").write_text(text, "utf-8")
+    release.report("1.0.0", tmp_path)
+    for path in (tmp_path / "releases").iterdir():
+        written = path.read_text("utf-8")
+        assert str(Path.home()) not in written
+        assert "~" in written
+
+
 def test_a_program_cannot_leave_out_a_value(tmp_path):
     from record import write_outcome
 

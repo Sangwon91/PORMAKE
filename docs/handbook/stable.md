@@ -53,6 +53,12 @@ MOF sample and 0.3 % of development. Two clean tester rounds had to start
 again after every correction. [Decision 0019](../adr/0019-realistic-criteria.md)
 explains the new tolerances and their limits.
 
+### The seventh sample
+
+The [seventh assessment](../../tests/data/samples/README.md#seventh-assessment-results)
+is the first with these limits. It passed on `f6a1d920` with 6 serious
+defects among 757 new crystals.
+
 ## How they are measured
 
 ### Crystals (1 and 2)

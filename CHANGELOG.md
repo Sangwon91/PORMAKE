@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.0.0rc1] - 2026-12-31
+
 ### Changes that affect existing scripts
 
 From version 1.0 on, scripts that work keep working until version 2.0. The README explains [what
@@ -526,6 +528,13 @@ the older decomposer. Please check these points:
 - A bond type outside ASCII, such as `σ`, is refused. Other programs read it
   from the CIF file as an empty string.
 
+- The [seventh assessment](tests/data/samples/README.md#seventh-assessment-results)
+  of 1.0.0 passed. Six of 757 new MOFs had a serious defect, five of them when
+  `build_by_type` joined the blocks of a crystal again. These are not corrected yet:
+  such a build can stop with `SVD did not converge` or `has no CIF symmetry code`,
+  or place atoms too close together. `parts.build()`, which keeps the bonds of the crystal,
+  had none of these problems in this sample.
+
 - The [sixth assessment](docs/handbook/stable.md#the-sixth-sample) of 1.0.0
   recorded six serious defects among 950 new MOFs and none among 58 COFs.
   The adjusted MOF accuracy gap was 7.53 percentage points. The crystal
@@ -987,7 +996,8 @@ _Released on PyPI._
 
 - Initial public release on PyPI.
 
-[Unreleased]: https://github.com/Sangwon91/PORMAKE/compare/v0.2.3...HEAD
+[Unreleased]: https://github.com/Sangwon91/PORMAKE/compare/v1.0.0rc1...HEAD
+[1.0.0rc1]: https://pypi.org/project/pormake/1.0.0rc1/
 [0.2.3]: https://pypi.org/project/pormake/0.2.3/
 [0.2.2]: https://pypi.org/project/pormake/0.2.2/
 [0.2.1]: https://pypi.org/project/pormake/0.2.1/
