@@ -659,22 +659,26 @@ def test_structure_scores(checks, tmp_path, monkeypatch):
     monkeypatch.setattr(checks.record, "hash_sources", lambda: "")
     args = ["--out", str(tmp_path), "--reviewed", str(review)]
     checks.main(args)
-    outcome = json.loads((tmp_path / "trial-6.json").read_text())
+    outcome = json.loads((tmp_path / "limit-6.json").read_text())
     values = outcome["values"]
-    assert values["errors found in %"] == 20
-    assert values["missed errors that change a structure in %"] == 40
+    assert values == {
+        "jobs that passed": 22,
+        "jobs that did not": 0,
+        "coverage in %": 100,
+    }
+    assert "Errors found: 20 % of 5" in str(outcome["notes"])
+    assert "change a structure: 40 % of 5" in str(outcome["notes"])
     notes = "\n".join(outcome["notes"])
     assert "changed a structure: 1" in notes and "Changed nothing: 1" in notes
     assert "On lines no structure ran: 1" in notes
     assert "example cell" in notes and "Untried, counted as changed: 1" in notes
     saved = json.loads((tmp_path / "survivors.json").read_text())
     assert saved["survivors"] == rows
-    assert not (tmp_path / "limit-6.json").exists()
     rows[-1]["structure"] = {"result": "same"}
     checks.save(review, {"origin": scope, "survivors": rows})
     checks.main(args)
     final = json.loads((tmp_path / "limit-6.json").read_text())
-    assert final["values"]["missed errors that change a structure in %"] == 20
+    assert "change a structure: 20 % of 5" in str(final["notes"])
     rows[3].update(reviewer="A", reason="unused")
     checks.save(review, {"origin": scope, "survivors": rows})
     with pytest.raises(ValueError, match=rows[3]["id"]):
@@ -775,3 +779,30 @@ def find_change(a, b): return "different build" if a != b else ""
             len(list(structures.remaining(review, path, "new", selected, kept)))
             == 5
         )
+
+
+def test_limit_six_needs_no_deliberate_errors(checks, tmp_path, monkeypatch):
+    package(tmp_path)
+    monkeypatch.setattr(checks.record, "ROOT", tmp_path)
+    monkeypatch.setattr(
+        checks, "identity", lambda _: {"commit": "a", "folders": []}
+    )
+    monkeypatch.setattr(checks, "jobs", lambda _: (22, 0, []))
+    monkeypatch.setattr(checks.record, "git", lambda *_: "")
+    monkeypatch.setattr(checks.record, "hash_sources", lambda: "")
+    monkeypatch.setattr(checks, "copies", lambda *_: None)
+    monkeypatch.setattr(checks, "context_files", lambda *_: {})
+    monkeypatch.setattr(
+        checks, "contexts", lambda *_: checks.Tests({"a": 1}, {}, 95)
+    )
+    monkeypatch.setattr(
+        checks, "sample", lambda *_: pytest.fail("drew changes")
+    )
+    checks.main(["--out", str(tmp_path), "--coverage-only"])
+    outcome = json.loads((tmp_path / "limit-6.json").read_text())
+    assert outcome["values"] == {
+        "jobs that passed": 22,
+        "jobs that did not": 0,
+        "coverage in %": 95,
+    }
+    assert not (tmp_path / "survivors.json").exists()

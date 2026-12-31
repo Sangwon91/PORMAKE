@@ -38,10 +38,12 @@ def find_reasons(
         return [f"{tag} is neither a version nor a candidate"]
     if int(match[2]) < 1:
         return []
-    if match[4] != "0":
+    if match[5]:
+        needed = FOR_CANDIDATE
+    elif int(match[4]):
         needed = FOR_CORRECTIONS
     else:
-        needed = FOR_CANDIDATE if match[5] else FOR_FEATURES
+        needed = FOR_FEATURES if int(match[3]) else frozenset(limits.LIMITS)
     reasons = []
     for limit in sorted(needed):
         outcome = outcomes.get(limit)
@@ -54,28 +56,37 @@ def find_reasons(
             )
         else:
             reasons += outcome.failures()
-    if match[1] == "1.0.0" or any(
-        outcomes[i].sample for i in (1, 2) if i in outcomes and i in needed
-    ):
-        retired = {
-            outcomes[i].sample.split("/", 1)[0]
-            for i in (1, 2)
-            if i in outcomes and outcomes[i].sample in limits.RETIRED_SAMPLES
-        }
-        if retired:
-            reasons.extend(
-                f"the {name} crystal sample is retired"
-                for name in sorted(retired)
-            )
-        elif match[1] != "1.0.0" or not all(
-            i in outcomes and outcomes[i].sample == limits.SIXTH.identity
-            for i in (1, 2)
+    reasons += sample_failures(needed, outcomes)
+    commits = {outcomes[i].commit for i in needed - {9} if i in outcomes}
+    if len(commits) > 1 or "" in commits:
+        reasons.append("the assessment needs one frozen commit")
+    return reasons
+
+
+def sample_failures(
+    needed: frozenset[int], outcomes: Mapping[int, Outcome]
+) -> list[str]:
+    """The minimum sizes never authorize dropping files from a registered sample."""
+    reasons = []
+    if 1 in needed and 1 in outcomes:
+        sample = limits.SEVENTH
+        first = outcomes[1]
+        if (
+            first.sample != sample.identity
+            or first.values.get("new crystals") != sample.count
+            or first.values.get("three-dimensional ones")
+            != sample.three_dimensional
         ):
             reasons.append(
-                "1.0.0 needs both crystal results from an eligible sample"
+                "limit 1 needs the complete registered seventh sample"
             )
-        if len({outcomes[i].commit for i in needed - {9} if i in outcomes}) > 1:
-            reasons.append("the crystal assessment needs one frozen commit")
+    if 2 in needed and 2 in outcomes:
+        known = outcomes[2]
+        if (
+            known.sample != limits.KNOWN
+            or known.values.get("known crystals") != limits.KNOWN_COUNT
+        ):
+            reasons.append("limit 2 needs the complete known sample")
     return reasons
 
 
@@ -91,7 +102,7 @@ def write_page(version: str, outcomes: Mapping[int, Outcome]) -> str:
         "| ---: | --- | --- | ---: | --- |",
     ]
     for number, outcome in sorted(outcomes.items()):
-        for name, rule in outcome.rules().items():
+        for name, rule in limits.LIMITS[number].items():
             value = outcome.values[name]
             met = "yes" if rule.allows(value) else "**no**"
             lines.append(f"| {number} | {name} | {rule} | {value:g} | {met} |")

@@ -67,7 +67,9 @@ def test_a_bond_type_with_a_special_character_is_read_back(tmp_path, word):
     assert info["_ccdc_geom_bond_type"] == [word, "S"]
 
 
-def test_nul_cannot_be_quoted_as_a_bond_type(tmp_path):
+@pytest.mark.parametrize("word", ["T\x00", "σ"])
+def test_a_bond_type_that_readers_lose_is_refused(tmp_path, word):
+    """pymatgen reads a type outside ASCII as an empty string."""
     path = tmp_path / "bad.cif"
     with pytest.raises(ValueError, match="bond"):
         write_cif(
@@ -76,7 +78,7 @@ def test_nul_cannot_be_quoted_as_a_bond_type(tmp_path):
             cell=CELL,
             symbols=SYMBOLS,
             fractional=FRACTIONAL,
-            bonds=[Bond(0, 1, 1.2, type="T\x00")],
+            bonds=[Bond(0, 1, 1.2, type=word)],
         )
     assert not path.exists()
 

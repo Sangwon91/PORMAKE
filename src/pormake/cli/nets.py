@@ -19,8 +19,8 @@ def add_to(commands: Commands) -> None:
         help="find the nets that suit building blocks",
         description="Rank the nets by how well they suit the shapes of your "
         "building blocks. This tries many nets and takes a few minutes. With "
-        "numbers instead of names, list all nets whose nodes have these numbers "
-        "of neighbors, those with the fewest node types and symmetry edge "
+        "numbers instead of names, list the nets whose nodes have these numbers "
+        "of neighbors, up to the number given by --show, those with the fewest node types and symmetry edge "
         "classes first.",
     )
     nets.add_argument(

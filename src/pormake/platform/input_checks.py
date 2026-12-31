@@ -199,12 +199,12 @@ def read_bonds(
 
 
 def bond_word(name: object, k: int, owner: str) -> str:
-    """Return one printable word for bond k, suitable for a text file."""
+    """Return one printable word for bond k. CIF files hold only ASCII."""
     word = name.strip() if isinstance(name, str) else ""
-    if not word.isprintable() or len(word.split()) != 1:
+    if not (word.isascii() and word.isprintable() and len(word.split()) == 1):
         raise ValueError(
             f"{owner}: the type of bond {k} must be one word of printable "
-            f"characters like 'S', 'D', 'T' or 'A', not {name!r}"
+            f"ASCII characters like 'S', 'D', 'T' or 'A', not {name!r}"
         )
     return word
 

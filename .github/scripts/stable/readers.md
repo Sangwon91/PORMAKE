@@ -92,10 +92,15 @@ Write `judged.json` into the folder of the round:
 is called. Every finding needs a verdict: one without it counts as serious. `tasks` holds only those that
 you turn down.
 
-A serious finding counts as solved once its script, which failed with the package of this round, ends with
-that of a later one. If it has no script, or one that cannot show the correction, somebody who looks at the
-correction adds what was changed to its verdict:
+A serious finding counts as solved if its script failed with the package of this round
+and passes with the package of the present commit. If no script can show the correction,
+a reader checks the change and describes it in the verdict.
 
 ```json
 {"serious": true, "reason": "...", "solved": "The passage on ... says ... now"}
 ```
+
+The program repeats every accepted task and every finding script with the present package.
+All accepted tasks must pass for this round to count. Among the findings, only the serious
+ones decide, since the script of a tester who was wrong may fail forever. A fourth serious finding requires another round,
+even when all four have been corrected.

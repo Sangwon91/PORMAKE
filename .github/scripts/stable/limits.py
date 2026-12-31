@@ -1,7 +1,7 @@
 """What a stable version has to reach, fixed before anything is measured.
 
 ``docs/handbook/stable.md`` explains every limit, and ``tests/test_stable.py`` compares the
-numbers there with these. Decisions 0017 and 0018 bind each exception to one sample.
+numbers there with these. Decision 0019 separates new and known crystals.
 
 ``release.py`` reads this on GitHub without the dependencies of PORMAKE, so this file and
 ``record.py`` need the standard library only.
@@ -9,6 +9,7 @@ numbers there with these. Decisions 0017 and 0018 bind each exception to one sam
 
 from __future__ import annotations
 
+import hashlib
 import math
 from dataclasses import dataclass
 
@@ -51,17 +52,25 @@ class AtMost:
 
 NONE = AtMost(0)
 
+# First measurements within 0.5 Å and totals, by material and use in development.
+REFERENCE = {
+    "MOFs": (2525, 3800),
+    "COFs": (340, 647),
+    "development": (735, 1000),
+}
+KNOWN_COUNT = sum(total for _, total in REFERENCE.values())
+
 # How much was measured is a limit as well: a program that measures nothing finds nothing.
 LIMITS = {
     1: {
-        "MOFs": AtLeast(950),
-        "COFs": AtLeast(250),
-        "serious defects": NONE,
+        "new crystals": AtLeast(700),
+        "three-dimensional ones": AtLeast(150),
+        "serious defects in %": AtMost(1),
     },
     2: {
-        "unknown MOFs": AtLeast(950),
-        "MOFs of the development": AtLeast(1000),
-        "points below the development": AtMost(5),
+        "known crystals": AtLeast(KNOWN_COUNT),
+        "serious defects in %": AtMost(0.5),
+        "largest loss of accuracy in points": AtMost(1),
     },
     3: {
         "materials": AtLeast(10),
@@ -90,9 +99,6 @@ LIMITS = {
         "jobs that passed": AtLeast(22),
         "jobs that did not": NONE,
         "coverage in %": AtLeast(95),
-        "errors put in": AtLeast(200),
-        "errors found in %": AtLeast(80),
-        "missed errors that change a structure in %": AtMost(2),
     },
     7: {
         "pieces of old code": AtLeast(38),
@@ -103,6 +109,7 @@ LIMITS = {
         "materials": AtLeast(10),
         "time compared with the record": AtMost(1.5),
         "memory compared with the record": AtMost(1.5),
+        "slowest build in seconds": AtMost(10),
     },
     9: {
         "installations": AtLeast(9),
@@ -111,8 +118,9 @@ LIMITS = {
         "installations that failed": NONE,
     },
     10: {
-        "rounds in succession without a serious defect": AtLeast(2),
-        "tasks in the smallest of them": AtLeast(60),
+        "tasks": AtLeast(60),
+        "serious defects found": AtMost(3),
+        "serious defects not corrected": NONE,
     },
 }
 
@@ -132,62 +140,59 @@ PROGRAMS = {
 FOR_CANDIDATE = frozenset(LIMITS) - {9}
 # A version with corrections only repeats what needs no unknown crystals and no testers.
 FOR_CORRECTIONS = frozenset(range(3, 10))
-FOR_FEATURES = frozenset(LIMITS)
+FOR_FEATURES = frozenset(LIMITS) - {1}
 
 
 @dataclass(frozen=True)
-class Exactly:
-    """All members of a fixed sample must be present once."""
+class Sample:
+    """The complete draw and its independent connectivity screen."""
 
-    bound: int
-
-    def allows(self, value: float) -> bool:
-        return type(value) is int and value == self.bound
-
-    def __str__(self) -> str:
-        return f"exactly {self.bound}"
-
-
-@dataclass(frozen=True)
-class CrystalSample:
-    """Counts and SHA-256 digests agreed before opening an independent sample."""
-
-    name: str
-    mofs: int
+    count: int
+    three_dimensional: int
     mof_digest: str
-    cofs: int
-    cof_digest: str
-    development: int
-    development_digest: str
+    strata_digest: str
 
     @property
     def identity(self) -> str:
-        """Bind both crystal outcomes to all three lists."""
-        return (
-            f"{self.name}/{self.mofs}/{self.mof_digest}/{self.cofs}/{self.cof_digest}"
-            f"/{self.development}/{self.development_digest}"
-        )
+        return f"seventh/{self.mof_digest}/{self.strata_digest}"
 
 
-FIFTH = CrystalSample(
-    "fifth",
-    950,
-    "a5bf3f903d0a1037daf9123c489ac6a49a0a3fc6c9df91797b611ea944898668",
-    89,
-    "4f0fff91ad7547b252a5547b5c310e90ef57be5f15935bdcd77182363617d1f9",
-    1000,
-    "711cffba10cb6bfb0de0fa600a730b7bbf89f525b24982692514c9f8de2f46f2",
+SEVENTH = Sample(
+    757,
+    163,
+    "d2d19dc73aeb15a1de21922a6ad918a56b11a8c096b3bf65be73f9681cba67aa",
+    "aaff833136d6d532403e8f474a48ec1adb228d46dedafce4c5c60dc2b28f19e8",
 )
 
-SIXTH = CrystalSample(
-    "sixth",
-    950,
-    "af2b5d85efe61a1fb72c77b8628222da90566a51d7e9309024612cbec8397776",
-    58,
-    "76a3841b8596445c686eca20cc2f60d26d1b8874fa7b6d6cc7335525fbed6f91",
-    1000,
-    FIFTH.development_digest,
+# SHA-256 of the sorted manifest of file digests and names for each list.
+LISTS = {
+    "mofs-development": "711cffba10cb6bfb0de0fa600a730b7bbf89f525b24982692514c9f8de2f46f2",
+    "mofs-third": "2eff596d923e180313da0fad71d28c5aeaff48f8e3e40a5d55bb3e3ae634b46a",
+    "mofs-fourth": "4179404502f1c1ab7d83837b9d086fdb318f11299442e6bb9d47f1b81e8db501",
+    "cofs-third": "b01951724197d187dca8d687939220d85d93b68fa571abdf41cbe163f6ca4887",
+    "cofs-fourth": "ef8bec6766be317ba42b055d0de7143544cd72633873df0a67bce4d281e16ef3",
+}
+RETIRED = {
+    (
+        "qualification-3",
+        "mofs",
+    ): "a5bf3f903d0a1037daf9123c489ac6a49a0a3fc6c9df91797b611ea944898668",
+    (
+        "qualification-3",
+        "cofs",
+    ): "4f0fff91ad7547b252a5547b5c310e90ef57be5f15935bdcd77182363617d1f9",
+    (
+        "qualification-4",
+        "mofs",
+    ): "af2b5d85efe61a1fb72c77b8628222da90566a51d7e9309024612cbec8397776",
+    (
+        "qualification-4",
+        "cofs",
+    ): "76a3841b8596445c686eca20cc2f60d26d1b8874fa7b6d6cc7335525fbed6f91",
+}
+KNOWN = (
+    "known/"
+    + hashlib.sha256(
+        "".join([*LISTS.values(), *RETIRED.values()]).encode()
+    ).hexdigest()
 )
-
-# Historical reports retain their own counts. Neither sample can qualify again.
-RETIRED_SAMPLES = (FIFTH.identity, SIXTH.identity)

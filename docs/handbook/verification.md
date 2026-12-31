@@ -311,6 +311,61 @@ The last one consists of molecules. Of the 2,499, 154 need `ambiguous="accept"`,
 not say which positions belong together. In 215, atoms overlap that already do so in the file. The table
 above was measured before this change, and its samples have not been measured again.
 
+## Independent checks on crystal structures
+
+For [limits 1 and 2](stable.md#the-limits), the checker reads the CIF separately
+and compares composition, bonds and connectivity with PORMAKE's answers.
+These are some cases where a short distance can be misleading.
+
+A line beginning with `data_` inside a semicolon-delimited CIF text field
+stays part of that field. The reader checks the number of values in
+every loop before extracting coordinates. An incomplete row or an
+unterminated text field stops the comparison.
+
+A short metal–carbon distance can be a diagonal through a donor. Require
+an obtuse metal–donor–carbon angle and four nonmetal neighbors of carbon,
+or a closed metal–O–C–C–O ring with that angle at both oxygens and a
+second carbon neighbor on each carbon. Every bond in these paths must
+be short by the independent distance check and present in the correct
+cell image. Only then can the diagonal itself be absent. The separate
+test for two shared donors still applies.
+
+A third possibility is a carboxylate bridge between distinct metal
+images. The carbon has exactly three bonds with pairwise obtuse angles.
+It lies within 0.08 Å of the plane of its neighbors, one carbon at
+least 1.35 Å away and two oxygens at 1.15–1.32 Å. Each oxygen binds only
+that carbon and one metal. Both metal–O bonds must be short and at
+least 0.60 times the radius sum. Require the obtuse metal–O–C angle
+on the side of the missing diagonal. The [MOF-801 model](https://www.crystallography.net/cod/4121459.cif)
+provides the bridge for a test that moves one metal closer to carbon.
+
+The [deposited structure of FJ-19](https://doi.org/10.1021/ja906735v.s002)
+lists a fifth Ge–O contact of 2.320(10) Å. A contact of up to 2.34 Å
+(two standard uncertainties above that distance) can close a Ge–C–C–C–O
+ring if the four other bonds at Ge lead to one carbon and three oxygens.
+Require an O–Ge–O angle of at least 171.8° with one of those oxygens,
+two standard uncertainties below the reported 172.6(4)°.
+All four bonds and the rest of the ring must be short and present in
+the right images. Neither the input nor the output check requires this
+long contact or assigns it a bond order.
+
+Each connected group of omitted sites needs evidence in the input. For
+oxygen, four nonmetal neighbors within 0.30 Å beyond the sum of the
+covalent radii indicate competing sites. Metal ions do not count.
+The oxygen and at least two of its neighbors must remain. This can
+explain a neighboring oxygen when neither site has two short O–H
+bonds. To account for a missing hydrogen, require a retained H and
+competing nonmetal neighbors other than H and O, one retained and
+one omitted. Crowding at oxygen cannot explain a missing carbon.
+
+A short O–O contact alone can be a real bond. If each oxygen also has
+two distinct hydrogens, the two waters cannot both be present. Require
+one whole water to stay and the other to be omitted with both of its
+hydrogens. This test uses the same 0.12 Å margin as the check for
+nonmetal bonds. Only the sites explained by these oxygen checks are
+accounted for. Any remaining omissions, including metals coordinated
+to the water, need independent evidence in each connected group.
+
 ## Check the ranking of nets
 
 Take a crystal of `tests/data/crystals` apart and rank the nets for its blocks. Its own net should be
@@ -522,7 +577,8 @@ the flight, all files that can be saved, light and dark, and a window 390 pixels
   computers.
 - **Speed.** The tests do not time builds. Before a release,
   [limit 8](stable.md#the-limits) compares CPU time and peak memory for
-  the ten materials above with a record on the same processor.
+  the ten materials above with a record on the same processor. It also checks
+  the slowest median build against an absolute time limit.
 - **Windows.** Browsers there translate the shaders for Direct3D 11, which can take much
   longer to compile them, and ends work that takes longer than 2 seconds. The code avoids
   what is known to be a problem, but nobody has tried it.

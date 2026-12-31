@@ -19,8 +19,7 @@ import sys
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 
-import limits
-from limits import LIMITS, Exactly
+from limits import LIMITS
 
 ROOT = Path(__file__).resolve().parents[3]
 
@@ -44,28 +43,9 @@ class Outcome:
     notes: list[str] = field(default_factory=list)
     sample: str = ""
 
-    def rules(self):
-        """Apply each fixed count to its own assessment, including past reports."""
-        for sample in (limits.FIFTH, limits.SIXTH):
-            if self.sample != sample.identity or sample.cofs < 1:
-                continue
-            if self.limit == 1:
-                return {
-                    **LIMITS[1],
-                    "MOFs": Exactly(sample.mofs),
-                    "COFs": Exactly(sample.cofs),
-                }
-            if self.limit == 2:
-                return {
-                    **LIMITS[2],
-                    "unknown MOFs": Exactly(sample.mofs),
-                    "MOFs of the development": Exactly(sample.development),
-                }
-        return LIMITS[self.limit]
-
     def failures(self) -> list[str]:
         """Return a line for every value that is missing or misses its limit."""
-        wanted = self.rules()
+        wanted = LIMITS[self.limit]
         return [
             f"limit {self.limit}: {name} is {self.values.get(name)}, not {rule}"
             for name, rule in wanted.items()

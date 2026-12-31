@@ -154,7 +154,8 @@ shows which share of the lines the tests reach.
 A version goes to PyPI when a tag is pushed. PyPI trusts this repository and the
 workflow file directly (OIDC), so there is no token to keep.
 
-1. In a pull request, set the version with `make version VERSION=X.Y.Z`. It changes
+1. Collect the [measurements for this version](stable.md#the-procedure).
+   In a pull request, set the version with `make version VERSION=X.Y.Z`. It changes
    `pyproject.toml` and `uv.lock`. In `CHANGELOG.md`, turn `Unreleased` into
    `## [X.Y.Z] - YYYY-MM-DD`, start a new empty `Unreleased` section, and add the
    link at the end of the file. Take the note that this version is not released yet out of
@@ -193,7 +194,7 @@ make release-check TAG=vX.Y.Z
 ### Candidates
 
 A version from 1.0.0 on must be [stable](stable.md), and `make release-check` refuses one that is not. The
-last limit can only be measured with a package that is on PyPI, so a candidate, `1.0.0rc1`, goes
+[installation check (limit 9)](stable.md#the-limits) can only be measured with a package that is on PyPI, so a candidate, `1.0.0rc1`, goes
 there first. If it can be installed everywhere, the same code becomes `1.0.0` on the same day. uv and pip
 install a candidate only for those who ask for this version, and GitHub marks it as a
 pre-release. The steps are those above, with these differences:

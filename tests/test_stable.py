@@ -27,10 +27,10 @@ def scripts():
 @pytest.fixture
 def outcomes():
     """Return outcomes that reach every limit exactly, for the sources ``abc``."""
-    from limits import LIMITS
+    from limits import KNOWN, LIMITS, SEVENTH
     from record import Outcome
 
-    return {
+    rows = {
         number: Outcome(
             limit=number,
             values={name: rule.bound for name, rule in rules.items()},
@@ -41,9 +41,12 @@ def outcomes():
             platform="Linux",
             date="2026-12-28",
             notes=["a note"],
+            sample={1: SEVENTH.identity, 2: KNOWN}.get(number, ""),
         )
         for number, rules in LIMITS.items()
     }
+    rows[1].values.update({"new crystals": 757, "three-dimensional ones": 163})
+    return rows
 
 
 @pytest.fixture
@@ -54,7 +57,9 @@ def reasons(outcomes):
     return lambda tag, sources="abc": find_reasons(tag, outcomes, sources)
 
 
-@pytest.mark.parametrize("tag", ["v1.1.0", "v1.1.0rc1", "v1.0.1", "v2.3.0"])
+@pytest.mark.parametrize(
+    "tag", ["v1.0.0", "v2.0.0", "v1.1.0", "v1.1.0rc1", "v1.0.1", "v2.3.0"]
+)
 def test_a_version_that_reaches_its_limits_exactly_is_stable(reasons, tag):
     assert not reasons(tag)
 
@@ -76,7 +81,7 @@ def test_every_value_that_misses_its_limit_stops_a_release(outcomes, reasons):
             ):
                 values = {**right.values, name: bad}
                 outcomes[number] = dataclasses.replace(right, values=values)
-                (reason,) = reasons("v1.1.0")
+                reason = " ".join(reasons("v1.0.0"))
                 assert f"limit {number}: {name}" in reason
             outcomes[number] = right
 
@@ -90,29 +95,18 @@ def test_a_value_that_is_missing_stops_a_release(outcomes, reasons):
     ("tag", "needed"),
     [
         ("v1.0.0", set(range(1, 11))),
-        ("v1.1.0", set(range(1, 11))),
+        ("v1.1.0", set(range(2, 11))),
+        ("v2.0.0", set(range(1, 11))),
+        ("v1.1.0rc1", set(range(1, 11)) - {9}),
         ("v1.0.0rc1", set(range(1, 11)) - {9}),
         ("v1.0.1", set(range(3, 10))),
         ("v0.2.4", set()),
     ],
 )
-def test_a_limit_that_was_not_measured_stops_a_release(
-    outcomes, tag, needed, monkeypatch
-):
+def test_a_limit_that_was_not_measured_stops_a_release(outcomes, tag, needed):
     """The kind of the version decides which limits it needs."""
     from release import find_reasons
 
-    if tag.startswith("v1.0.0"):
-        import limits
-
-        # Exercise the missing-limit check with a fictional, unused sample.
-        sample = dataclasses.replace(limits.SIXTH, cofs=3)
-        monkeypatch.setattr(limits, "SIXTH", sample)
-        for n in (1, 2):
-            outcomes[n] = dataclasses.replace(
-                outcomes[n], sample=sample.identity
-            )
-        outcomes[1].values["COFs"] = sample.cofs
     assert not find_reasons(tag, outcomes, "abc")
     missing = {
         number
@@ -126,7 +120,7 @@ def test_a_limit_that_was_not_measured_stops_a_release(
 
 def test_other_files_of_the_package_stop_a_release(reasons):
     """What was measured says nothing about another package."""
-    assert len(reasons("v1.1.0", sources="other")) == 10
+    assert len(reasons("v1.0.0", sources="other")) == 10
 
 
 @pytest.mark.parametrize("tag", ["1.0", "v1.0.0.dev0", "v1.0.0-final", ""])
@@ -152,6 +146,18 @@ def test_the_handbook_has_the_numbers_of_the_programs():
     assert not lost
 
 
+def test_seventh_commitments_match_the_registered_draw():
+    from limits import SEVENTH
+
+    history = (ROOT / "tests/data/samples/README.md").read_text("utf-8")
+    section = history.split("## The seventh sample")[1].split("## ")[0]
+    assert re.findall(r"`([0-9a-f]{64})`", section) == [
+        SEVENTH.mof_digest,
+        SEVENTH.strata_digest,
+    ]
+    assert SEVENTH.count == 757 and SEVENTH.three_dimensional == 163
+
+
 def test_every_limit_has_one_program():
     from limits import LIMITS, PROGRAMS
 
@@ -175,6 +181,8 @@ def test_what_is_written_is_read_again(tmp_path, monkeypatch, outcomes):
     assert release.read_outcomes(written) == outcomes
     with pytest.raises(SystemExit, match="other files of the package"):
         release.check("v1.0.0")
+    monkeypatch.setattr(release, "hash_sources", lambda: "abc")
+    release.check("v1.0.0")
 
 
 def test_a_program_cannot_leave_out_a_value(tmp_path):
@@ -243,52 +251,53 @@ def test_the_check_needs_no_library():
     assert "x is neither a version nor a candidate" in run.stderr
 
 
-def test_reduced_cof_count_is_only_for_the_sealed_pair(outcomes, monkeypatch):
-    """A short ordinary run and a mixed pair cannot use the sixth count."""
-    import limits
-    from release import find_reasons, write_page
+@pytest.mark.parametrize("number", [1, 2])
+@pytest.mark.parametrize("tag", ["v1.0.0", "v1.0.0rc1"])
+def test_the_assessment_requires_the_registered_files_and_commit(
+    outcomes, reasons, number, tag
+):
+    from limits import SEVENTH
 
-    def reasons(tag, data):
-        return find_reasons(tag, data, "abc")
+    row = outcomes[number]
+    for wrong in (
+        "",
+        "sixth",
+        row.sample[:-1],
+        row.sample.replace(SEVENTH.mof_digest, "wrong")
+        if number == 1
+        else "wrong",
+    ):
+        outcomes[number] = dataclasses.replace(row, sample=wrong)
+        assert reasons(tag)
+    outcomes[number] = row
+    for n in (number, 3, 10):
+        original = outcomes[n]
+        outcomes[n] = dataclasses.replace(original, commit="other")
+        assert reasons(tag)
+        outcomes[n] = original
+    outcomes[9] = dataclasses.replace(outcomes[9], commit="candidate")
+    assert not reasons(tag)
 
-    monkeypatch.setattr(
-        limits, "SIXTH", dataclasses.replace(limits.SIXTH, cofs=3)
-    )
-    rows = dict(outcomes)
-    rows[1] = dataclasses.replace(
-        rows[1], values={**rows[1].values, "COFs": limits.SIXTH.cofs}
-    )
-    assert reasons("v1.0.0", rows)
-    for number in (1, 2):
-        rows[number] = dataclasses.replace(
-            rows[number], sample=limits.SIXTH.identity
-        )
-    assert "| COFs | exactly 3 | 3 | yes |" in write_page("1.0.0", rows)
-    assert not reasons("v1.0.0rc1", rows)
-    assert not reasons("v1.0.0", rows)
-    assert reasons("v1.1.0", rows)
-    for number, field, value in [
-        (1, "sample", "other"),
-        (2, "sample", limits.FIFTH.identity),
-        (2, "sample", ""),
-        (3, "commit", "other"),
-        (10, "commit", "other"),
-    ]:
-        mixed = {
-            **rows,
-            number: dataclasses.replace(rows[number], **{field: value}),
-        }
-        assert reasons("v1.0.0rc1", mixed)
-    for name, value in [
-        ("COFs", limits.SIXTH.cofs - 1),
-        ("COFs", limits.SIXTH.cofs + 1),
-        ("serious defects", 1),
-        ("MOFs", 949),
-    ]:
-        bad = dataclasses.replace(
-            rows[1], values={**rows[1].values, name: value}
-        )
-        assert reasons("v1.0.0", {**rows, 1: bad})
+
+@pytest.mark.parametrize(
+    ("limit", "name", "value"),
+    [
+        (1, "new crystals", 756),
+        (1, "three-dimensional ones", 162),
+        (1, "serious defects in %", 800 / 757),
+        (2, "known crystals", 5446),
+        (2, "serious defects in %", 2800 / 5447),
+        (2, "largest loss of accuracy in points", 1.01),
+        (8, "slowest build in seconds", 10.01),
+        (10, "serious defects found", 4),
+        (10, "serious defects not corrected", 1),
+    ],
+)
+def test_one_missed_limit_stops_the_first_release(
+    outcomes, reasons, limit, name, value
+):
+    outcomes[limit].values[name] = value
+    assert reasons("v1.0.0")
 
 
 def test_passing_duplicate_cannot_replace_a_failure(tmp_path, outcomes):
@@ -297,75 +306,10 @@ def test_passing_duplicate_cannot_replace_a_failure(tmp_path, outcomes):
 
     passing = dataclasses.asdict(outcomes[1])
     failed = dataclasses.asdict(outcomes[1])
-    failed["values"]["serious defects"] = 1
+    failed["values"]["serious defects in %"] = 2
     with pytest.raises(ValueError, match="duplicate limit"):
         read_outcomes(json.dumps([failed, passing]))
     (tmp_path / "limit-1.json").write_text(json.dumps(failed))
     (tmp_path / "limit-old-1.json").write_text(json.dumps(passing))
     with pytest.raises(ValueError, match="duplicate limit"):
         release.report("1.0.0", tmp_path)
-
-
-def test_fifth_commitments_match_the_published_sample():
-    """The real count and commitments must be fixed before the assessment."""
-    from limits import FIFTH
-
-    assert FIFTH.mofs == 950 and FIFTH.development == 1000
-    assert 0 < FIFTH.cofs <= 250
-    digests = {FIFTH.mof_digest, FIFTH.cof_digest, FIFTH.development_digest}
-    assert len(digests) == 3
-    assert all(re.fullmatch("[0-9a-f]{64}", d) for d in digests)
-    handbook = (ROOT / "docs/handbook/stable.md").read_text("utf-8")
-    assert f"{FIFTH.mofs} MOFs and {FIFTH.cofs} COFs" in handbook
-
-
-@pytest.mark.parametrize("tag", ["v1.0.0rc1", "v1.0.0"])
-@pytest.mark.parametrize("name,count", [("fifth", 89), ("sixth", 58)])
-def test_retired_sample_cannot_qualify_even_with_passing_values(
-    outcomes, tag, name, count
-):
-    """The original denominators still belong in the historical report."""
-    from limits import FIFTH, SIXTH
-    from release import find_reasons, write_page
-
-    sample = {"fifth": FIFTH, "sixth": SIXTH}[name]
-    for number in (1, 2):
-        outcomes[number] = dataclasses.replace(
-            outcomes[number], sample=sample.identity
-        )
-    outcomes[1].values["COFs"] = count
-    report = write_page("1.0.0", outcomes)
-    assert f"| COFs | exactly {count} | {count} | yes |" in report
-    assert find_reasons(tag, outcomes, "abc") == [
-        f"the {name} crystal sample is retired"
-    ]
-
-
-def test_sixth_uses_new_unknowns_and_the_same_development_files():
-    from limits import FIFTH, SIXTH
-
-    assert SIXTH.mofs == 950 and SIXTH.development == 1000
-    assert 0 < SIXTH.cofs <= 250
-    assert SIXTH.development_digest == FIFTH.development_digest
-    commitments = {SIXTH.mof_digest, SIXTH.cof_digest}
-    assert len(commitments) == 2
-    assert not commitments & {
-        FIFTH.mof_digest,
-        FIFTH.cof_digest,
-        FIFTH.development_digest,
-    }
-    handbook = (ROOT / "docs/handbook/stable.md").read_text("utf-8")
-    assert f"{SIXTH.mofs} MOFs and {SIXTH.cofs} COFs" in handbook
-    for digest in commitments:
-        assert re.fullmatch("[0-9a-f]{64}", digest)
-        assert digest in handbook
-
-
-@pytest.mark.parametrize("tag", ["v1.0.0rc1", "v1.0.0"])
-def test_an_unlabelled_pair_cannot_qualify_the_first_release(outcomes, tag):
-    """Dropping both identifiers must not restore an unsealed assessment."""
-    from release import find_reasons
-
-    assert find_reasons(tag, outcomes, "abc")
-    outcomes[3] = dataclasses.replace(outcomes[3], commit="different")
-    assert find_reasons(tag, outcomes, "abc")

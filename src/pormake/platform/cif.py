@@ -124,7 +124,7 @@ def write_cif(
     ------
     ValueError
         If the atom arrays differ in length, a charge is no finite number, a
-        bond names a missing atom, a bond type is not one printable word,
+        bond names a missing atom, a bond type is not one printable ASCII word,
         or a lattice image is too far to be encoded.
     OSError
         If the file cannot be written.

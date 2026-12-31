@@ -35,7 +35,7 @@ kind. No other crystal of the samples than those in the table led to a change.
 ## The third and the fourth sample
 
 Both samples failed [limit 1](../../../docs/handbook/stable.md#the-limits). Keep the original counts
-even when the fault lies in the check. Both lists are now for diagnosis only. The 18 reports in
+even when the fault lies in the check. Both lists now serve diagnosis and regression checks. The 18 reports in
 the fourth measurement concern 15 distinct crystals. Ten of those still met the distance target.
 
 The MOFs were drawn from the
@@ -159,11 +159,15 @@ that contributed several structures.
 
 ## The sixth sample
 
-[Decision 0018](../../../docs/adr/0018-sixth-sample.md) covers a single
-new assessment. The [three commitments](../../../docs/handbook/stable.md#the-sixth-sample)
-use the same manifest format as the fifth sample. The same 1,000
-development MOFs provide the reference. The three earlier assessments
-remain closed. None of their results qualify the new commit.
+[Decision 0018](../../../docs/adr/0018-sixth-sample.md) covered a single
+assessment. Its three commitments used the same manifest format as the
+fifth sample. The same 1,000 development MOFs provided the reference.
+
+| Manifest | SHA-256 |
+| --- | --- |
+| Unknown MOFs | `af2b5d85efe61a1fb72c77b8628222da90566a51d7e9309024612cbec8397776` |
+| Unknown COFs | `76a3841b8596445c686eca20cc2f60d26d1b8874fa7b6d6cc7335525fbed6f91` |
+| Development MOFs | `711cffba10cb6bfb0de0fa600a730b7bbf89f525b24982692514c9f8de2f46f2` |
 
 ### Original MOF deposits
 
@@ -237,6 +241,19 @@ exclusions and individual identities.
 
 ### Sixth assessment results
 
+The [first draw](https://github.com/Sangwon91/PORMAKE/actions/runs/52800255806)
+on `d4a83eec` found 154 of 200 errors. Even if tests found all five
+replacements for equivalent changes, the total could only reach 159.
+Five missed errors changed results on the separate set of structures.
+Both counts failed limit 6. The sample stayed closed.
+
+On `286062c7`, [draw 2](https://github.com/Sangwon91/PORMAKE/actions/runs/52852960202)
+found 166 of 200 errors. None of the misses changed a comparison structure.
+Limits 3–8 passed. The custodian then measured all 2,008 structures once.
+
+The independent CIF check raised four exceptions and flagged a missing
+C–K bond. One worker exceeded 600 seconds.
+
 On `286062c7`, the [sixth assessment](../../../docs/handbook/stable.md#the-sixth-sample)
 failed limits 1 and 2. Each row includes refusals. The intervals are
 two-sided 95% Wilson intervals for individual structures.
@@ -276,3 +293,45 @@ The intervals above do not account for dependence within papers.
 
 The sample is closed. Keep these measurements for diagnosis and regression
 tests only. No later correction changes the result.
+
+## The seventh sample
+
+[Decision 0019](../../../docs/adr/0019-realistic-criteria.md) registers
+one new draw for 1.0.0. The seed was `PORMAKE-seventh-33e14df8`. The
+curators used the same [COD snapshot and screens](#original-mof-deposits)
+as for sample six. Of the 757 MOFs, 464 were eligible but undrawn.
+The other 293 had been held back only because the deposit or a linked
+deposit masked solvent with SQUEEZE or smtbx. This treatment concerns
+guests. The framework still had to pass the screens.
+
+Each MOF comes from a different paper. No paper or family is shared with
+sample six. The draw favors ordered structures with clear organic bridges.
+There are 594 layers, only 163 three-dimensional frameworks and no COFs.
+It gives little evidence for three-dimensional frameworks and none for COFs.
+
+| File | SHA-256 |
+| --- | --- |
+| `mofs.sha256` | `d2d19dc73aeb15a1de21922a6ad918a56b11a8c096b3bf65be73f9681cba67aa` |
+| `strata.json` | `aaff833136d6d532403e8f474a48ec1adb228d46dedafce4c5c60dc2b28f19e8` |
+
+The manifest follows the fifth sample's format. The second file maps each
+file digest to the independently screened dimension, 2 or 3. Both files
+and all individual identities stay with the custodian. After limits 3–8
+pass on the new commit, the custodian opens the sample once. Every file
+counts. If limit 1 fails, the sample joins the known crystals and 1.0.0
+needs a fresh draw.
+
+## Known crystals for regression checks
+
+The current [limit 2](../../../docs/handbook/stable.md#the-limits) uses
+the original measurements of three groups. Development contributed
+735 accurate builds in 1,000. Samples three through six together gave
+2,525 in 3,800 MOFs and 340 in 647 COFs. All 2,900 MOFs from development
+and samples three and four came from `structure_11660`. Restricting the
+original comparisons to that folder changed neither result.
+
+The manifests for the five public lists use sorted lines with the digest, two spaces,
+the original file name and LF. The four private lists retain the
+commitments of samples five and six. [The program](../../../.github/scripts/stable/limits.py)
+records all nine manifest digests. Remeasurement cannot change any
+earlier verdict or say how PORMAKE handles unseen crystals.

@@ -194,7 +194,6 @@ def test_what_is_no_atom_is_listed_with_the_reason(tmp_path):
             "C2 ? ? ? C 1 d",
             "C3 0.3 0.3 0.3 C 1 dum",
             "C4 0.7 0.7 0.7 C 0 d",
-            "C5 0.9 0.9 0.9 C -0.5 d",
         ],
         ["type_symbol", "occupancy", "calc_flag"],
     )
@@ -202,12 +201,13 @@ def test_what_is_no_atom_is_listed_with_the_reason(tmp_path):
 
     assert [site.label for site in content.sites] == ["C1"]
     labels, reasons = zip(*content.skipped, strict=True)
-    assert labels == ("C2", "C3", "C4", "C5", "Q1")
+    assert labels == ("C2", "C3", "C4", "Q1")
     assert reasons[2] == "its occupancy is zero"
-    assert reasons[3] == "its occupancy is -0.5, below zero"
 
 
-@pytest.mark.parametrize("value", ["nan", "-inf", "1e999", "1/2", "0.5junk"])
+@pytest.mark.parametrize(
+    "value", ["nan", "-inf", "1e999", "1/2", "0.5junk", "-1.00", "-0.02(3)"]
+)
 def test_invalid_occupancy_is_not_full_occupancy(tmp_path, value):
     path = write(tmp_path / "a.cif", [f"Ni1 0 0 0 {value}"], ["occupancy"])
     with pytest.raises(DecompositionError, match=r"a.cif.*occupancy of Ni1"):
@@ -600,4 +600,17 @@ def test_a_damaged_angle_is_not_a_missing_angle(tmp_path, angle):
     path = write(tmp_path / "a.cif", ["C1 0.5 0.5 0.5"])
     path.write_text(path.read_text().replace("alpha 90", f"alpha {angle}"))
     with pytest.raises(DecompositionError, match="cell_angle_alpha"):
+        read_cif(path)
+
+
+def test_a_bond_type_that_no_cif_file_can_hold_is_refused(tmp_path):
+    """The refusal comes before the crystal is taken apart."""
+    path = write(tmp_path / "a.cif", ["C1 0 0 0", "C2 0.1 0 0"], [])
+    path.write_text(
+        path.read_text()
+        + "loop_\n_geom_bond_atom_site_label_1\n_geom_bond_atom_site_label_2\n"
+        "_geom_bond_distance\n_ccdc_geom_bond_type\nC1 C2 1.0 σ\n",
+        encoding="utf-8",
+    )
+    with pytest.raises(DecompositionError, match="between C1 and C2"):
         read_cif(path)
