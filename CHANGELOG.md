@@ -520,6 +520,12 @@ the older decomposer. Please check these points:
   a multiline text field. It rejects incomplete loop rows even with
   versions of pymatgen that silently omit the last values.
 
+- `decompose` refuses a CIF file that gives a negative occupancy and names the
+  site. It left the atom out without a clear warning before.
+
+- A bond type outside ASCII, such as `σ`, is refused. Other programs read it
+  from the CIF file as an empty string.
+
 - The [sixth assessment](docs/handbook/stable.md#the-sixth-sample) of 1.0.0
   recorded six serious defects among 950 new MOFs and none among 58 COFs.
   The adjusted MOF accuracy gap was 7.53 percentage points. The crystal

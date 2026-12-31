@@ -197,7 +197,8 @@ refused.
 When the CIF omits `_atom_site_occupancy` or gives `?` or `.` for a site,
 `decompose` assumes full occupancy. A supplied column needs one entry per
 site. A measured value such as `0.45(3)` gives an occupancy of 0.45.
-Invalid values such as `nan` stop the read and the error names the site.
+Invalid values such as `nan` or a negative number stop the read and the error
+names the site. A site with occupancy 0 is left out.
 
 ## Building block files
 
@@ -250,8 +251,9 @@ the published crystal they were cut from in `source=`.
 
 ### Bond types
 
-Each bond type must be one printable word. PORMAKE refuses control characters
-such as NUL before opening the output file. Unusual printable types give a warning.
+Each bond type must be one word of printable ASCII characters, since other programs
+lose the rest from a CIF file. PORMAKE refuses anything else, such as `σ` or NUL,
+before opening the output file. Unusual printable types give a warning.
 PORMAKE copies the types into the CIF file. They do not affect the geometry,
 but a program that assigns a force field can use them. The bundled files
 give single (`S`), double (`D`), triple (`T`) and aromatic or delocalized

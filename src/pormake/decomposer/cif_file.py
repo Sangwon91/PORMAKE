@@ -389,6 +389,28 @@ def _measured(value: object) -> float | None:
 # Atoms.
 
 
+def _occupancies(
+    labels: Sequence[object], shares: Sequence[object], filename: str
+) -> list[float]:
+    """Return the occupancy of every site. A site without one is full."""
+    occupancies: list[float] = []
+    for label, share in zip(labels, shares, strict=True):
+        value = _measured(share)
+        if value is None and not _is_missing(share):
+            raise DecompositionError(
+                f"{filename} gives {share!r} as the occupancy of {label}, "
+                "which is not a finite number"
+            )
+        if value is not None and value < 0:
+            raise DecompositionError(
+                f"{filename} gives {share!r} as the occupancy of {label}, "
+                "which is below zero. Correct it, or use 0 for a site that "
+                "is to be left out"
+            )
+        occupancies.append(1.0 if value is None else value)
+    return occupancies
+
+
 def _sites(
     block: CIFBlock, filename: str, notes: list[str]
 ) -> tuple[list[Site], list[tuple[str, str]]]:
@@ -420,15 +442,7 @@ def _sites(
         values = _column(block, tag)
         return values if len(values) == n else [None] * n
 
-    occupancies: list[float] = []
-    for label, share in zip(labels, shares, strict=True):
-        value = _measured(share)
-        if value is None and not _is_missing(share):
-            raise DecompositionError(
-                f"{filename} gives {share!r} as the occupancy of {label}, "
-                "which is not a finite number"
-            )
-        occupancies.append(1.0 if value is None else value)
+    occupancies = _occupancies(labels, shares, filename)
     _note_excess(labels, occupancies, notes)
     sites, skipped, unknown = [], [], []
     for (
@@ -460,9 +474,8 @@ def _sites(
         if str(flag).strip().lower() == "dum":
             skipped.append((label, "marked as a dummy site in the file"))
             continue
-        if occupancy <= 0:
-            value = f"{occupancy:g}, below zero" if occupancy else "zero"
-            skipped.append((label, f"its occupancy is {value}"))
+        if occupancy == 0:
+            skipped.append((label, "its occupancy is zero"))
             continue
         number = _element(symbol, label, formula)
         if number is None:
@@ -773,6 +786,12 @@ def _typed_bonds(block: CIFBlock) -> list[tuple[str, str, Cell, float, str]]:
             return []
         # A block file has one word for the type.
         word = "_".join(str(kind).split()) or "S"
+        if not (word.isascii() and word.isprintable()):
+            raise DecompositionError(
+                f"the bond between {i} and {j} has a type that is not written "
+                "in printable ASCII characters. Replace it in the file, for "
+                "example by S, D, T or A"
+            )
         bonds.append((str(i), str(j), subtract(b, a), length, word))
     return bonds
 
